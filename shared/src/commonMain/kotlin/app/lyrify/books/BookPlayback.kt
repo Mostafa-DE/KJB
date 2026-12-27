@@ -17,6 +17,7 @@ import app.lyrify.player.SkipAmounts
 import app.lyrify.player.SleepTimer
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
+import app.lyrify.player.SongStart
 import app.lyrify.player.Switched
 import app.lyrify.player.skipAmounts
 import app.lyrify.settings.PlaybackSettings
@@ -274,7 +275,6 @@ suspend fun PlayerCore.resumeIntoBook(queueId: String, library: Library?, books:
     switch(Move.START) { queues ->
         queues.resumeAsBook(queueId, library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now()).also { started ->
             val part = playingBook(started.book.current, library)?.takeIf { started.book !== queues } ?: return@also
-            books.started(part.book)
             if (item != null) {
                 books.opened(part.book, queues.queue(queueId)!!.updatedAt)
             } else if (started.book.currentId != queueId) {
@@ -297,12 +297,12 @@ fun bookSpeeds(core: PlayerCore, library: StateFlow<LibraryState>, store: BookSt
  * Keeps the place of the book playing in `books.json` ([store]) from the player ([port]): every [BOOK_SAVE_EVERY_MS]
  * while it plays, at every pause, when a part plays to its end and the next starts, as the service stops, and when
  * music or another book takes over, where it was last seen (to the second); the book's last part played to its end
- * makes it finished, and a song that ends the book's queue leaves the book at its kept place. [playing] names the book
- * and part playing now, null for music. A book started before its place could be read is taken to it once it is ([goTo],
- * [BookStore.goesBack]). A finished book stays so until it is heard again
- * ([listenedTo]); the person's own marks take the book playing to its start, paused when finished ([BookStore.marked]),
- * and one made while a song plays in the book's queue does once the book's next part starts. A place the player went to
- * inside a part is the queue's too at once ([savePlace]). Main thread.
+ * makes it finished. [playing] names the book and part playing now, null for music. A book started before its place could
+ * be read is taken to it once it is ([goTo], [BookStore.goesBack]). A finished book stays so until it is heard again
+ * ([listenedTo]); the person's own marks take the book playing to its start, paused when finished ([BookStore.marked]).
+ * A part that starts after a song of the book's own queue, however that song went ([started]), gives way to the book's kept
+ * place, unless the person picked the part. A place the player went to inside a part is the queue's too at once
+ * ([savePlace]). Main thread.
  */
 class BookDriver(
     private val port: ExtrasPort,
@@ -310,6 +310,7 @@ class BookDriver(
     private val store: BookStore,
     private val goTo: (BookStart) -> Unit,
     private val savePlace: (uid: Long, positionMs: Long) -> Unit,
+    private val started: () -> SongStart?,
     private val clock: () -> Long,
 ) {
     private val sounding = MutableStateFlow(false)
@@ -324,17 +325,26 @@ class BookDriver(
     /** Whether the book's own sound came since its place was last kept. */
     private var listenedTo = false
 
-    /** Whether what was heard last is not known to be a part of the book: a part started by hand counts once it sounds. */
-    private var songLast = false
+    /** The song last told started. */
+    private var told: Long? = null
 
-    /** The queue ended with such a song, and the player goes to the book's kept place: where it stands is no place to keep. */
-    private var returning = false
+    /** The queue whose song, no part of a book, was the last told started. */
+    private var songIn: String? = null
+
+    /** The kept place the player last went to after a song, till the person picks one: a part there that cannot be played is not tried after each song. */
+    private var returnedTo: BookPlace? = null
 
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
-        store.forgetMarks()
         launch { store.state.collect { goBack() } }
-        launch { store.marked.collect { playing()?.let { now -> store.takeMark(now.book)?.let { follow(now.book, it) } } } }
+        launch {
+            store.marked.collect { id ->
+                playing()?.book?.takeIf { it.id == id }?.let {
+                    pauseFinished(it)
+                    toKept(it)
+                }
+            }
+        }
         sounding.collectLatest { on ->
             var looked = 0L
             while (on) {
@@ -350,36 +360,41 @@ class BookDriver(
      * A song started. Music or another book after a book keeps that book where it was last seen, or at its next part
      * when its part played to its end. A part that followed the one before by itself is kept at once. A jump in the
      * book (Continue, a chapter) is kept at the next save, never at once, as the player may not stand at its place yet.
-     * A mark made while a song played is followed however the part came, unless the person chose it ([BookStore.started]).
-     * The queue's first part, started as the queue ends with a song, gives way to the kept place, told before [ended] or after.
+     * After a song of its own queue the book goes on from its kept place.
      */
     fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
         val left = current
         val leftMs = lastMs
         val now = playing()
-        val mark = now?.let { store.takeMark(it.book) }
-        if (now == null) songLast = true
-        returning = returning && left == null && now != null
+        val start = started()
+        val entry = now?.let { store.state.value.entryOf(it.book) }
+        // The song told before it, or one whose file went while KJB was closed: the queue passes it untold.
+        val afterSong = now != null && left == null && start != null && !start.picked &&
+            (songIn == start.queueId || start.from != null && entry != null && start.from !in entry.parts && now.book.parts.none { it.path == start.from })
+        songIn = start?.queueId.takeIf { now == null }
+        if (start?.picked == true) returnedTo = null
+        told = uid
         current = now
         lastMs = port.positionMs
         if (now != null) {
-            if (left?.book?.id != now.book.id) from = BookPlace(now.partIndex, lastMs)
+            if (left?.book?.id != now.book.id) from = if (afterSong) BookPlace() else BookPlace(now.partIndex, lastMs)
             store.heard(now.book, from)
         }
         if (left != null && left.book.id != now?.book?.id) {
             leave(left, leftMs, natural)
-        } else if (mark == null && natural && !lap) {
+        } else if (afterSong && returnedTo != store.state.value.placeOf(now.book)) {
+            // With no place known, before books.json is read, the book stays till it is ([BookStore.goesBack]).
+            if (!store.readable && entry == null) return
+            pauseFinished(now.book)
+            if (atKept(now)) return
+            toKept(now.book)
+            returnedTo = store.state.value.placeOf(now.book)
+        } else if (natural && !lap) {
             keep()
         }
-        if (now == null) return
-        if (returning) toKept(now.book) else if (mark != null) follow(now.book, mark)
     }
 
     fun playingChanged(playing: Boolean) {
-        if (playing) {
-            returning = false
-            if (playing() != null) songLast = false
-        }
         look()
         sounding.value = playing
         if (!playing) keep()
@@ -388,6 +403,8 @@ class BookDriver(
     /** The player went to [toMs] inside the part playing (a chapter, 30 s, a mark followed): kept at once, so nothing after it loses it. */
     fun seeked(toMs: Long) {
         val now = seen() ?: return
+        // Told late: the player went on from there already.
+        if (abs(toMs - port.positionMs) > OWN_SEEK_MS) return
         current = now
         if (abs(toMs - lastMs) > OWN_SEEK_MS) store.chose(now.book)
         lastMs = toMs
@@ -395,23 +412,19 @@ class BookDriver(
         keep(now.book, BookPlace(now.partIndex, toMs))
     }
 
-    /**
-     * The queue played to its end with Repeat off, and waits at its first song: the book is finished when its own part was
-     * heard last; after another song it goes to its kept place, at once or as that first part is told started ([songStarted]).
-     */
+    /** The queue played to its end with Repeat off: the book is finished when its own part was the last to play. */
     fun ended() {
-        val book = (playing() ?: return).book
-        if (!songLast) return finished(book)
-        returning = true
-        if (current != null) toKept(book)
+        // An emptied player ends too.
+        if (port.loaded.isEmpty()) return
+        finished((current ?: return).book)
+        current = null
     }
 
     /** The service stops. */
     fun stopped() = keep()
 
     private fun keep() {
-        if (returning) return
-        val now = playing()?.takeIf { !store.goesBack(it.book) } ?: return
+        val now = seen()?.takeIf { !store.goesBack(it.book) } ?: return
         keep(now.book, BookPlace(now.partIndex, port.positionMs))
     }
 
@@ -420,24 +433,21 @@ class BookDriver(
         listenedTo = false
     }
 
-    /** The person's mark on [book], the one playing: to its start, paused when [finished]. */
-    private fun follow(book: Book, finished: Boolean) {
-        if (finished) {
-            // What sounded up to the pause, a moment after the mark, is no new listen.
-            listenedTo = false
-            sounding.value = false
-            port.setPlayWhenReady(false)
-        }
-        goTo(BookStart(book, BookPlace()))
+    /** The player pauses when [book], the one playing, is finished. */
+    private fun pauseFinished(book: Book) {
+        if (store.state.value.entryOf(book)?.finished != true) return
+        // What sounded up to the pause, a moment after the mark, is no new listen.
+        listenedTo = false
+        sounding.value = false
+        port.setPlayWhenReady(false)
     }
 
     /** Notes the part playing and where, and that it was heard once it moved on while it sounded. */
     private fun look() {
-        if (returning) return
         val now = seen() ?: return
         if (sounding.value && current != null && port.positionMs > lastMs) {
             listenedTo = true
-            songLast = false
+            returnedTo = null
         }
         lastMs = port.positionMs
         if (current == null) from = BookPlace(now.partIndex, lastMs)
@@ -449,11 +459,14 @@ class BookDriver(
     private fun goBack(): Boolean {
         val now = playing()?.takeIf { store.goesBack(it.book) } ?: return false
         store.chose(now.book)
-        val kept = store.state.value.placeOf(now.book)
-        if (kept.partIndex == now.partIndex && abs(kept.positionMs - port.positionMs) <= OWN_SEEK_MS) return false
+        if (atKept(now)) return false
         toKept(now.book)
         return true
     }
+
+    /** Whether the player, in the part [now], stands at its book's kept place. */
+    private fun atKept(now: PlayingBook): Boolean =
+        store.state.value.placeOf(now.book).let { it.partIndex == now.partIndex && abs(it.positionMs - port.positionMs) <= OWN_SEEK_MS }
 
     /** The player goes to [book]'s kept place, which is no choice of the person's ([seeked]). */
     private fun toKept(book: Book) {
@@ -469,8 +482,8 @@ class BookDriver(
      */
     private fun seen(): PlayingBook? {
         val now = playing() ?: return null
-        val was = current
-        return now.takeIf { was == null || was.book.parts[was.partIndex].path == now.book.parts[now.partIndex].path || was.book.id == now.book.id && was.partIndex == now.partIndex }
+        val was = current ?: return now.takeIf { told == null || told == port.loaded.getOrNull(port.index) }
+        return now.takeIf { was.book.parts[was.partIndex].path == now.book.parts[now.partIndex].path || was.book.id == now.book.id && was.partIndex == now.partIndex }
     }
 
     /** The player left [left]'s book at [atMs] of its part, or ([natural]) at the end of it: the next part, or finished. */

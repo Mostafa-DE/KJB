@@ -151,6 +151,9 @@ internal class OkioQueueFiles(
     }
 }
 
+/** A song's start in queue [queueId], which stood at the song [from] till then (null: at this one); [picked] by the user or not. */
+class SongStart(val queueId: String?, val from: String?, val picked: Boolean)
+
 /**
  * The queues of the whole app, one per process: the [book] (every queue, the one playing, Recent and Saved), [repeat],
  * and the operations the screens and the player's session ask for. Read from storage as the process starts ([ready]), or
@@ -415,8 +418,20 @@ class PlayerCore(
         this.move = uid to move
     }
 
-    /** At the song [uid]'s start: the user's move to it, if that was the last one noted; none after, whichever song started. */
-    fun takeMove(uid: Long): Move? = move?.takeIf { it.first == uid }?.second.also { move = null }
+    /** The last song start told ([takeMove]). */
+    var started: SongStart? = null
+        private set
+
+    /**
+     * At the song [uid]'s start, before the queue goes on to it ([QueueBook.at]): the user's move to it, if that was the last
+     * one noted; none after, whichever song started.
+     */
+    fun takeMove(uid: Long): Move? {
+        val taken = move?.takeIf { it.first == uid }?.second
+        move = null
+        started = SongStart(_book.value.currentId, _book.value.current?.current?.takeIf { it.uid != uid }?.song?.path, picked = taken != null)
+        return taken
+    }
 
     /** [change] applied now, for a result the caller shows (an Undo); null and nothing changed before the queues are read. */
     fun <T> edit(change: (QueueBook) -> Pair<QueueBook, T>?): T? {

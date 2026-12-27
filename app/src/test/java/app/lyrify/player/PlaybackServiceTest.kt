@@ -10,7 +10,11 @@ import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
+import app.lyrify.books.BookPlace
+import app.lyrify.books.BooksGraph
+import app.lyrify.books.bookSource
 import app.lyrify.library.FakeLibrarySource
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.Song
@@ -76,8 +80,7 @@ class PlaybackServiceTest {
         core = PlayerGraph.core(app)
         waitFor("the queues") { core.ready.value }
         core.change { QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
-        service = Robolectric.buildService(PlaybackService::class.java, Intent("android.media.browse.MediaBrowserService")).create().bind()
-        waitFor("the queue on the session") { player.mediaItemCount == songs.size && player.playbackState == Player.STATE_READY }
+        open(songs.size)
         val tracker = PlaybackService::class.java.getDeclaredField("tracker").apply { isAccessible = true }.get(service.get())
         PlayTracker::class.java.getDeclaredField("events").apply { isAccessible = true }.let { events ->
             val counter = events.get(tracker) as PlayEvents
@@ -85,8 +88,17 @@ class PlaybackServiceTest {
         }
     }
 
-    /** The player's own graph is made again at its next use. */
-    private fun forget() = listOf("connection", "core", "extras").forEach { PlayerGraph::class.java.getDeclaredField(it).apply { isAccessible = true }.set(PlayerGraph, null) }
+    /** The service starts, on the queue of [songs] songs. */
+    private fun open(songs: Int) {
+        service = Robolectric.buildService(PlaybackService::class.java, Intent("android.media.browse.MediaBrowserService")).create().bind()
+        waitFor("the queue on the session") { player.mediaItemCount == songs && player.playbackState == Player.STATE_READY }
+    }
+
+    /** The player's own graph and the books' are made again at their next use. */
+    private fun forget() {
+        listOf("connection", "core", "extras").forEach { PlayerGraph::class.java.getDeclaredField(it).apply { isAccessible = true }.set(PlayerGraph, null) }
+        listOf("store", "chapters").forEach { BooksGraph::class.java.getDeclaredField(it).apply { isAccessible = true }.set(BooksGraph, null) }
+    }
 
     @After
     fun close() {
@@ -135,6 +147,52 @@ class PlaybackServiceTest {
         passUntil { finished().size == 2 && !player.playWhenReady }
         assertEquals(songs.map { it.path }, finished().map { it.second })
         assertEquals("started since the first", listOf(songs[1].path, songs[0].path), told.filterIsInstance<PlayEvent.Started>().map { it.song.path })
+    }
+
+    @Test
+    fun `the queue's end is heard before the song it waits at starts, with Crossfade too`() {
+        val songs = listOf(silence("Paper Lantern", seconds = 3), silence("Tide Bell", seconds = 3))
+        queued(*songs.toTypedArray())
+        val engine = service.get().playbackEngine
+        val heard = mutableListOf<String>()
+        engine.addListener(object : EngineListener {
+            override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                heard += "start ${engine.loaded.indexOf(uid)}"
+            }
+
+            override fun onEnded() {
+                heard += "end"
+            }
+        })
+        for (crossfade in listOf(0, 1)) {
+            engine.setCrossfade(crossfade)
+            heard.clear()
+            player.play()
+            passUntil { "end" in heard && !player.playWhenReady }
+            pass(500)
+            assertEquals("crossfade $crossfade", listOf("start 1", "end", "start 0"), heard)
+        }
+    }
+
+    @Test
+    fun `a book left for a song of its queue is there again once that song ends, the service made anew meanwhile`() {
+        val orchard = silence("Quiet Orchard").let { it.copy(ref = SongRef("/storage/emulated/0/Audiobooks/Quiet Orchard.wav", null), folder = "Audiobooks") }
+        val lantern = silence("Paper Lantern", seconds = 3)
+        queued(orchard, lantern)
+        val store = BooksGraph.store(app)
+        waitFor("the books") { store.readable }
+        val book = Library.of(listOf(orchard, lantern), Settings()).books.single()
+        store.change { it.withPlace(book, BookPlace(0, 8_000), now = 1) }
+        core.change { queues -> queues.play(listOf(orchard.ref, lantern.ref), 1, bookSource(book), now = 2).book.let { it.jump(it.currentId!!, 1, now = 2).book } }
+        waitFor("the song") { player.currentMediaItemIndex == 1 }
+        service.destroy()
+        open(songs = 2)
+        assertEquals("the song", 1, player.currentMediaItemIndex)
+        player.play()
+        waitFor("the song's end") { player.currentMediaItemIndex == 0 && !player.playWhenReady }
+        pass(500)
+        assertEquals(8_000L, player.currentPosition)
+        assertEquals(BookPlace(0, 8_000) to false, store.state.value.let { it.placeOf(book) to it.entryOf(book)!!.finished })
     }
 
     @Test

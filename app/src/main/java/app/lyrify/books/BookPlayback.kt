@@ -73,7 +73,7 @@ class BookPart : ServicePart {
         val chapters = BooksGraph.chapters(service)
         fun playing(): PlayingBook? = playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, engine.loaded.getOrNull(engine.index))
         val store = BooksGraph.store(service)
-        val made = BookDriver(EngineExtras(engine), ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, core::savePlace, System::currentTimeMillis)
+        val made = BookDriver(EngineExtras(engine), ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, core::savePlace, core::started, System::currentTimeMillis)
         driver = made
         // Left paused by the user, not waiting on a load or a call: what the player is asked to do, not whether it sounds.
         val paused = MutableStateFlow(!engine.playWhenReady)
@@ -94,6 +94,8 @@ class BookPart : ServicePart {
             // The service parks the queue at its first song first (PlaybackService's Follower).
             override fun onEnded() = made.ended()
         })
+        // The queue may have been loaded before the parts started.
+        engine.loaded.getOrNull(engine.index)?.let { made.songStarted(it, lap = false, natural = false) }
         made.playingChanged(engine.isPlaying)
         scope.launch { made.run() }
         // An "Opened file" queue left paused on a book's file goes on as its book (BK1): on a restart or an update, on a

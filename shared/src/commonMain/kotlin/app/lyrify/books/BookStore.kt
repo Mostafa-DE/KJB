@@ -114,9 +114,11 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
     }
 
-    /** [book] at [place] [now], none of it heard since its place was last kept: a finished book stays as it is. */
-    fun withPlaceUnheard(book: Book, place: BookPlace, now: Long): BookState =
-        if (entryOf(book)?.finished == true) this else withPlace(book, place, now)
+    /** [book] at [place] [now], none of it heard since its place was last kept: a finished book stays as it is, and so does one kept there already. */
+    fun withPlaceUnheard(book: Book, place: BookPlace, now: Long): BookState {
+        val entry = entryOf(book) ?: return withPlace(book, place, now)
+        return if (entry.finished || entry.lastPlayedAt != null && placeOf(book) == place) this else withPlace(book, place, now)
+    }
 
     /** [book] played to its end [now]: finished, its place back at the start. */
     fun finished(book: Book, now: Long): BookState =
@@ -282,13 +284,10 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** The books heard or started over ([keep], [startOver]), by id: a Finished read only later is from before that. */
     private val listened = HashSet<String>()
 
-    /** The person's own marks the player has not followed yet ([takeMark]), by id: Mark finished (true), or Start over. */
-    private val unfollowed = HashMap<String, Boolean>()
+    private val _marked = MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    private val _marked = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-
-    /** Tells that the person marked a book, never that a restore did: the player follows it ([BookDriver]). */
-    val marked: SharedFlow<Unit> = _marked.asSharedFlow()
+    /** The books the person marks finished or starts over, by id, never those a restore does: the player follows ([BookDriver]). */
+    val marked: SharedFlow<String> = _marked.asSharedFlow()
 
     init {
         scope.launch {
@@ -328,37 +327,23 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
      * the book's own queue), or finished it (heard to its end, Mark finished): the kept place does not take it from there.
      */
     fun chose(book: Book) {
-        started(book)
         if (book.id !in chosen) chosen[book.id] = kept(book)
         unplaced -= book.id
     }
-
-    /** The person started [book], or went to a place in it: a mark from before takes it nowhere. */
-    fun started(book: Book) {
-        unfollowed -= book.id
-    }
-
-    /** The person's mark on [book] for the player to follow, once: finished (true) or started over; null for none. */
-    fun takeMark(book: Book): Boolean? = unfollowed.remove(book.id)
-
-    /** A player starts: marks from before it are in the kept places. */
-    fun forgetMarks() = unfollowed.clear()
 
     /** The person's "Start over" on [book], in the player too ([marked]). */
     fun startOver(book: Book) {
         chose(book)
         listened += book.id
         change { it.startOver(book) }
-        unfollowed[book.id] = false
-        _marked.tryEmit(Unit)
+        _marked.tryEmit(book.id)
     }
 
     /** The person's "Mark finished" on [book], in the player too, which pauses at its start ([marked]). */
     fun markFinished(book: Book) {
         chose(book)
         change { it.markFinished(book) }
-        unfollowed[book.id] = true
-        _marked.tryEmit(Unit)
+        _marked.tryEmit(book.id)
     }
 
     /** The player's [place] in [book], kept [now]: [listenedTo] when the book's own sound came since the last one. */
@@ -386,7 +371,6 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     }
 
     private fun startedAnew(book: Book, staying: (BookState) -> Boolean) {
-        started(book)
         if (readable) return chose(book)
         // The last start counts, but once a chosen place was kept, that is the book's: the start went by it.
         if (chosen[book.id] == kept(book)) chosen -= book.id
