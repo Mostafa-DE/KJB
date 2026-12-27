@@ -237,9 +237,6 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     }
 }
 
-/** The person's own mark on [book]: Mark finished ([finished]), or Start over. */
-data class OwnMark(val book: Book, val finished: Boolean)
-
 /** Where the books are kept: `books.json` in the app (`BookFiles`), memory in tests. */
 interface BookStorage {
     suspend fun load(): BookState
@@ -285,10 +282,13 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** The books heard or started over ([keep], [startOver]), by id: a Finished read only later is from before that. */
     private val listened = HashSet<String>()
 
-    private val _marked = MutableSharedFlow<OwnMark>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** The person's own marks the player has not followed yet ([takeMark]), by id: Mark finished (true), or Start over. */
+    private val unfollowed = HashMap<String, Boolean>()
 
-    /** The person's own marks as they are made, the last one when two come close together, never a restore's: the player follows them ([BookDriver]). */
-    val marked: SharedFlow<OwnMark> = _marked.asSharedFlow()
+    private val _marked = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Tells that the person marked a book, never that a restore did: the player follows it ([BookDriver]). */
+    val marked: SharedFlow<Unit> = _marked.asSharedFlow()
 
     init {
         scope.launch {
@@ -328,23 +328,37 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
      * the book's own queue), or finished it (heard to its end, Mark finished): the kept place does not take it from there.
      */
     fun chose(book: Book) {
+        started(book)
         if (book.id !in chosen) chosen[book.id] = kept(book)
         unplaced -= book.id
     }
+
+    /** The person started [book], or went to a place in it: a mark from before takes it nowhere. */
+    fun started(book: Book) {
+        unfollowed -= book.id
+    }
+
+    /** The person's mark on [book] for the player to follow, once: finished (true) or started over; null for none. */
+    fun takeMark(book: Book): Boolean? = unfollowed.remove(book.id)
+
+    /** A player starts: marks from before it are in the kept places. */
+    fun forgetMarks() = unfollowed.clear()
 
     /** The person's "Start over" on [book], in the player too ([marked]). */
     fun startOver(book: Book) {
         chose(book)
         listened += book.id
         change { it.startOver(book) }
-        _marked.tryEmit(OwnMark(book, finished = false))
+        unfollowed[book.id] = false
+        _marked.tryEmit(Unit)
     }
 
     /** The person's "Mark finished" on [book], in the player too, which pauses at its start ([marked]). */
     fun markFinished(book: Book) {
         chose(book)
         change { it.markFinished(book) }
-        _marked.tryEmit(OwnMark(book, finished = true))
+        unfollowed[book.id] = true
+        _marked.tryEmit(Unit)
     }
 
     /** The player's [place] in [book], kept [now]: [listenedTo] when the book's own sound came since the last one. */
@@ -372,6 +386,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     }
 
     private fun startedAnew(book: Book, staying: (BookState) -> Boolean) {
+        started(book)
         if (readable) return chose(book)
         // The last start counts, but once a chosen place was kept, that is the book's: the start went by it.
         if (chosen[book.id] == kept(book)) chosen -= book.id

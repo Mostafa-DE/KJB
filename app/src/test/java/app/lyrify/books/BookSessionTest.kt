@@ -10,6 +10,7 @@ import app.lyrify.player.EngineExtras
 import app.lyrify.player.EngineListener
 import app.lyrify.player.LyrifyPlayer
 import app.lyrify.player.PlaybackPlace
+import app.lyrify.player.PlayerAt
 import app.lyrify.player.PlayerCore
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueBridge
@@ -17,10 +18,13 @@ import app.lyrify.player.QueueStorage
 import app.lyrify.player.Repeat
 import app.lyrify.player.SkipAmounts
 import app.lyrify.player.parkAtEnd
+import app.lyrify.player.savePlaces
 import app.lyrify.player.skipAfterError
+import app.lyrify.player.withPlace
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -42,33 +46,49 @@ import java.io.IOException
 class BookSessionTest {
     private val parts = listOf("1", "2", "3").map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", durationMs = 600_000) }
     private val music = song("Music/Harbour Glass/01 Paper Lantern.mp3", album = "Harbour Glass", durationMs = 30_000)
-    private val library = Library.of(parts + music, Settings())
-    private val book = library.books.single()
+    private val orchard = song("Audiobooks/Quiet Orchard.m4b", durationMs = 900_000)
+    private val library = Library.of(parts + music + orchard, Settings())
+    private val book = library.bookOf(parts[0].path)!!
+    private val single = library.bookOf(orchard.path)!!
 
     /**
-     * The book's queue of [songs], brought back at song [index] and [positionMs], left paused: the driver and the store on
+     * The queue [book] plays, of [songs], brought back at song [index] and [positionMs], left paused: the driver and the store on
      * [storage] over the real engine, wired as PlaybackService and BookPart wire them.
      */
-    private inner class Wired(test: TestScope, storage: BookStorage, songs: List<Song> = parts, index: Int = 0, positionMs: Long = 0, crossfade: Int = 0) {
+    private inner class Wired(test: TestScope, storage: BookStorage, songs: List<Song> = parts, index: Int = 0, positionMs: Long = 0, crossfade: Int = 0, book: Book = this.book) {
+        private var storedQueues = QueueBook().play(songs.map { it.ref }, index, bookSource(book), now = 1).book.place(index, positionMs)
+        private var storedPlace: PlaybackPlace? = null
+
+        /** The song and place the next start of KJB reads. */
+        val stored: Pair<Int, Long> get() = withPlace(storedQueues, storedPlace).current!!.let { it.index to it.positionMs }
         val store = BookStore(storage, test.backgroundScope)
         val core = PlayerCore(object : QueueStorage {
-            override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook().play(songs.map { it.ref }, index, bookSource(book), now = 1).book.place(index, positionMs) to Repeat.OFF
+            override suspend fun load(): Pair<QueueBook, Repeat> = storedQueues to Repeat.OFF
 
-            override suspend fun saveBook(book: QueueBook): Boolean = true
+            override suspend fun saveBook(book: QueueBook): Boolean = true.also { storedQueues = book }
 
-            override suspend fun savePlace(place: PlaybackPlace) = Unit
+            override suspend fun savePlace(place: PlaybackPlace) {
+                storedPlace = place
+            }
         }, test.backgroundScope, wall = { test.testScheduler.currentTime })
         val rig = FadeRig(test, crossfade, songs, bookSource(book), play = false)
         val engine = rig.engine
 
         init {
-            val driver = BookDriver(EngineExtras(engine), { playingBook(core.book.value.current, library, engine.loaded.getOrNull(engine.index)) }, store, { start -> core.upkeep { it.toPlace(start, library, core.now()).book } }) { test.testScheduler.currentTime }
+            val playing = MutableStateFlow(false)
+            fun savePlace() = engine.loaded.getOrNull(engine.index)?.let { core.savePlace(it, engine.positionMs) }
+            val driver = BookDriver(EngineExtras(engine), { playingBook(core.book.value.current, library, engine.loaded.getOrNull(engine.index)) }, store, { start -> core.upkeep { it.toPlace(start, library, core.now()).book } }, core::savePlace) { test.testScheduler.currentTime }
             // No song of a book's queue fades into the next (mayCrossfade).
             rig.mayFade = { _, _ -> false }
             engine.load(emptyList(), -1, 0)
             engine.addListener(object : EngineListener {
                 override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
                     if (!lap) core.change { it.at(uid, core.now()) }
+                    savePlace()
+                }
+
+                override fun onPlayingChanged(now: Boolean) {
+                    playing.value = now
                 }
 
                 override fun onEnded() = parkAtEnd(engine, following = false)
@@ -86,6 +106,8 @@ class BookSessionTest {
 
                 override fun onEnded() = driver.ended()
             })
+            core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
+            test.backgroundScope.launch(Dispatchers.Unconfined) { savePlaces(playing) { savePlace() } }
             test.backgroundScope.launch { driver.run() }
             val bridge = QueueBridge(engine)
             test.backgroundScope.launch(Dispatchers.Unconfined) { core.book.collect { queues -> bridge.sync(queues, library.resolver::find) } }
@@ -219,6 +241,87 @@ class BookSessionTest {
                     run.rig.run(100)
                     assertEquals(what, finished, run.store.state.value.entryOf(book)!!.finished)
                     assertEquals(what, BookPlace(0, run.engine.positionMs), run.store.state.value.placeOf(book))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a mark made while a song plays in the book's queue is followed however the song goes`() = runTest {
+        val ways = listOf<Pair<String, (Wired) -> Unit>>(
+            "to its end" to { it.rig.run(21_000) },
+            "cannot be played" to { run -> run.rig.live.single { it.isPlaying }.fail() },
+            "swiped away" to { run -> run.core.change { queues -> queues.current!!.let { queues.remove(it.id, it.items[1].uid)!!.book } } },
+        )
+        for (crossfade in listOf(0, 6)) {
+            for ((way, go) in ways) {
+                for (finished in listOf(true, false)) {
+                    val run = Wired(this, NoBooks(), parts.take(1) + music + parts.drop(1), index = 1, crossfade = crossfade)
+                    val what = "crossfade $crossfade, $way, finished: $finished"
+                    run.engine.setPlayWhenReady(true)
+                    run.rig.run(10_000)
+                    if (finished) run.store.markFinished(book) else run.store.startOver(book)
+                    run.rig.run(100)
+                    go(run)
+                    shadowOf(Looper.getMainLooper()).idle()
+                    run.rig.run(8_000)
+                    assertEquals(what, 0 to !finished, run.engine.index to run.engine.isPlaying)
+                    assertTrue("$what: ${run.engine.positionMs}", run.engine.positionMs in if (finished) 0L..0L else 6_000L..9_000L)
+                    run.engine.setPlayWhenReady(false)
+                    run.rig.run(100)
+                    assertEquals(what, finished, run.store.state.value.entryOf(book)!!.finished)
+                    assertEquals(what, BookPlace(0, run.engine.positionMs), run.store.state.value.placeOf(book))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a song tapped in the book's queue that ends it leaves the book where it was, paused, or at its start once marked`() = runTest {
+        for (crossfade in listOf(0, 6)) {
+            for ((of, songs, at) in listOf(Triple(single, listOf(orchard, music), 0), Triple(book, parts + music, 1))) {
+                for (mark in listOf(null, true, false)) {
+                    val run = Wired(this, NoBooks(), songs, index = at, positionMs = 300_000, crossfade = crossfade, book = of)
+                    val what = "crossfade $crossfade, ${of.title}, finished: $mark"
+                    run.engine.setPlayWhenReady(true)
+                    run.rig.run(5_500)
+                    run.core.switchAsBook({ library }, run.store) { it.jump(it.currentId!!, songs.lastIndex, run.core.now()) }
+                    run.rig.run(10_000)
+                    if (mark == true) run.store.markFinished(of) else if (mark == false) run.store.startOver(of)
+                    run.rig.run(25_000)
+                    val (index, positionMs, plays) = run.stands
+                    assertEquals(what, (if (mark == null) at else 0) to false, index to plays)
+                    assertTrue("$what: $positionMs", positionMs in if (mark == null) 304_000L..305_600L else 0L..0L)
+                    assertEquals(what, BookPlace(index, positionMs), run.store.state.value.placeOf(of))
+                    assertEquals(what, mark == true, run.store.state.value.entryOf(of)!!.finished)
+                    assertEquals("$what: after a restart", index to positionMs, run.stored)
+                    run.engine.setPlayWhenReady(true)
+                    run.rig.run(2_000)
+                    run.engine.setPlayWhenReady(false)
+                    run.rig.run(100)
+                    val place = run.store.state.value.placeOf(of)
+                    assertTrue("$what: played on at $place", place.partIndex == index && place.positionMs in positionMs + 1_400..positionMs + 2_100)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a book marked in the part it stands in is at its start after KJB is killed too`() = runTest {
+        for (crossfade in listOf(0, 6)) {
+            for ((of, songs) in listOf(single to listOf(orchard), book to parts)) {
+                for ((finished, plays) in listOf(true to false, true to true, false to false, false to true)) {
+                    val run = Wired(this, NoBooks(), songs, positionMs = 300_000, crossfade = crossfade, book = of)
+                    val what = "crossfade $crossfade, ${of.title}, finished: $finished, plays: $plays"
+                    run.engine.setPlayWhenReady(true)
+                    run.rig.run(5_500)
+                    run.engine.setPlayWhenReady(plays)
+                    run.rig.run(100)
+                    if (finished) run.store.markFinished(of) else run.store.startOver(of)
+                    run.rig.run(100)
+                    assertTrue("$what: ${run.stored}", run.stored.first == 0 && run.stored.second in 0L..100L)
+                    run.rig.run(20_000)
+                    assertTrue("$what: later ${run.stored}", run.stored.first == 0 && run.stored.second in 0L..if (plays && !finished) 20_100L else 0L)
                 }
             }
         }

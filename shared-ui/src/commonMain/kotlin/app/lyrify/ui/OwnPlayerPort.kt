@@ -174,6 +174,7 @@ abstract class OwnPlayerPort(
 
     override fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource) {
         if (core.book.value.current?.from(source) != true) {
+            library.value?.bookOf(songs[start].path)?.let(bookStore::started)
             core.switch { book -> book.play(songs, start, source, core.now()).let { it.copy(book = it.book.place(start, positionMs)) } }
         }
         play()
