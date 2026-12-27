@@ -15,15 +15,24 @@ hang_count() {
   sed 's/^/   /' "$T/hangs.txt"
   [ "$(hangs new)" = 0 ] || echo "FINDING: System UI hung with the new version open"
 }
+# kept <file> <words>: what the phone answers, for hung.py; an error is kept beside it by the file's name.
+kept() {
+  one "$2" > "$T/hung/$1" 2> "$T/hung/error.txt" || echo "exit $?" >> "$T/hung/error.txt"
+  sed "s|^|$1: |" "$T/hung/error.txt" >> "$T/hung/errors.txt" || true
+}
 # hang_why: what tells why, fetched and read by hung.py. KJB's start empties the log, so what Android keeps elsewhere comes too.
+# Android writes a hang's trace before it shows the window: nothing to wait for.
 hang_why() {
-  mkdir -p "$T/hung"
+  local f
+  rm -rf "${T:?}/hung"; mkdir -p "$T/hung/anr"
   phone logcat -d -v time | tr -d '\r' > "$T/hung/log.txt" || true
   phone logcat -b events -d -v time | tr -d '\r' > "$T/hung/events.txt" || true
-  one 'for f in $(ls -t /data/anr); do if grep -q "Cmd line: com.android.systemui" "/data/anr/$f"; then echo "$f"; cat "/data/anr/$f"; break; fi; done' > "$T/hung/trace.txt" || true
-  one dumpsys activity lastanr > "$T/hung/lastanr.txt" || true
-  one dumpsys dropbox --print system_app_anr > "$T/hung/dropbox.txt" || true
-  one dumpsys media_session > "$T/hung/media.txt" || true
+  kept list.txt "id -u; ls -la /data/anr"
+  kept names.txt "ls /data/anr"
+  for f in $(cat "$T/hung/names.txt"); do kept "anr/$f" "cat /data/anr/$f"; done
+  kept lastanr.txt "dumpsys activity lastanr"
+  kept dropbox.txt "dumpsys dropbox --print system_app_anr"
+  kept media.txt "dumpsys media_session"
   echo "when not known" > "$T/hung/when.txt"
   python3 "$here/hung.py" "$T/hung" $app || echo "LOOK: why it hangs can't be read"
 }

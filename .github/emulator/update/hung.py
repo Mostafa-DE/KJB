@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""hung.py <folder> <app>: why Android's System UI hangs, by what the phone said and kept: log.txt, events.txt, trace.txt, lastanr.txt,
-dropbox.txt and media.txt. What is missing is said, never a reason to stop. <folder>/when.txt: whether it hung before or after the
-app's last start."""
+"""hung.py <folder> <app>: why Android's System UI hangs, by what the phone said and kept: log.txt, events.txt, anr/ (Android's traces),
+list.txt (their sizes), errors.txt (what can't be read), lastanr.txt, dropbox.txt and media.txt. What is missing is said, never a reason
+to stop. <folder>/when.txt: whether it hung before or after the app's last start."""
 import datetime
 import pathlib
 import re
@@ -9,6 +9,8 @@ import sys
 
 folder, app = pathlib.Path(sys.argv[1]), sys.argv[2]
 SYSTEM_UI = "com.android.systemui"
+# A trace up to this many bytes is printed whole.
+SMALL = 20_000
 
 
 def lines(name):
@@ -55,12 +57,65 @@ told("Android's own lines on it, in the log since KJB's last start", in_log, 30)
 if not in_log:
     told("the same from what Android keeps of it (dropbox)", [line for line in block(dropbox, rf"^Process: {re.escape(SYSTEM_UI)}", r"^-----|^=====") if line.strip()], 30)
 
-for name in "trace.txt", "dropbox.txt", "lastanr.txt":
-    process = block(lines(name), rf"^Cmd ?line: {re.escape(SYSTEM_UI)}", r"^----- end")
-    main = block(process, r'^"main" ', r"^\s*$")
+HEAD = r"^----- (?:dumping )?pid:? (\d+) at"
+numbered = re.search(r"\[\d+,(\d+),", anr or "")
+pid = numbered.group(1) if numbered else None
+
+
+def parts(text):
+    """System UI's parts of a trace, by its number or its name: Android's fallback writes a second one after a first that failed."""
+    heads = [n for n, line in enumerate(text) if re.search(HEAD, line)]
+    found = [text[n:next((m for m in range(n + 1, len(text)) if re.search(r"^----- (end|pid|dumping)", text[m])), len(text))] for n in heads]
+    named = rf"^Cmd ?line: {re.escape(SYSTEM_UI)}(?![\w:.])"
+    return [part for part in found if re.search(HEAD, part[0]).group(1) == pid or any(re.search(named, line) for line in part[:5])]
+
+
+def main_thread(part):
+    """The main thread and how it was found. The fallback has no "main": there it bears the process's number, and its name's last 15 letters."""
+    heads = [n for n, line in enumerate(part) if line.startswith('"')]
+    threads = [part[n:next((m for m in range(n, len(part)) if not part[m].strip()), len(part))] for n in heads]
+    number = re.search(HEAD, part[0]).group(1)
+    for how, sign in ('by the name "main"', r'^"main" '), ("by the process's number", rf"\bsysTid={number}\b"), ("by the process's name", rf'^"{re.escape(SYSTEM_UI[-15:])}"'):
+        for thread in threads:
+            if re.search(sign, "\n".join(thread)):
+                return thread, how
+    return [], ""
+
+
+def written(name):
+    """How long after the hang a trace was begun, by its name: the phone's date is set back between the stages, so the newest can be an old one."""
+    found = re.match(r"anr_(\d{4})-(\d\d)-(\d\d)-(\d\d)-(\d\d)-(\d\d)", name)
+    return (datetime.datetime(*map(int, found.groups())) - hung).total_seconds() if found and hung else None
+
+
+told("Android's traces (the reader's number, then the folder)", lines("list.txt"), 70)
+told("what the phone would not give", lines("errors.txt"), 20)
+told("Android's words on writing the trace", [line for line in log if re.search(
+    r"Dumping to |Dumping Java threads failed|Native stack dump failed|ANR (dump |temporary )?file|(Aborting|Aborted) stack trace|Done dumping|libdebuggerd|tombstoned" + (rf"|Collecting stacks for pid {pid}\b" if pid else ""), line)][-15:], 15)
+
+traces = sorted(file.name for file in (folder / "anr").glob("*") if file.stat().st_size)
+# Begun within 25 s of Android's event, or before its lines in the log, which come after the trace.
+low, high = (-1, 25) if anr else (-25, 1)
+own = [name for name in traces if written(name) is not None and low <= written(name) <= high]
+name = next((name for name in reversed(own) if parts(lines(f"anr/{name}"))), last(own) or last(traces))
+trace = lines(f"anr/{name}") if name else []
+if name:
+    size = (folder / "anr" / name).stat().st_size
+    print(f"LOOK: the trace read: {name}, {size} bytes, {'of this hang by its time' if name in own else 'NOT of this hang by its time, the last by name'}, "
+          f"{'closed by Android' if any('dumping ended at' in line for line in trace) else 'without the closing line of Android 16'}")
+else:
+    print("LOOK: no trace to read")
+main = how = where = None
+for where, text in (name, trace), ("dropbox.txt, perhaps of an earlier hang", lines("dropbox.txt")), ("lastanr.txt", lines("lastanr.txt")):
+    main, how = next((found for found in map(main_thread, reversed(parts(text))) if found[0]), ([], ""))
     if main:
         break
-told(f"System UI's main thread, from {name}, {(lines(name) or [''])[0][:80]}" if main else "System UI's main thread, in no file", main, 40)
+told(f"System UI's main thread, from {where}, {how}" if main else "System UI's main thread, in no file", main, 40)
+if trace and size <= SMALL:
+    told("the whole trace", trace, len(trace))
+elif trace and not main:
+    own_part = next((n for n, line in enumerate(trace) if parts(trace) and line == parts(trace)[0][0]), None)
+    told("no main thread found: the trace from " + ("System UI's part on" if own_part is not None else "its top, for it has no part of System UI's"), trace[own_part or 0:], 60)
 
 kjb = [line for line in log if re.search(r"/KJB\s*\(", line)]
 before = [line for line in kjb if hung is None or (at(line) and at(line) <= hung)]

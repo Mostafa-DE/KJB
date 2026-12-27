@@ -2,9 +2,10 @@
 # Three questions on KJB's menus, in the new KJB and in 4.6.0: whether a finger held still before its lift closes one, how often a
 # quick swipe down does, and what a slow drag does to one scrolled equally far. Then one on the lyrics over the lock screen: are
 # they gone once the phone is unlocked, by Android's own word and by a fingerprint? And whether Back closes a sheet. 4.6.0 is
-# printed beside. Judged in the new KJB: every quick swipe closes its menu, Back closes every sheet, the page is gone after each
-# unlock; what was not reached is red too, not green. Red as well if KJB stopped responding, or Android's System UI did: with the
-# new KJB open or none, or four times in a step. On Android 16 the unlocks alone: run 52026715886 saw its menus and its Back.
+# printed beside. Judged in the new KJB: every quick swipe closes its menu, on Android 11 and 12 every held pull by finger.py too,
+# Back closes every sheet, the page is gone after each unlock; what was not reached is red too, not green. Red as well if KJB
+# stopped responding, or Android's System UI did: with the new KJB open or none, or four times in a step. On Android 16 the
+# unlocks alone: run 52026715886 saw its menus and its Back.
 # Run by offline.sh from the new tree after update/build.sh.
 # The check of the backups brings the taps: its functions, down to where the check itself begins.
 source <(sed '/^red=()$/,$d' "$(dirname "$0")/backup.sh")
@@ -269,16 +270,21 @@ red=()
 : > "$T/results.txt"; : > "$T/back-red.txt"; : > "$T/unlocks.txt"
 [ -n "$versions" ] || echo "LOOK: the menus and Back are not looked at on this Android, only the unlocks"
 for version in $versions; do
-  step "held, quick and slow pulls in the $version version, not judged"
+  step "held, quick and slow pulls in the $version version"
   looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
 done
-step "how often, not judged"
+step "how often"
 sort "$T/results.txt" | uniq -c
 python3 "$here/sheet.py" both "$T/results.txt"
 for sheet in ${versions:+player song}; do
   gone=$(grep -cx "new, $sheet's menu, swipe: gone" "$T/results.txt" || true)
   missed=$(grep -c "^new, $sheet's menu, swipe: NOT " "$T/results.txt" || true)
   [ "$gone" = 8 ] || red+=("a quick swipe closed the $sheet's menu $gone of 8 times in the new version, $missed not reached")
+  if [ "$sdk" -ge 33 ]; then continue; fi
+  gone=$(grep -cx "new, $sheet's menu, held by finger.py: gone" "$T/results.txt" || true)
+  missed=$((4 - $(grep "^new, $sheet's menu, held by finger.py: " "$T/results.txt" | grep -vc ": NOT " || true)))
+  echo "LOOK: a held pull closed the $sheet's menu $gone of 4 times in the new version, $missed not reached; the 300 ms rest was sent, not shown to arrive, on this Android; it supports the mend and doesn't prove it"
+  [ "$gone" = 4 ] || red+=("a held pull closed the $sheet's menu $gone of 4 times in the new version, $missed not reached")
 done
 phone shell settings put secure show_ime_with_hard_keyboard 1 || true
 for version in ${versions:+old new}; do
