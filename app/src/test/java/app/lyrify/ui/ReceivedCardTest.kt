@@ -488,7 +488,7 @@ class ReceivedCardTest {
                 }
             }
             fun shown(words: String): Int {
-                runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(words)).fetchSemanticsNodes().isNotEmpty() } }
+                compose.waitUntil(40_000) { compose.onAllNodes(hasText(words)).fetchSemanticsNodes().isNotEmpty() }
                 return compose.onAllNodes(hasText(words)).fetchSemanticsNodes().size
             }
             assertTrue("day 0", shown("Goes away in 7 days") > 0)

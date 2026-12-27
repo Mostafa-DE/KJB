@@ -83,7 +83,7 @@ class SettingsSearchTest {
     }
 
     @Test
-    fun `Songs friends send me is a choice of three that search finds by its title and its sheet's line`() {
+    fun `Songs friends send me is in the Huddle section, and search finds it by its title and its sheet's line`() {
         assertEquals(SettingsSection.HUDDLE, SettingItem.HUDDLE_RECEIVED.section)
         assertEquals(words["set_huddle_received"], SettingItem.HUDDLE_RECEIVED.title)
         assertEquals(words["set_huddle_received_sheet"], SettingItem.HUDDLE_RECEIVED.words)
