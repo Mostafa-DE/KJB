@@ -2150,7 +2150,7 @@ class Camp(
 
     /**
      * This member's answer to "Keep this Camp's songs on your phone?" (fx14), as it joins or in its Camp settings: from the
-     * next song that comes ([received]). The host answers nothing: its own songs play from its phone.
+     * next song that comes ([received]), and for a friend's copy of one it plays now or next ([resolve]). The host answers nothing: its own songs play from its phone.
      */
     fun keep(on: Boolean) = _view.update { if (it.phase in MEMBER) it.copy(keep = on) else it }
 
