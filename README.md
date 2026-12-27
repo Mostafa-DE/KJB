@@ -190,8 +190,8 @@ gets covers from the Cover Art Archive and archive.org.
 - No account, no ads, no analytics. ONNX Runtime's telemetry is switched off.
 - Backups hold no songs, no `.lrc` files, no Bluetooth addresses and no sound analysis (after a restore it runs again,
   once, while the phone charges). Without a backup passphrase they hold your Huddle friends and their keys as they
-  are, so anyone with the file can read them. Past Camps aren't in them, but what a Camp left in your
-  queues, playlists, plays and settings is, such as its host's name, its id or its date. A passphrase doesn't lock that.
+  are, so anyone with the file can read them. A passphrase locks your friends and their keys. Everything else in a
+  backup, such as songs, playlists, plays and settings, isn't locked. Past Camps aren't in backups.
 - The app's log (logcat) holds counts, status codes and error types only: never titles, artists, paths, web addresses
   or lyrics. See "Logs".
 
