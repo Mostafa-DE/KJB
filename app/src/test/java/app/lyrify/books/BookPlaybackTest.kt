@@ -1126,6 +1126,17 @@ class BookPlaybackTest {
     }
 
     @Test
+    fun `a finished book heard for less than a look of the driver is one listened to again`() = runTest {
+        val run = Late(this, BookState().finished(book, now = 1), fails = false)
+        run.goOn()
+        run.positionMs = 600
+        advanceTimeBy(600)
+        run.pause()
+        assertFalse(run.finished)
+        assertEquals(BookPlace(0, 600), run.kept.placeOf(book))
+    }
+
+    @Test
     fun `a book started over goes to its start in the player, plays on if it played, and stays there`() = runTest {
         for (plays in listOf(true, false)) {
             val run = Late(this, keptAt(1, 300_000), fails = false)
@@ -1291,12 +1302,12 @@ class BookPlaybackTest {
 
     @Test
     fun `a finished book a restart brought back near its start plays on as its place is read`() = runTest {
-        val run = Late(this, keptAt(1, 300_000).finished(book, now = 2), queues = bookQueue().place(0, 4_000))
+        val run = Late(this, keptAt(1, 300_000).finished(book, now = 2), queues = bookQueue().place(0, 2_000))
         run.driver.playingChanged(false)
         run.page.play()
         run.hear(5)
         run.readAt()
-        assertEquals(BookPlace(0, 40_000), run.at)
+        assertEquals(BookPlace(0, 38_000), run.at)
         assertFalse(run.finished)
     }
 
