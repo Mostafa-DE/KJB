@@ -1974,8 +1974,10 @@ class SongFiles(
     override suspend fun keepHere(hash: String): Boolean {
         // Asked each second while a Camp is on the song.
         if (kept != null && _incoming.value.values.none { it.file.hash == hash && it.listen }) return false
-        val book = change { book -> book.copy(incoming = book.incoming.map { if (it.file.hash == hash && it.listen && (it.stage in UNDER_WAY || it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true)) it.copy(yes = true) else it }) } ?: return false
-        return book.incoming.any { it.file.hash == hash && it.listen && it.yes }.also { if (it) scope.launch { keepAsked() } }
+        var here = false
+        change { book -> book.copy(incoming = book.incoming.map { if (it.file.hash == hash && it.listen && (it.stage in UNDER_WAY || it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true)) it.copy(yes = true).also { here = true } else it }) } ?: return false
+        if (here) scope.launch { keepAsked() }
+        return here
     }
 
     /**

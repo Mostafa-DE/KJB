@@ -2726,9 +2726,33 @@ class SongFilesTest {
         assertEquals("marked before", true, files.keepHere(card.file!!.hash))
         assertTrue(files.incoming.value.getValue(fileId).yes)
         assertTrue(copy.delete())
+        assertEquals("marked before, its file gone", false, files.keepHere(card.file!!.hash))
         val gone = listening(huddle, receiver, files, 137, backgroundScope)
         assertTrue(gone.third.delete())
         assertEquals("its file gone", false, files.keepHere(gone.second.file!!.hash))
+    }
+
+    @Test
+    fun `a friend's copy marked to be kept that never came is none to a Camp later, and the one sent again is marked`() = runTest {
+        var now = 1_800_000_000_000L
+        val huddle = FakeFiles { now }
+        val receiver = Side("receiver", huddle, listOf(juniper), clock = { now })
+        receiver.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+        receiver.phone.access = false
+        val before = receiver.files(backgroundScope)
+        val (first, card) = sent(huddle, Random(138).nextBytes(10_000), backgroundScope)
+        before.received(juniper, Message.Share("m-$first", 2_000, card))
+        val hash = card.file!!.hash
+        assertEquals("on its way", true, before.keepHere(hash))
+        now = card.file!!.expiresAt + 1
+        val files = receiver.anew(backgroundScope)
+        files.start()
+        assertEquals("never came", FileStage.EXPIRED to true, files.incoming.value.getValue(first).let { it.stage to it.yes })
+        assertEquals("none", false, files.keepHere(hash))
+        val again = listening(huddle, receiver, files, 138, backgroundScope)
+        assertEquals("the same song", hash, again.second.file!!.hash)
+        assertEquals("sent again", true, files.keepHere(hash))
+        assertTrue(files.incoming.value.getValue(again.first).yes)
     }
 
     /** This phone's book as it is written has its one song to be kept. */
@@ -2973,6 +2997,7 @@ class SongFilesTest {
                 phone.library += two.member.song(Random(133).nextBytes(10_000), at = "Music/Rips/Paper Lantern.mp3").copy(durationMs = DAY_MS)
                 phone.access = true
                 assertEquals("${rules.autoSend}: the question", KeepAnswer.OTHER_COPY, two.files.keep(fileId))
+                assertTrue("${rules.autoSend}: No thanks", two.files.decline(fileId))
                 looks = 0
                 two.till("${rules.autoSend}: many more looks", stepMs = 250) { ++looks > 40 }
                 assertEquals("${rules.autoSend}: marked again", false, two.member.marked())

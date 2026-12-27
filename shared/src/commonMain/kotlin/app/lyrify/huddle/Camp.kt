@@ -4737,7 +4737,7 @@ class Camp(
             }
             val host = v.hostId ?: continue
             // A member who keeps the Camp's songs keeps a friend's copy on Listen first of one this phone lacks, here before or
-            // come since, whatever the host sends. Once a stay: a mark the person's No thanks took off stays off.
+            // come since, whatever the host sends. Once a stay: a mark the question about another version took off stays off.
             val keeping = lock.withLock { _view.value.takeIf { it.phase in MEMBER && stay == began && song.hash in it.lookedUp && song.hash !in it.copies && song.hash !in marked } }
             if (keeping != null && keepsSongs(keeping) && files.keepHere(song.hash)) lock.withLock { if (stay == began) marked += song.hash }
             if (!state.autoSend) {
