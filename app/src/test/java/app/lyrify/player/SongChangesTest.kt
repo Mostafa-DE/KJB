@@ -36,6 +36,7 @@ import androidx.media3.session.SessionToken
 import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
+import app.lyrify.Lyrify
 import app.lyrify.data.SharedWrites
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileFriends
@@ -582,6 +583,8 @@ class SongChangesTest {
     private fun listening(vararg ids: String, landed: Long = System.currentTimeMillis()): List<SongRef> {
         val files = HuddleGraph.files(app)
         waitFor("the song files") { HuddleGraph.filesStart?.isCompleted == true }
+        // Made up, they can't be played: with a suggested song after it the queue would go on to that one.
+        runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = false)) } }
         val phone = SongFiles::class.java.getDeclaredField("phone").apply { isAccessible = true }.get(files)
         val music = Files.createTempDirectory("kept").toFile()
         // No media scanner answers here: a Keep would hold the next one for the scan's whole limit.
@@ -731,12 +734,12 @@ class SongChangesTest {
         try {
             playing(cards[0])
             tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
-            assertTrue("the first's heart", full())
+            assertTrue("the first's heart, its scan not begun", comes { full() })
             assertTrue("the first's scan", comes { hand.runCurrent(); scans.toList() == listOf("Wren - scanned.mp3") })
             playing(cards[1])
             assertEquals("the second's before", false, full())
             tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
-            assertTrue("the second's heart", full())
+            assertTrue("the second's heart, the first's scan without an answer", comes { full() })
             assertTrue("the second to be kept", comes { row("waiting").yes })
             hand.advanceTimeBy(29_999)
             hand.runCurrent()
@@ -787,6 +790,7 @@ class SongChangesTest {
     /** The lists and the friends' songs outlive a test. */
     private fun emptied() = runBlocking {
         LibraryGraph.playlists(app).update { PlaylistsState() }
+        Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) }
         HuddleGraph.files(app).putIncoming(emptyList())
     }
 
