@@ -25,9 +25,11 @@ import app.lyrify.huddle.FileStep
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.GoldenServer
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePhotoFiles
+import app.lyrify.huddle.PastFriend
 import app.lyrify.huddle.HuddleServer
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
@@ -46,8 +48,15 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlaceFile
 import app.lyrify.player.PlayerCore
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueFiles
+import app.lyrify.player.QueueItem
+import app.lyrify.player.QueueSource
+import app.lyrify.player.QueuesJson
 import app.lyrify.player.Repeat
+import app.lyrify.player.SourceKind
+import app.lyrify.player.pickedSource
 import app.lyrify.player.queuesStore
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.ReceivedSongs
@@ -62,6 +71,7 @@ import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.StoredPlay
 import app.lyrify.tags.Settled
+import app.lyrify.ui.sharedWords
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -332,6 +342,33 @@ class From460Test {
             assertTrue("the backup is a whole one", texts.any { "Paper Lantern" in it })
             assertTrue("4.6.0 given it goes on asking before a download", texts.any { "\"autoDownload\":false" in it })
             assertEquals(emptyList<String>(), listOf("file-listen", "Glass Tide", "\"landed\"").filter { word -> texts.any { word in it } })
+        }
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["from460.queues"])
+    fun `a queue of a phone of 4_6_0 comes back with its songs`() {
+        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        val songs = listOf(LANTERN, BELL).mapIndexed { i, name -> QueueItem(i + 1L, SongRef("/storage/emulated/0/Music/Harbour Glass/$name")) }
+        val camp = QueueSource(SourceKind.CAMP, campId, "Auk")
+        val cards = QueueSource(SourceKind.HUDDLE, "picked", sharedWords("huddle_title"))
+        val first = QueueBook(listOf(Queue("q1", camp, songs, index = 1, positionMs = 30_000)), saved = listOf("q1"), nextId = 2, nextUid = 3)
+        val words = listOf("Harbour nights", "Kit from the pier", "auk's camp · 9:30 PM", "From Rook", "Rook", "From Kit", "From Kestrel", "Wren's Camp", "From Merle · 21:30", "Merle's Camp · 21:30")
+        val book = (words.map { it to pickedSource("") } + ("Auk" to camp.copy(kind = SourceKind.PICKED)) + ("Huddle night" to cards)).fold(first) { now, (word, source) -> now.newQueue(word, songs.map { it.song }, source, now = 1)!!.book }
+        unpacked { name, _ -> if (name == "files/datastore/queues.json") QueuesJson.encode(book) else null }
+        started(huddle = true) {
+            assertTrue(HuddleFiles.of(app).change { state ->
+                state.copy(friends = state.friends.map { if (it.name == "Kit") it.copy(taken = "Kestrel") else it }, past = state.past + PastFriend("f9", "Rook", leftAt = 1))
+            })
+            val bytes = Backups.make(app)!!.bytes
+            val files = BackupFixtures.entries(bytes)
+            assertTrue("Huddle's part", HuddleBackup.locked(files.single { it.first == BackupBundle.HUDDLE }.second))
+            // Auk & Rook: an artist in the settings of that phone.
+            assertEquals("the sections", emptyList<String>(), files.filterNot { it.first == BackupBundle.HUDDLE }.filter { (_, text) -> listOf("Auk", "Kit from the pier", "From Kit", "Kestrel", "Wren", "Rook", "Merle", campId).any { text.replace("Auk & Rook", "").contains(it, ignoreCase = true) } }.map { it.first })
+            val queues = BackupFixtures.contents(bytes).queues!!.queues
+            assertEquals("the songs", List(13) { "" to listOf(LANTERN, BELL) }, queues.map { queue -> queue.source.name to queue.items.map { it.song.name } })
+            assertEquals("the words", listOf(null, "Harbour nights") + List(10) { null } + "Huddle night", queues.map { it.name })
+            assertEquals("the phone's own", book.queues.map { it.source to it.name }, stores.queues()?.queues?.map { it.source to it.name })
         }
     }
 

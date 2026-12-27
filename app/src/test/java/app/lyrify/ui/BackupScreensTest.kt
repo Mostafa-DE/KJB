@@ -262,7 +262,7 @@ class BackupScreensTest {
         // Plainly what it does: it locks them; without it, the file holds them readable.
         assertEquals("Off. Anyone with your backup file can read your friends and keys", texts["huddle_backup_off"])
         assertEquals(
-            "Locks your friends and their keys in your backups. Without one, anyone with the backup file can read them. You need it to bring them back on a new phone. KJB can't show it to you again.",
+            "Locks your friends and their keys in your backups. Without one, anyone with the backup file can read them. Your songs, playlists, plays, searches and settings are never locked. You need the passphrase to bring your friends back on a new phone. KJB can't show it to you again.",
             texts["huddle_passphrase_text"],
         )
         assertEquals("Your backups now lock your friends", texts["huddle_passphrase_saved"])

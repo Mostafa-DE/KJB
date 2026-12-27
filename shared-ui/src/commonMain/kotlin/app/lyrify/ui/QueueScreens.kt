@@ -103,7 +103,6 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.Undo
 import app.lyrify.player.campCopy
-import app.lyrify.player.pickedSource
 import app.lyrify.player.queueNames
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
@@ -347,7 +346,7 @@ fun OneQueuePage(id: String) {
                             shown,
                             book,
                             // A new queue of the Camp's songs is this phone's own, never a Camp's copy.
-                            onAddAll = { sheets.show(OpenSheet.AddTo(shown.items.map { it.song }, shown.source.takeUnless { it.kind == SourceKind.CAMP } ?: pickedSource(""), name)) }.takeIf { graph.features.songSheets },
+                            onAddAll = { sheets.show(OpenSheet.AddTo(shown.items.map { it.song }, shown.source.let { if (it.kind == SourceKind.CAMP) it.copy(kind = SourceKind.PICKED) else it }, name)) }.takeIf { graph.features.songSheets },
                             onRename = { dialog = QueueDialog.RENAME },
                             onSave = {
                                 saving = shown
