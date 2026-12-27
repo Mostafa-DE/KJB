@@ -328,14 +328,14 @@ class SheetDismissTest {
     }
 
     /** A fling ends in the sheet as Back begins to slide it away, then [then]: whether the fling is let go, and the sheet stands. */
-    private fun flingAsBackSlidesIt(then: (close: () -> Unit) -> Unit = {}): Pair<Boolean, Boolean> {
+    private fun flingAsBackSlidesIt(dismissible: () -> Boolean = { true }, then: (close: () -> Unit) -> Unit = {}): Pair<Boolean, Boolean> {
         val words = "Wren asks to join"
         val inside = NestedScrollDispatcher()
         var open by mutableStateOf(true)
         lateinit var outside: CoroutineScope
         show {
             outside = rememberCoroutineScope()
-            if (open) LyrifySheet(onDismiss = { open = false }) { Text(words, Modifier.height(300.dp).nestedScroll(object : NestedScrollConnection {}, inside)) }
+            if (open) LyrifySheet(onDismiss = { open = false }, dismissible = dismissible()) { Text(words, Modifier.height(300.dp).nestedScroll(object : NestedScrollConnection {}, inside)) }
         }
         compose.settle()
         compose.mainClock.autoAdvance = false
@@ -380,7 +380,25 @@ class SheetDismissTest {
     )
 
     @Test
-    fun aFlingThatWaitsForABackItsSheetRefusesGoesOnToTheSheet() {
+    fun aSheetWhoseWorkBeginsAsBackSlidesItAwayIsBackWithTheFlingThatWaitedAndStays() {
+        var busy by mutableStateOf(false)
+        val stands = flingAsBackSlidesIt(dismissible = { !busy }) {
+            busy = true
+            fun top() = compose.onNodeWithText("Wren asks to join").getUnclippedBoundsInRoot().top
+            // Two seconds. By itself a sheet still asked for is back after one.
+            val tops = (1..120).map {
+                compose.mainClock.advanceTimeByFrame()
+                top()
+            }
+            val back = tops.drop(40)
+            assertTrue("not slid away and back in 40 frames: $tops", tops.max() > back.first() + 200.dp)
+            assertEquals("$tops", setOf(back.first()), back.toSet())
+        }
+        assertEquals(true to true, stands)
+    }
+
+    @Test
+    fun aFlingThatEndsAsASheetRefusesBackIsNotDropped() {
         var busy by mutableStateOf(false)
         val inside = NestedScrollDispatcher()
         lateinit var outside: CoroutineScope
@@ -421,6 +439,8 @@ class SheetDismissTest {
             val fling = compose.runOnUiThread { outside.launch { inside.dispatchPostFling(Velocity.Zero, Velocity.Zero) } }
             if (end == 0) compose.dismissSheet("back", words)
             repeat(second) { compose.mainClock.advanceTimeByFrame() }
+            // Without the wait this one is over in a frame. Material itself keeps a later one longer than the wait does.
+            if (end == 1 && second > 1) assertFalse("it didn't wait, $second frames on", fling.isCompleted)
             compose.dismissSheet("back", words)
             compose.mainClock.autoAdvance = true
             compose.settle()

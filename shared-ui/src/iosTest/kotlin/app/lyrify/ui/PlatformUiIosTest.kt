@@ -334,7 +334,7 @@ class PlatformUiIosTest {
         var open by mutableStateOf(true)
         val outside = sheetToFling(back, inside, { open }) { open = false }
         // By a finger or not, the fling's end in frames after Back, and a second Back's after that, if any.
-        val cases = listOf(false, true).flatMap { finger -> (0..3).flatMap { end -> listOf(null, 0, 1).map { Triple(finger, end, it) } } }
+        val cases = listOf(false, true).flatMap { finger -> (0..3).flatMap { end -> listOf(null, 0, 1, 3).map { Triple(finger, end, it) } } }
         val after = cases.associateWith { (finger, end, second) ->
             open = true
             waitForIdle()
@@ -343,13 +343,10 @@ class PlatformUiIosTest {
             runOnUiThread { back.backCompleted() }
             repeat(end) { mainClock.advanceTimeByFrame() }
             val fling = runOnUiThread { outside.launch { inside.dispatchPostFling(Velocity.Zero, Velocity.Zero) } }
-            if (second != null) {
-                repeat(second) { mainClock.advanceTimeByFrame() }
-                runOnUiThread { back.backCompleted() }
-            } else if (end > 0) {
-                mainClock.advanceTimeByFrame()
-                assertFalse(fling.isCompleted, "it didn't wait, $end frames after Back, by a finger $finger")
-            }
+            repeat(second ?: 3) { mainClock.advanceTimeByFrame() }
+            // Without the wait this one is over in a frame. Material itself keeps a later one longer than the wait does.
+            if (end == 1 && (second ?: 3) > 1) assertFalse(fling.isCompleted, "it didn't wait, by a finger $finger, a second Back after $second")
+            if (second != null) runOnUiThread { back.backCompleted() }
             mainClock.autoAdvance = true
             waitForIdle()
             fling.isCompleted to open
