@@ -4734,11 +4734,14 @@ class Camp(
             }
             val host = v.hostId ?: continue
             if (!state.autoSend) {
+                if (before != null) continue
+                val here = files.playableNow(song.hash) != null
                 // The look can outlast this phone's stay, its host and its rules: said only in the stay it was for, of the Camp as it is now.
-                if (before == null && files.playableNow(song.hash) == null) lock.withLock {
-                    val now = _view.value
-                    if (now.phase in MEMBER && stay == began && now.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(now.hostName.orEmpty()))
-                }
+                val now = lock.withLock {
+                    _view.value.takeIf { it.phase in MEMBER && stay == began }?.also { if (!here && it.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(it.hostName.orEmpty())) }
+                } ?: continue
+                // This member's answer holds for a friend's copy, whether the host sends songs or not.
+                if (keepsSongs(now)) files.keepHere(song.hash)
                 continue
             }
             if (lock.withLock { due(v, song.hash) } == null) continue

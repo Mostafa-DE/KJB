@@ -2768,6 +2768,57 @@ class SongFilesTest {
     }
 
     @Test
+    fun `A friend's song on Listen first is kept by a member who keeps the Camp's songs though its host sends none, and as it was where they are not kept, end to end`() = runTest(timeout = END_TO_END_MAX) {
+        val logs = ArrayList<JdbcHuddleLog>()
+        val rooms = ArrayList<TwoCamps>()
+        try {
+            val off = CampSettings(autoSend = false)
+            // The host's rules as the Camp starts, this member's setting, and whether its host stops sending after a tapped Keep.
+            for ((case, rules, keeps, stops) in listOf(
+                Sendless("none sent", off, keeps = true, stops = false),
+                Sendless("none sent any more", CampSettings(), keeps = false, stops = true),
+                Sendless("Not kept", off, keeps = false, stops = false),
+                Sendless("a host whose songs are not kept", off.copy(membersKeep = false), keeps = true, stops = false),
+            )) {
+                var now = 1_000L
+                val two = TwoCamps(case, this, huddles(logs), { now }, keeps, rules).also(rooms::add)
+                two.member.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+                val song = if (stops) two.host.song(Random(127).nextBytes(200_000), at = "Music/Paper Lantern.mp3").also { two.host.phone.library += it } else two.song
+                val fileId = two.friendsCard(song)
+                val hash = two.files.incoming.value.getValue(fileId).file.hash
+                assertEquals(FileStep.DONE, two.files.receive(fileId))
+                two.joined()
+                two.till("$case: listening") { two.camp.view.value.phase == CampPhase.LISTENING }
+                if (stops) {
+                    two.camp.keep(true)
+                    two.hostCamp.changeRules(off)
+                    two.till("$case: heard") { two.camp.view.value.state?.autoSend == false }
+                    assertTrue(two.hostCamp.add(listOf(song.ref)))
+                }
+                two.till("$case: looked for") { hash in two.camp.view.value.lookedUp }
+                var looks = 0
+                two.till("$case: more looks", stepMs = 250) { ++looks > 20 }
+                val kept = keeps && rules.membersKeep || stops
+                assertEquals("$case: marked", kept, two.member.marked())
+                if (kept) two.till("$case: kept") { !two.files.incoming.value.getValue(fileId).listen }
+                now += 8 * DAY_MS
+                two.files.resume()
+                val row = two.files.incoming.value.getValue(fileId)
+                assertEquals("$case: past its days", if (kept) FileStage.SAVED to false else FileStage.EXPIRED to true, row.stage to row.listen)
+                if (kept) assertEquals("$case: in the library, once", listOf(FileStage.SAVED, false, true, 200_000, 1), two.member.landed(backgroundScope))
+            }
+        } finally {
+            withContext(NonCancellable) {
+                rooms.forEach { it.close() }
+                backgroundScope.coroutineContext.job.cancelAndJoin()
+            }
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
+
+    private data class Sendless(val case: String, val rules: CampSettings, val keeps: Boolean, val stops: Boolean)
+
+    @Test
     fun `A song a member adds that the host has only on Listen first, here or on its way, is kept by the host, and one its library has marks nothing, end to end`() = runTest(timeout = END_TO_END_MAX) {
         val logs = ArrayList<JdbcHuddleLog>()
         val rooms = ArrayList<TwoCamps>()
@@ -11769,8 +11820,8 @@ class SongFilesTest {
             }
         }
 
-        /** Juniper sends the song to Wren as a friend, whole on the server; its file id. */
-        suspend fun friendsCard(): String {
+        /** Juniper sends [song] to Wren as a friend, whole on the server; its file id. */
+        suspend fun friendsCard(song: Song = this.song): String {
             assertEquals(SendAnswer.SENT, hostFiles.send(song, listOf(wrenThere.id)))
             val fileId = server.files.keys.single()
             assertEquals(FileStep.DONE, hostFiles.upload(fileId))

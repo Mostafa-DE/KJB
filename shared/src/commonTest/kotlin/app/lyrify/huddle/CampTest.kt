@@ -4658,7 +4658,8 @@ class CampTest {
     @Test
     fun `a song missing while the host sent none is asked for once the host sends songs`() = runTest {
         val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = false))
-        assertEquals(0, asked(net))
+        wait(3_000)
+        assertEquals(0 to 1, asked(net) to net["kit"].files.looks, "asks, and looks at the disk")
         net["wren"].camp.changeRules(CampSettings())
         wait(3_000)
         assertEquals(1, asked(net))
