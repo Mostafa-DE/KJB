@@ -508,10 +508,10 @@ class BookStartTest {
             override suspend fun save(state: BookState): Boolean = true
         }, backgroundScope)
         runCurrent()
-        books.keepFor(musicPlaying, library, now = 300, heard = true)
-        books.keepFor(converted, null, now = 300, heard = true)
+        books.keepFor(musicPlaying, library, now = 300, listenedTo = true)
+        books.keepFor(converted, null, now = 300, listenedTo = true)
         assertEquals(state, books.state.value)
-        books.keepFor(converted, library, now = 300, heard = true)
+        books.keepFor(converted, library, now = 300, listenedTo = true)
         val kept = books.state.value
         assertEquals(BookPlace(0, 600_000), kept.placeOf(oneFile))
         assertEquals(300L, kept.entryOf(oneFile)?.lastPlayedAt)

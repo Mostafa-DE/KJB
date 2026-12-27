@@ -45,7 +45,7 @@ suspend fun PlayerCore.openedIntoBook(library: Library, books: BookStore, copyOf
         queues.openedAsBook(library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now())
             .also { made -> playingBook(made?.book?.current, library)?.let { books.opened(it.book, queues.current!!.updatedAt) } }
     }
-    if (book.value.currentId != was) books.keepFor(book.value, library, now(), heard = true)
+    if (book.value.currentId != was) books.keepFor(book.value, library, now(), listenedTo = true)
 }
 
 /**

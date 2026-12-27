@@ -113,7 +113,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
     }
 
-    /** [book] at [place] [now], none of it heard since the last one (a seek or a stop while paused): a finished book stays as it is. */
+    /** [book] at [place] [now], none of it heard since its place was last kept: a finished book stays as it is. */
     fun withPlaceUnheard(book: Book, place: BookPlace, now: Long): BookState =
         if (entryOf(book)?.finished == true) this else withPlace(book, place, now)
 
@@ -346,10 +346,10 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
         _marked.tryEmit(OwnMark(book, finished = true))
     }
 
-    /** The player's [place] in [book], kept [now]: [heard] when the book's own sound came since the last one. */
-    fun keep(book: Book, place: BookPlace, now: Long, heard: Boolean) {
-        if (heard) listened += book.id
-        change { if (heard) it.withPlace(book, place, now) else it.withPlaceUnheard(book, place, now) }
+    /** The player's [place] in [book], kept [now]: [listenedTo] when the book's own sound came since the last one. */
+    fun keep(book: Book, place: BookPlace, now: Long, listenedTo: Boolean) {
+        if (listenedTo) listened += book.id
+        change { if (listenedTo) it.withPlace(book, place, now) else it.withPlaceUnheard(book, place, now) }
     }
 
     /**

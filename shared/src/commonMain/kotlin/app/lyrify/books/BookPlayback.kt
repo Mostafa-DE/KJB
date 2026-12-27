@@ -190,14 +190,14 @@ fun QueueBook.resumeAsBook(queueId: String, library: Library?, state: BookState,
     queue(queueId)?.let { openedAsBook(it, library, state, copyOf, now) } ?: asBook(resume(queueId, now), library, state, now)
 
 /**
- * The place of the book [queues] play now kept in `books.json` as its own, at [now], [heard] or not ([BookStore.keep]):
+ * The place of the book [queues] play now kept in `books.json` as its own, at [now], [listenedTo] or not ([BookStore.keep]):
  * what an "Opened file" queue that became the book ([openedAsBook]) brings, so the Books tab's Continue and the next start
  * go on from there. Nothing for music, or before the library is read.
  */
-fun BookStore.keepFor(queues: QueueBook, library: Library?, now: Long, heard: Boolean) {
+fun BookStore.keepFor(queues: QueueBook, library: Library?, now: Long, listenedTo: Boolean) {
     val queue = queues.current ?: return
     val playing = playingBook(queue, library) ?: return
-    keep(playing.book, BookPlace(playing.partIndex, queue.positionMs), now, heard)
+    keep(playing.book, BookPlace(playing.partIndex, queue.positionMs), now, listenedTo)
 }
 
 /** The book whose queue plays, and the part playing in it ([partIndex] in [Book.parts]). */
@@ -282,7 +282,7 @@ suspend fun PlayerCore.resumeIntoBook(queueId: String, library: Library?, books:
             }
         }
     }
-    if (item != null) books.keepFor(book.value, library, now(), heard = false)
+    if (item != null) books.keepFor(book.value, library, now(), listenedTo = false)
     return true
 }
 
@@ -298,7 +298,7 @@ fun bookSpeeds(core: PlayerCore, library: StateFlow<LibraryState>, store: BookSt
  * music or another book takes over, where it was last seen (to the second); the book's last part played to its end
  * makes it finished. [playing] names the book and part playing now, null for music. A book started before its place could
  * be read is taken to it once it is ([goTo], [BookStore.goesBack]). A finished book stays so until it is heard again
- * ([heard]); the person's own marks on the book playing pause it or take it to its start ([BookStore.marked]). Main thread.
+ * ([listenedTo]); the person's own marks on the book playing pause it or take it to its start ([BookStore.marked]). Main thread.
  */
 class BookDriver(
     private val port: ExtrasPort,
@@ -317,7 +317,7 @@ class BookDriver(
     private var from = BookPlace()
 
     /** Whether the book's own sound came since its place was last kept. */
-    private var heard = false
+    private var listenedTo = false
 
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
@@ -385,15 +385,15 @@ class BookDriver(
     }
 
     private fun keep(book: Book, at: BookPlace) {
-        store.keep(book, at, clock(), heard)
-        heard = false
+        store.keep(book, at, clock(), listenedTo)
+        listenedTo = false
     }
 
     private fun marked(mark: OwnMark) {
         if (playing()?.book?.id != mark.book.id) return
         if (!mark.finished) return goTo(BookStart(mark.book, BookPlace()))
         // What sounded up to the pause, a moment after the mark, is no new listen.
-        heard = false
+        listenedTo = false
         sounding.value = false
         port.setPlayWhenReady(false)
     }
@@ -401,7 +401,7 @@ class BookDriver(
     /** Notes the part playing and where, and that it was heard once it moved on while it sounded. */
     private fun look() {
         val now = seen() ?: return
-        if (sounding.value && current != null && port.positionMs > lastMs) heard = true
+        if (sounding.value && current != null && port.positionMs > lastMs) listenedTo = true
         lastMs = port.positionMs
         if (current == null) from = BookPlace(now.partIndex, lastMs)
         current = now
