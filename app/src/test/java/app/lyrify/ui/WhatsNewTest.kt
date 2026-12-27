@@ -122,7 +122,7 @@ class WhatsNewTest {
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, null, null), next.cards.map { it.tryIt })
         assertEquals(
             listOf(
-                "Friends whose phone is a different kind from yours can have KJB now too. Ask whoever gave you KJB how they get it, then start a Camp and hear the same song at the same moment. Turn it up \uD83E\uDD18",
+                "KJB plays on the other kind of phone now too. Not the same phone as your friend? Same Camp, same song, same moment. Backstage passes are few for now, so ask whoever gave you KJB. Turn it up \uD83E\uDD18",
                 "With Listen first, you play it from its card. Tap Keep if it rocks, or it goes after 7 days. What KJB already saved stays. Want Always keep, or to be asked before each download? Pick it in Settings, Huddle.",
                 "Someone skipped your song? Now the Camp says who. It also says who went back, jumped ahead or picked a song. The host needs KJB 4.7 for it. No hard feelings \uD83C\uDFB8",
                 "A title or artist too long for the player now scrolls by, so you can read all of it. Yes, even that live version from 1987.",
