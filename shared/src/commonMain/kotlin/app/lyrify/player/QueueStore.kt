@@ -25,13 +25,17 @@ val OWN_QUEUE_KEY: Regex = Regex("""#q\d+$""")
 fun asPicked(queue: Queue): Queue {
     val source = queue.source
     val huddle = source.kind == SourceKind.CAMP || source.kind == SourceKind.HUDDLE ||
-        (source.kind == SourceKind.PICKED && (Messages.RANDOM_ID.matches(source.key.substringBefore('#')) || source.key.startsWith("friend:")))
+        (source.kind == SourceKind.PICKED && source.key.substringBefore('#').let { Messages.RANDOM_ID.matches(it) || PLAYS_KEY.matches(it) })
     if (!huddle) return queue
     return queue.copy(
         source = pickedSource("").let { it.copy(key = "${it.key}#${queue.id}") },
-        name = queue.name?.takeUnless { source.name.isNotBlank() && it.holds(source.name.trim()) },
+        // Cards of several friends are called Huddle's (cardsSource).
+        name = queue.name?.takeUnless { source.name.isNotBlank() && source.name != "Huddle" && it.holds(source.name.trim()) },
     )
 }
+
+/** The key of a friend's one queue ([QueueBook.playAlong]): their id, before 4.1 with the time of a play. */
+private val PLAYS_KEY = Regex("""friend:.+|[A-Za-z0-9_-]{11}:\d+""")
 
 /** Whether [words] are in this text as whole words, case aside. */
 private fun String.holds(words: String): Boolean = generateSequence(indexOf(words, ignoreCase = true)) { indexOf(words, it + 1, ignoreCase = true) }

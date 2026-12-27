@@ -48,6 +48,8 @@ class BackupQueuesTest {
     private val mood = queue(8, QueueSource(SourceKind.PICKED, "mood", "Keep this mood"), "Slow ones", listOf(water, lantern))
     private val night = queue(9, QueueSource(SourceKind.CAMP, CARD_ID, ""), "Night songs", listOf(bell))
     private val older = queue(10, QueueSource(SourceKind.PICKED, "friend:$FRIEND_ID", "Rook"), "rook's songs", listOf(lantern, water))
+    private val oldest = queue(12, QueueSource(SourceKind.PICKED, "$FRIEND_ID:1799989200000", "Rook"), "Rook's evening", listOf(bell, lantern, water))
+    private val called = queue(13, QueueSource(SourceKind.PICKED, "picked#q13", ""), "From Rook · 21:30", listOf(bell, lantern))
 
     /** Shuffled, with a song to play next, Smart shuffle and a mood on. */
     private val mixed = queue(11, QueueSource(SourceKind.HUDDLE, CARD_ID, "Auk"), songs = listOf(water, bell, lantern)).let { queue ->
@@ -57,11 +59,11 @@ class BackupQueuesTest {
 
     /** The Camp's queue playing, Sunday's, the mood and the mixed one saved, that one pinned, the rest in Recent. */
     private val book = QueueBook(
-        queues = listOf(camp, campOnOwn, card, plays, cards, sunday, album, mood, night, older, mixed),
+        queues = listOf(camp, campOnOwn, card, plays, cards, sunday, album, mood, night, older, mixed, oldest, called),
         currentId = "q1",
-        recent = listOf("q2", "q3", "q4", "q5", "q7", "q9", "q10"),
+        recent = listOf("q2", "q3", "q4", "q5", "q7", "q9", "q10", "q12", "q13"),
         saved = listOf("q6", "q8", "q11"),
-        nextId = 12,
+        nextId = 14,
         nextUid = 200,
         pinned = listOf("q11"),
     )
@@ -69,10 +71,10 @@ class BackupQueuesTest {
     private fun picked(queue: Queue, name: String? = null) = queue.copy(source = QueueSource(SourceKind.PICKED, "picked#${queue.id}", ""), name = name)
 
     /** Every queue where it was, at its song and second. */
-    private val written = book.copy(queues = listOf(picked(camp), picked(campOnOwn), picked(card), picked(plays), picked(cards), picked(sunday, "Sunday songs"), album, mood, picked(night, "Night songs"), picked(older), picked(mixed)))
+    private val written = book.copy(queues = listOf(picked(camp), picked(campOnOwn), picked(card), picked(plays), picked(cards), picked(sunday, "Sunday songs"), album, mood, picked(night, "Night songs"), picked(older), picked(mixed), picked(oldest), picked(called)))
 
     private fun assertWritten(huddle: String?) {
-        val bytes = zip(snapshot.copy(queues = book, huddle = huddle))
+        val bytes = zip(snapshot.copy(queues = book, huddle = huddle, labels = listOf("Rook", "From Rook", "Rook's Camp")))
         val open = entries(bytes).filterNot { it.first == BackupBundle.HUDDLE }
         assertTrue("the queues are in it", open.any { (_, text) -> "Sunday songs" in text })
         assertEquals(
@@ -103,6 +105,8 @@ class BackupQueuesTest {
         val source = QueueSource(SourceKind.PICKED, CAMP_ID, "Al")
         val own = listOf("Sunday songs", "All night", "Final songs", "Al2")
         assertEquals(own + List(4) { null }, words(source, own + listOf("Al", "al's night", "From AL", "Medal, al"), huddle = null, labels = emptyList()))
+        // Cards of several friends are called Huddle's.
+        assertEquals(listOf("Huddle night"), words(QueueSource(SourceKind.HUDDLE, "picked", "Huddle"), listOf("Huddle night"), huddle = null, labels = emptyList()))
     }
 
     @Test
@@ -145,7 +149,7 @@ class BackupQueuesTest {
     private companion object {
         const val CAMP_ID = "Y2FtcC1vbmUtMTIzNDU2Nw"
         const val CARD_ID = "Y2FyZC1vbmUtMTIzNDU2Nw"
-        const val FRIEND_ID = "ZnJpZW5kLTEyMw"
+        const val FRIEND_ID = "ZnJpZW5kMTI"
         const val MANIFEST = """{"format":2,"appVersion":"3.0.0","createdAt":1800000000000,"songs":{"version":1},"sections":{"queues":{"version":1}},"huddle":{"version":3}}"""
         const val SONGS = """{"songs":[{"path":"/storage/emulated/0/Music/Harbour Glass/01 Paper Lantern.mp3","title":"Paper Lantern","artist":"Kit Calloway","album":"Harbour Glass","durationMs":201000,"relativePath":"Music/Harbour Glass/01 Paper Lantern.mp3","sizeBytes":4000000}""" +
             """,{"path":"/storage/emulated/0/Music/Harbour Glass/02 Tide Bell.mp3","title":"Tide Bell","artist":"Kit Calloway","album":"Harbour Glass","durationMs":185000,"relativePath":"Music/Harbour Glass/02 Tide Bell.mp3","sizeBytes":4000000}""" +
