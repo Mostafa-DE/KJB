@@ -638,6 +638,8 @@ class HuddleGraphIosTest {
         val made = launch(started = true, http = online)
         startHuddle(firebase, keys)
         assertTrue(mainUntil { checkNotNull(made.socket).wanted && made.address != null }, "KJB started")
+        assertTrue(mainUntil { items.value.isNotEmpty() }, "the keychain left as it was")
+        assertEquals(listOf<String?>(null), items.value, "what a KJB deleted before left there goes")
         post(UIApplicationDidEnterBackgroundNotification)
         post(UIApplicationWillEnterForegroundNotification)
         assertFalse(mainUntil(1.seconds) { firebase.steps.isNotEmpty() }, "asked ${firebase.steps}")

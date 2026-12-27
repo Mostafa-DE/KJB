@@ -421,7 +421,7 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
-    /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows the wake-up, whatever Settings says of friends' open Camps, and KJB fetches once it is open. */
+    /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows every wake-up, whatever Settings says of friends' open Camps, and KJB's notification extension says what came. */
     val wakesItself: Boolean,
     /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there. */
     val tools: Boolean,
