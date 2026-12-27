@@ -678,6 +678,29 @@ class SlotPartsTest {
     }
 
     @Test
+    fun aQueueWithTheBooksPartsInAnotherOrderPlaysOnAfterASong() = runTest {
+        for ((from, next) in listOf(0 to 2, 2 to 1)) {
+            val order = listOf(folderParts[0], folderParts[2], folderParts[1])
+            val songAt = order.indexOf(folderParts[from]) + 1
+            val rig = Rig(this, order.take(songAt) + lantern + order.drop(songAt))
+            val book = rig.library.books.single()
+            rig.play(bookSource(book), index = songAt - 1)
+            rig.rendered(599_000)
+            // Each on the slot the one before it left free.
+            rig.toTheEnd(0)
+            rig.sync()
+            assertEquals(songAt to true, rig.engine.index to rig.engine.playWhenReady, "the song plays")
+            rig.rendered(10_000, slot = 1)
+            rig.toTheEnd(1)
+            rig.sync()
+            assertEquals(Triple(songAt + 1, 0L, true), Triple(rig.engine.index, rig.engine.positionMs, rig.engine.playWhenReady), "song $songAt")
+            rig.rendered(5_000)
+            rig.engine.setPlayWhenReady(false)
+            assertEquals(false to BookPlace(next, 5_000), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, "song $songAt")
+        }
+    }
+
+    @Test
     fun aLastPartShorterThanASecondFinishesTheBookAfterASongToo() = runTest {
         val rig = Rig(this, folderParts.take(2) + lantern + song("Audiobooks/Folder Book/3.mp3", album = "Folder Book", track = 3, durationMs = 700))
         val book = rig.library.books.single()

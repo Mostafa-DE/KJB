@@ -536,6 +536,22 @@ class BookSessionTest {
     }
 
     @Test
+    fun `a queue with the book's parts in another order plays on after a song, the part before it heard to its end`() = runTest {
+        for (crossfade in listOf(0, 6)) {
+            for ((from, next) in listOf(0 to 2, 2 to 1)) {
+                val order = listOf(parts[0], parts[2], parts[1])
+                val songAt = order.indexOf(parts[from]) + 1
+                val run = Wired(this, InMemory(), order.take(songAt) + music + order.drop(songAt), index = songAt - 1, positionMs = 595_000, crossfade = crossfade)
+                run.engine.setPlayWhenReady(true)
+                run.rig.run(15_000)
+                assertEquals("crossfade $crossfade: the song plays", songAt, run.engine.index)
+                run.rig.run(25_000)
+                run.standsIn("crossfade $crossfade, song $songAt", next, 0, plays = true)
+            }
+        }
+    }
+
+    @Test
     fun `a book whose queue goes as it plays is left where it was, not finished`() = runTest {
         for (crossfade in listOf(0, 6)) {
             val run = Wired(this, InMemory(), index = 1, positionMs = 300_000, crossfade = crossfade)
