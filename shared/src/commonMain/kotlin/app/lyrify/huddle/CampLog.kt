@@ -177,14 +177,14 @@ data class CampRecap(
         )
     }
 
-    /** Whether a backup may bring this Camp back: one that ended, every text, time, count and list in it within what the screens show. */
+    /** Whether a backup may bring this Camp back: one that ended, not before it started, every text, time, count and list in it within what the screens show. */
     fun withinLimits(): Boolean {
         // Half an emoji is refused too: a row that holds one can't be read again.
         fun texts(of: Iterable<String?>, max: Int = Messages.TEXT_MAX) = of.all { it == null || it.length <= max && it.encodeToByteArray().decodeToString() == it }
         fun times(of: Iterable<Long>) = of.all { it in 0..TIME_MAX }
         fun lengths(of: Iterable<Long>) = of.all { it in 0..MS_MAX }
         fun counts(of: Iterable<Int>) = of.all { it in 0..COUNT_MAX }
-        return endedAt != null && campId.isNotEmpty() &&
+        return endedAt != null && endedAt >= startedAt && campId.isNotEmpty() &&
             listOf(friends, sent, received, loved).all { it.size <= LIST_MAX } && listOf(songs, dedications, goodbyes).all { it.size <= LIST_MAX } &&
             texts(listOf(campId, host, newHost, closing) + friends.keys + sent.keys + received.keys + loved.keys) &&
             texts(songs.flatMap { listOf(it.hash, it.song.title, it.song.artist, it.song.album) }) &&

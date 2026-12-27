@@ -267,6 +267,7 @@ class CampsRestoreTest {
             "start past the last day" to base.copy(startedAt = CampRecap.TIME_MAX + 1),
             "end before 1970" to base.copy(endedAt = -1),
             "end past the last day" to base.copy(endedAt = CampRecap.TIME_MAX + 1),
+            "end before the start" to base.copy(endedAt = base.startedAt - 1),
             "host" to base.copy(host = long),
             "time together below 0" to base.copy(togetherMs = -1),
             "time together" to base.copy(togetherMs = CampRecap.MS_MAX + 1),
