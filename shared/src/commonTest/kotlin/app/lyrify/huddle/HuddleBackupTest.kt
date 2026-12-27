@@ -68,7 +68,7 @@ class HuddleBackupTest {
         private val kept = ArrayList<KeptCard>()
         private val played = ArrayList<FriendPlay>()
 
-        override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long): Boolean {
+        override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long, camps: List<CampRecap>): Boolean {
             kept += cards
             played += plays
             return true

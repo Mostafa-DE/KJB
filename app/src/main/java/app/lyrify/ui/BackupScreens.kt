@@ -111,7 +111,7 @@ internal fun sectionLabel(section: Section): Int = when (section) {
 }
 
 /** Whether a restore brought back all it was asked to: else the summary after it is "Partly restored". */
-internal fun complete(result: RestoreResult): Boolean = result.failed.isEmpty() && result.placesLeftOut == 0 && result.bookmarksLeftOut == 0
+internal fun complete(result: RestoreResult): Boolean = result.failed.isEmpty() && result.placesLeftOut == 0 && result.bookmarksLeftOut == 0 && result.campsLeftOut == 0
 
 /** The summary's lines after a restore: each section restored with what it brought back (Settings and Time in books count nothing). */
 internal fun restoredRows(result: RestoreResult): List<Pair<Section, Int?>> =
@@ -274,7 +274,7 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
                 }
                 // Huddle came back: its started-over note goes, as AppBackupStores.restored takes the sections' away.
                 if (friends != null) StartedOver(app.filesDir, HuddleSerializer.NOTE).clear()
-                val result = withContext(NonCancellable) { Backups.restore(app, summary.plan, summary.chosen, huddleBack = friends != null) }
+                val result = withContext(NonCancellable) { Backups.restore(app, summary.plan, summary.chosen, huddleBack = friends != null) }.copy(campsLeftOut = friends?.campsLeftOut ?: 0)
                 val missing = withContext(Dispatchers.Default) { summary.plan.missing(summary.chosen) }
                 val ai = Section.SETTINGS in result.restored && summary.plan.contents.aiLyrics == true
                 picked.value = null
@@ -321,8 +321,8 @@ private fun release(app: Context, tree: String) {
  * The restore sheet: the summary (when the backup was made, a check box per section with what it holds, the parts a
  * newer KJB made, the songs not on this phone, what merges and what replaces, and that past Camps and Undo history
  * aren't included), then Restore; then, after the restore, one summary of what came back (each part with its count), the songs not found
- * on this phone, the tones whose files aren't here, the devices to pick again, the parts that failed and the places and
- * bookmarks the limits left out. Shows nothing otherwise.
+ * on this phone, the tones whose files aren't here, the devices to pick again, the parts that failed and the places,
+ * bookmarks and past Camps the limits left out. Shows nothing otherwise.
  */
 @Composable
 private fun RestoreSheet(state: MutableState<RestoreSheet?>, onRestore: (RestoreSheet.Summary) -> Unit, onClose: () -> Unit) {
@@ -355,6 +355,9 @@ private fun RestoreSheet(state: MutableState<RestoreSheet?>, onRestore: (Restore
             }
             if (result.bookmarksLeftOut > 0) {
                 Text(pluralStringResource(R.plurals.restore_bookmarks_full, result.bookmarksLeftOut, formatCount(result.bookmarksLeftOut)), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+            }
+            if (result.campsLeftOut > 0) {
+                Text(pluralStringResource(R.plurals.restore_camps_full, result.campsLeftOut, formatCount(result.campsLeftOut)), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
             }
             Text(stringResource(R.string.restore_undo), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }

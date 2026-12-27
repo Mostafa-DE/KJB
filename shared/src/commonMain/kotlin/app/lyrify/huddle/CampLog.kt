@@ -176,6 +176,24 @@ data class CampRecap(
         )
     }
 
+    /** Whether a backup may bring this Camp back: one that ended, every text, time, count and list in it within what the screens show. */
+    fun withinLimits(): Boolean {
+        fun texts(of: Iterable<String?>) = of.all { (it?.length ?: 0) <= Messages.TEXT_MAX }
+        fun times(of: Iterable<Long>) = of.all { it in 0..TIME_MAX }
+        fun lengths(of: Iterable<Long>) = of.all { it in 0..MS_MAX }
+        fun counts(of: Iterable<Int>) = of.all { it in 0..COUNT_MAX }
+        return endedAt != null && campId.isNotEmpty() &&
+            listOf(friends, sent, received, loved).all { it.size <= LIST_MAX } && listOf(songs, dedications, goodbyes).all { it.size <= LIST_MAX } &&
+            texts(listOf(campId, host, newHost, closing) + friends.keys + sent.keys + received.keys + loved.keys) &&
+            texts(songs.flatMap { listOf(it.hash, it.song.title, it.song.artist, it.song.album) }) &&
+            texts(dedications.flatMap { listOf(it.from, it.to, it.hash) } + goodbyes.flatMap { listOf(it.friend, it.bye) }) &&
+            dedications.all { (it.note?.length ?: 0) <= Messages.CAMP_NOTE_MAX } &&
+            times(listOf(startedAt, endedAt) + songs.map { it.at }) &&
+            lengths(listOf(togetherMs, inMs) + friends.values + songs.flatMap { listOf(it.song.durationMs, it.heardMs) }) &&
+            counts(listOf(others, otherDedications, joins, breaks, lost, celebrations) + sent.values + received.values + loved.values) &&
+            listOf(sent, received).all { it.values.sum() <= COUNT_MAX }
+    }
+
     companion object {
         /** [KeptMoment.kind]'s words. */
         const val JOINED: String = "joined"

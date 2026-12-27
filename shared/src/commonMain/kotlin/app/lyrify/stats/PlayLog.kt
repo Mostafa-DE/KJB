@@ -890,6 +890,10 @@ object PlaysSchema {
     /** A Camp's recap, written over the one it had. Its values: [campRecapArgs]. */
     const val CAMP_RECAP: String = "INSERT OR REPLACE INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES (?, ?, ?, ?, ?)"
 
+    /** A backup's Camp, only where this phone has nothing of that Camp, folded or not yet. Its values: [campRecapArgs]. */
+    val CAMP_BACK: String = "INSERT OR IGNORE INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) SELECT ?1, ?2, ?3, ?4, ?5 WHERE " +
+        listOf("camp_visits", "camp_friends", "camp_reactions", "camp_songs", "camp_moments").joinToString(" AND ") { "NOT EXISTS (SELECT 1 FROM $it WHERE camp_id = ?1)" }
+
     /**
      * The recaps of the Camps started from a time on (inclusive), and of each Camp rejoined from then (its raw rows started
      * then), both bounds the same time; the oldest first ([campRecapOf]).

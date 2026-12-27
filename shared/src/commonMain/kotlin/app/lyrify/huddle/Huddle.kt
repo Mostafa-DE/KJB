@@ -787,19 +787,19 @@ class Huddle(
 
     /**
      * Restores a backup's Huddle [section] into what this phone has, opened with [passphrase] when it is sealed (a plain
-     * one needs none): its history first (each card and play once, so a restore made twice adds nothing), then the rest
+     * one needs none): its history first (each card, play and past Camp once, so a restore made twice adds nothing), then the rest
      * ([restored]), a sealed one's key kept for the next backups. How many friends it holds, or null when the passphrase
      * does not open it (or it could not be read or written). Slow, as [HuddleBackup.open]: off the main thread.
      */
     suspend fun restore(section: String, passphrase: CharArray): BroughtBack? {
         val backup = HuddleBackup.open(section, passphrase) ?: return null
-        if (!keep(backup.cards, backup.plays)) return null
+        if (!keep(backup.cards, backup.plays, backup.camps)) return null
         if (!storage.change { it.restored(backup.state, backup.state.backupKey) }) return null
         // Photos this phone has none of (yours kept when set, as your name), of friends it has now; one that does not open is none.
         val held = photos.load()
         val friends = now().friends.mapTo(HashSet()) { it.id }
         backup.photos.filter { (id, photo) -> id !in held && (id == HuddlePhotos.OWN || id in friends) && opens(photo) }.forEach { (id, photo) -> photos.put(id, photo) }
-        return BroughtBack(backup.state.friends.size)
+        return BroughtBack(backup.state.friends.size, backup.campsLeftOut)
     }
 
     /**
@@ -946,9 +946,9 @@ class Huddle(
         return history
     }
 
-    /** [cards] and [plays] kept in the history ([HuddleLog.keep]: plays past [PLAYS_KEPT_MS] let go), told to what shows them. */
-    private suspend fun keep(cards: List<KeptCard> = emptyList(), plays: List<FriendPlay> = emptyList()): Boolean =
-        moved().keep(cards, plays, clock() - PLAYS_KEPT_MS).also { kept ->
+    /** [cards], [plays] and [camps] kept in the history ([HuddleLog.keep]: plays past [PLAYS_KEPT_MS] let go), told to what shows them. */
+    private suspend fun keep(cards: List<KeptCard> = emptyList(), plays: List<FriendPlay> = emptyList(), camps: List<CampRecap> = emptyList()): Boolean =
+        moved().keep(cards, plays, clock() - PLAYS_KEPT_MS, camps).also { kept ->
             if (kept && cards.isNotEmpty()) _cardsWritten.update { it + 1 }
             if (kept && plays.isNotEmpty()) _playsWritten.update { it + 1 }
         }

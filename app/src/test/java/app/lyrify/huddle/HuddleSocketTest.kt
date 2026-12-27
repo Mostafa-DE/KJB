@@ -958,12 +958,12 @@ class HuddleSocketTest {
         val writing = CompletableDeferred<Unit>()
         val write = CompletableDeferred<Unit>()
         val held = object : HuddleLog by history {
-            override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long): Boolean {
+            override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long, camps: List<CampRecap>): Boolean {
                 if (plays.isNotEmpty() && !history.failing) {
                     writing.complete(Unit)
                     write.await()
                 }
-                return history.keep(cards, plays, playsFrom)
+                return history.keep(cards, plays, playsFrom, camps)
             }
         }
         val (wren, wrenState) = huddle(http, "Wren", socket, history = held)

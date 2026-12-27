@@ -52,6 +52,7 @@ import okio.IOException
 import okio.Path
 import okio.buffer
 import okio.use
+import okio.utf8Size
 import kotlin.concurrent.Volatile
 
 /**
@@ -394,9 +395,17 @@ object HuddleBackup {
 
     /**
      * What a section holds, opened: Huddle's state, its history ([HuddleLog]): cards both ways and friends' plays, and
-     * the [photos] (4.3, av1: yours ([OWN]) and friends').
+     * the [photos] (4.3, av1: yours ([OWN]) and friends'), and its past [camps], the newest first, with how many were past
+     * [CAMPS_MAX] or [CAMPS_BYTES] ([campsLeftOut]).
      */
-    data class Opened(val state: HuddleState, val cards: List<KeptCard>, val plays: List<FriendPlay>, val photos: Map<String, NowCover> = emptyMap())
+    data class Opened(
+        val state: HuddleState,
+        val cards: List<KeptCard>,
+        val plays: List<FriendPlay>,
+        val photos: Map<String, NowCover> = emptyMap(),
+        val camps: List<CampRecap> = emptyList(),
+        val campsLeftOut: Int = 0,
+    )
 
     /**
      * [state]'s section with its [history] (whole lines, the newest first, every card before any play, within [bytes]
@@ -448,7 +457,8 @@ object HuddleBackup {
      * opened with [passphrase], its box only, with the key that opened it ([HuddleState.backupKey]) for the next backups.
      * Null for another passphrase, a changed section, none, or one that unpacks past [limits] (a zip bomb, or not KJB's),
      * as the play log's parts do: [ZipLimits.partsBytes] in all, [ZipLimits.entryBytes] in one line. A line of the
-     * history this version cannot read (a newer KJB's) is left out. A sealed one is slow, as [newKey].
+     * history this version cannot read (a newer KJB's) is left out, as is a Camp past what one may hold
+     * ([CampRecap.withinLimits]). A sealed one is slow, as [newKey].
      */
     fun open(section: String, passphrase: CharArray, limits: ZipLimits = ZipLimits()): Opened? {
         val root = jsonObject(section) ?: return null
@@ -494,12 +504,17 @@ object HuddleBackup {
                     val cards = ArrayList<KeptCard>()
                     val plays = ArrayList<FriendPlay>()
                     val photos = HashMap<String, NowCover>()
+                    val camps = ArrayList<Pair<CampRecap, Int>>()
                     while (true) {
                         val item = jsonObject(text.readUtf8Line() ?: break) ?: continue
                         try {
                             item[RECEIVED_LINE]?.let { cards += HuddleJson.json.decodeFromJsonElement(Received.serializer(), it) }
                             item[SENT_LINE]?.let { cards += HuddleJson.json.decodeFromJsonElement(Sent.serializer(), it) }
                             item[PLAY_LINE]?.let { plays += HuddleJson.json.decodeFromJsonElement(FriendPlay.serializer(), it) }
+                            item[CAMP_LINE]?.let { HuddleJson.json.decodeFromJsonElement(CampRecap.serializer(), it) }?.takeIf(CampRecap::withinLimits)?.let { camp ->
+                                val bytes = HuddleJson.json.encodeToString(CampRecap.serializer(), camp).utf8Size().toInt()
+                                if (bytes <= CampRecap.BYTES_MAX) camps += camp to bytes
+                            }
                             (item[PHOTO_LINE] as? JsonObject)?.let { photo ->
                                 val id = photo.text(PHOTO_ID) ?: return@let
                                 photo.text(PHOTO_JPEG)?.let(HuddleCrypto::decode)?.takeIf { it.size in 1..Messages.PHOTO_MAX_BYTES }?.let { photos[id] = NowCover(it) }
@@ -508,7 +523,13 @@ object HuddleBackup {
                             // Not what this version reads in that line: left out, the rest restores.
                         }
                     }
-                    Opened(state, cards, plays, photos)
+                    val newest = camps.sortedWith(compareByDescending<Pair<CampRecap, Int>> { it.first.startedAt }.thenBy { it.first.campId }).distinctBy { it.first.campId }
+                    var room = CAMPS_BYTES
+                    val kept = newest.take(CAMPS_MAX).takeWhile { (_, bytes) ->
+                        room -= bytes
+                        room >= 0
+                    }
+                    Opened(state, cards, plays, photos, kept.map { it.first }, newest.size - kept.size)
                 }
             }
         } catch (_: SerializationException) {
@@ -544,7 +565,7 @@ object HuddleBackup {
      */
     const val HISTORY_BYTES: Int = 16 * 1024 * 1024
 
-    /** The past Camps read from a section at most, the first in it, and their JSON in all, in bytes: Insights reads every Camp at once. */
+    /** The past Camps read from a section at most, the newest in it, and their JSON in all, in bytes: Insights reads every Camp at once. */
     const val CAMPS_MAX: Int = 5_000
     const val CAMPS_BYTES: Int = 16 * 1024 * 1024
 
@@ -568,6 +589,7 @@ object HuddleBackup {
     private const val SENT_LINE = "sent"
     private const val PLAY_LINE = "play"
     private const val PHOTO_LINE = "photo"
+    private const val CAMP_LINE = "camp"
     private const val PHOTO_ID = "id"
     private const val PHOTO_JPEG = "jpeg"
 }
@@ -814,9 +836,10 @@ interface HuddleLog {
     /**
      * Keeps [cards] (each once, by its id: one there already stays as it is) and [plays] (each once: a play with all the
      * same values is the same play, sent again), then lets go of the plays from before [playsFrom] and of a friend's
-     * oldest past [PLAYS_PER_FRIEND]; all in one go or none.
+     * oldest past [PLAYS_PER_FRIEND], and keeps a backup's past [camps] (one this phone has anything of stays the phone's
+     * own); all in one go or none.
      */
-    suspend fun keep(cards: List<KeptCard> = emptyList(), plays: List<FriendPlay> = emptyList(), playsFrom: Long): Boolean
+    suspend fun keep(cards: List<KeptCard> = emptyList(), plays: List<FriendPlay> = emptyList(), playsFrom: Long, camps: List<CampRecap> = emptyList()): Boolean
 
     /** The card [id], either way; null for none, or when the history cannot be read. */
     suspend fun card(id: String): KeptCard?
@@ -941,17 +964,18 @@ fun campsSinceOf(from: Long, query: (sql: String, args: Array<String>, each: (Pl
  * gets counts and exception names only.
  */
 class SqlHuddleLog(private val db: Sql, private val io: CoroutineDispatcher = Dispatchers.IO, private val log: (String) -> Unit = {}) : HuddleLog, CampLog {
-    override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long): Boolean = withContext(io) {
+    override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long, camps: List<CampRecap>): Boolean = withContext(io) {
         try {
             db.transaction {
                 cards.forEach { db.execute(PlaysSchema.KEEP_CARD, keptCardArgs(it)) }
                 plays.forEach { db.execute(PlaysSchema.KEEP_FRIEND_PLAY, friendPlayArgs(it)) }
                 db.execute(PlaysSchema.FRIEND_PLAYS_BEFORE, arrayOf<Any?>(playsFrom))
                 plays.mapTo(HashSet()) { it.friend }.forEach { friend -> db.execute(PlaysSchema.FRIEND_PLAYS_PAST, arrayOf<Any?>(friend, HuddleLog.PLAYS_PER_FRIEND)) }
+                camps.forEach { db.execute(PlaysSchema.CAMP_BACK, campRecapArgs(it)) }
             }
             true
         } catch (e: Exception) {
-            log("huddle: ${cards.size} cards and ${plays.size} plays not kept (${e::class.simpleName})")
+            log("huddle: ${cards.size} cards, ${plays.size} plays and ${camps.size} Camps not kept (${e::class.simpleName})")
             false
         }
     }

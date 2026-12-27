@@ -162,7 +162,8 @@ internal data class MergedMarks(val state: SongState, val placesLeftOut: Int, va
 
 /**
  * What a restore did: the sections restored and those that failed, in the summary's order, and the places and bookmarks
- * left out because the phone holds as many as it keeps (a restore never pushes out the phone's own). For the summary
+ * left out because the phone holds as many as it keeps (a restore never pushes out the phone's own), and Huddle's past
+ * Camps left out because the backup holds more than one brings back. For the summary
  * after it: how much each section brought back ([counts]: playlists, queues, plays, bookmarks, equalizer profiles,
  * lyrics choices, tones, "Not duplicates" groups, Covers & tags albums, searches, books, downloads; Settings has none),
  * the songs of the backup not on this phone ([notFound]), the tones whose files are not on it, and the devices to pick

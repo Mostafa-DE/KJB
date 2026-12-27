@@ -259,11 +259,12 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
     var forgetFails: Boolean = false
     var readsFail: Boolean = false
 
-    override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long): Boolean = write {
+    override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long, camps: List<CampRecap>): Boolean = write {
         cards.forEach { db.update(PlaysSchema.KEEP_CARD, *keptCardArgs(it)) }
         plays.forEach { db.update(PlaysSchema.KEEP_FRIEND_PLAY, *friendPlayArgs(it)) }
         db.update(PlaysSchema.FRIEND_PLAYS_BEFORE, playsFrom)
         plays.mapTo(HashSet()) { it.friend }.forEach { db.update(PlaysSchema.FRIEND_PLAYS_PAST, it, HuddleLog.PLAYS_PER_FRIEND) }
+        camps.forEach { db.update(PlaysSchema.CAMP_BACK, *campRecapArgs(it)) }
     }
 
     override suspend fun card(id: String): KeptCard? = read(PlaysSchema.CARD, id, row = ::keptCardOf)?.firstOrNull()
