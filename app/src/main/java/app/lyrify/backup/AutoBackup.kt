@@ -20,6 +20,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.lyrify.BuildConfig
+import app.lyrify.R
 import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.audio.EqProfiles
@@ -402,7 +403,10 @@ object Backups {
         // while its file cannot be read or it started over from one (StartedOver), as the other stores; the flag is checked
         // after the section's own read.
         val huddle = HuddleGraph.huddle(app).backupSection().takeIf { HuddleFiles.of(app).readable && !StartedOver(app.filesDir, HuddleSerializer.NOTE).pending }
-        val snapshot = AppBackupStores(app).snapshot().copy(huddle = huddle)
+        val friends = HuddleFiles.of(app).let { files -> files.state.first().takeIf { files.readable } }
+        val labels = friends?.let { state -> state.friends.map { it.shownName } + state.past.map { it.name } }.orEmpty()
+            .filter(String::isNotBlank).flatMap { listOf(it, app.getString(R.string.huddle_from, it), app.getString(R.string.camp_queue, it)) }
+        val snapshot = AppBackupStores(app).snapshot().copy(huddle = huddle, labels = labels)
         val songs = library(app)?.all
         val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs.orEmpty(), BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
         val read = snapshot.stores.count { it != null }

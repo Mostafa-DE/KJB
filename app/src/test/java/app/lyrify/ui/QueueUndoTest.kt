@@ -39,6 +39,8 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import app.lyrify.R
+import app.lyrify.backup.BackupFixtures
+import app.lyrify.backup.BackupSnapshot
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampPhase
@@ -63,7 +65,10 @@ import app.lyrify.player.Suggested
 import app.lyrify.player.Switched
 import app.lyrify.player.Transport
 import app.lyrify.player.Undo
+import app.lyrify.player.campCopy
+import app.lyrify.player.onLiveCamp
 import app.lyrify.player.playerUi
+import app.lyrify.player.sourceLabel
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
@@ -192,6 +197,42 @@ class QueueUndoTest {
         compose.waitForIdle()
         undoIt()
         assertEquals(before, book())
+    }
+
+    @Test
+    fun aNewQueueOfACampsSongsIsThisPhonesOwn() {
+        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        val camp = QueueSource(SourceKind.CAMP, campId, "Wren")
+        val read = Library.of(songs.map { song(it.path.removePrefix("/storage/emulated/0/")) }, Settings())
+        queue(current = 0, positionMs = 0, graph = { app -> object : UiGraph by app { override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(read)) } }) { id -> QueuePage(Page.Queue(id)) }
+        val core = PlayerGraph.core(compose.activity)
+        compose.runOnUiThread { core.change { book -> book.copy(queues = book.queues.map { it.copy(source = camp) }) } }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(sharedWords("queue_add_all", sharedPlural("lib_songs", 6, "6"))).performClick()
+        for (words in listOf("lib_new_queue", "lib_create")) {
+            val there = hasText(sharedWords(words)) or hasContentDescription(sharedWords(words))
+            compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodes(there).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(there).performClick()
+            compose.waitForIdle()
+        }
+        compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.saved.isNotEmpty() }
+        val book = core.book.value
+        val made = book.queue(book.saved.single())!!
+        assertEquals("Wren" to songs, made.name to made.items.map { it.song })
+        // Never that Camp's copy, whatever the Camp or its host plays next.
+        val live = CampView(CampPhase.HOSTING, campId)
+        assertTrue(campCopy(live, book.current, playing = true))
+        assertFalse(onLiveCamp(made, campId) || campCopy(live, made, playing = true))
+        assertEquals(null, PlayerGraph.connection(compose.activity).queues.value.single { it.id == made.id }.camp)
+        assertEquals(compose.activity.getString(R.string.queue_source_picked, "6 songs"), sourceLabel(compose.activity, made.source, 6))
+        val away = book.copy(currentId = made.id, recent = listOf(book.currentId!!))
+        for (after in listOf(book.campLeft(songs.take(1), camp, now = 2), away.campLeft(songs.take(1), camp, now = 2), book.play(songs.take(1), 0, camp, now = 2).book) +
+            listOf(camp, QueueSource(SourceKind.HUDDLE, "friend:f-wren", "Wren")).map { away.playAlong(songs[0], 0, it, now = 2).book }) {
+            assertEquals(made.items to made.source, after.queue(made.id)!!.let { it.items to it.source })
+        }
+        val kept = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(queues = book))).queues!!
+        assertEquals(listOf(null to "", null to ""), kept.queues.map { it.name to it.source.name })
+        assertEquals(songs.map { it.path }, kept.queue(made.id)!!.items.map { it.song.path })
     }
 
     @Test

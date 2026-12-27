@@ -2,6 +2,7 @@
 
 package app.lyrify.player
 
+import app.lyrify.huddle.Messages
 import app.lyrify.library.SongRef
 import app.lyrify.library.search.searchSource
 import kotlinx.serialization.SerializationException
@@ -19,6 +20,23 @@ import okio.BufferedSink
 
 /** A new queue's own key from Add to, made from a list's ([QueueBook.newQueue]): the list's key and #q<n>. */
 val OWN_QUEUE_KEY: Regex = Regex("""#q\d+$""")
+
+/** [queue] as a queue of picked songs, where it is one of songs a friend picked too. */
+fun asPicked(queue: Queue): Queue {
+    val source = queue.source
+    val huddle = source.kind == SourceKind.CAMP || source.kind == SourceKind.HUDDLE ||
+        (source.kind == SourceKind.PICKED && (Messages.RANDOM_ID.matches(source.key.substringBefore('#')) || source.key.startsWith("friend:")))
+    if (!huddle) return queue
+    return queue.copy(
+        source = pickedSource("").let { it.copy(key = "${it.key}#${queue.id}") },
+        name = queue.name?.takeUnless { source.name.isNotBlank() && it.holds(source.name.trim()) },
+    )
+}
+
+/** Whether [words] are in this text as whole words, case aside. */
+private fun String.holds(words: String): Boolean = generateSequence(indexOf(words, ignoreCase = true)) { indexOf(words, it + 1, ignoreCase = true) }
+    .takeWhile { it >= 0 }
+    .any { at -> getOrNull(at - 1)?.isLetterOrDigit() != true && getOrNull(at + words.length)?.isLetterOrDigit() != true }
 
 /**
  * What `playback.json` holds: the queue playing, the song in it (its item's [uid]) and the position, together, Repeat,
