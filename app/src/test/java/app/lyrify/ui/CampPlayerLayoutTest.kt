@@ -3637,7 +3637,7 @@ class CampPlayerLayoutTest {
 
     @Test
     fun aMoveNeverTakesADedicationsBubbleNorItsThanksAndADedicationTakesAMovesWhichTalkBackHears() {
-        inTheAppsCamp {
+        inTheAppsCamp { readingNotes { notes ->
             camp(hosting)
             compose.mainClock.autoAdvance = false
             compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
@@ -3646,6 +3646,7 @@ class CampPlayerLayoutTest {
             // A move's bubble speaks from its live region, as a join's does.
             val skipped = hasContentDescription(sharedWords("camp_moved_next", "Auk"))
             fun shown(matcher: SemanticsMatcher) = compose.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            val drink = sharedWords("camp_drink_said", "Auk")
             // Its words come off the main thread, so the bubble's time counts from the frame that shows it.
             fun say(moment: CampMoment, what: SemanticsMatcher) {
                 said(moment)
@@ -3654,23 +3655,11 @@ class CampPlayerLayoutTest {
                     shown(what)
                 }
             }
-            // Dedication first: a move while it shows says nothing, and it keeps its 9 s and its Thanks.
+            // Dedication first: a move while it shows says nothing, its bubble and its Thanks there till the note after the move.
             say(CampMoment.Dedicated(campId, "s-auk", "s-wren", null, "h-lantern"), thanks)
             compose.mainClock.advanceTimeBy(1_000)
-            said(CampMoment.Moved(campId, "s-auk", CampAction.NEXT))
-            runCatching {
-                compose.waitUntil(1_000) {
-                    compose.mainClock.advanceTimeByFrame()
-                    shown(skipped)
-                }
-            }.onFailure { if (it !is ComposeTimeoutException) throw it }
-            assertFalse(shown(skipped))
-            assertTrue("the dedication with its Thanks", shown(thanks))
-            compose.waitUntil(10_000) {
-                compose.mainClock.advanceTimeByFrame()
-                !shown(thanks)
-            }
-            assertFalse("nor after it", shown(skipped))
+            saidAndTaken(CampMoment.Moved(campId, "s-auk", CampAction.NEXT), notes)
+            assertEquals("the dedication with its Thanks, no skip", listOf("thanks" to false, null to true), notes.map { it.reply to (it.words == drink) })
             // Move first: it shows, and a dedication of the song it moved to takes its place for its whole time.
             say(CampMoment.Moved(campId, "s-auk", CampAction.NEXT), skipped)
             say(CampMoment.Dedicated(campId, "s-auk", "s-wren", null, "h-bell"), thanks)
@@ -3684,32 +3673,19 @@ class CampPlayerLayoutTest {
             // A join's Say hi stays under the finger too.
             val hi = hasText(sharedWords("camp_say_hi")) and hasClickAction()
             say(CampMoment.Joined(campId, "s-auk"), hi)
-            said(CampMoment.Moved(campId, "s-auk", CampAction.NEXT))
-            runCatching {
-                compose.waitUntil(1_000) {
-                    compose.mainClock.advanceTimeByFrame()
-                    shown(skipped)
-                }
-            }.onFailure { if (it !is ComposeTimeoutException) throw it }
-            assertFalse("the skip", shown(skipped))
-            assertTrue("the join with its Say hi", shown(hi))
+            saidAndTaken(CampMoment.Moved(campId, "s-auk", CampAction.NEXT), notes)
+            assertEquals("the join with its Say hi, no skip", listOf("hello" to false, null to true), notes.takeLast(2).map { it.reply to (it.words == drink) })
             // So does a dedication to someone else, which has no button.
             val dedicated = hasContentDescription(sharedWords("camp_dedicated", "Auk", sharedWords("camp_you")))
             say(CampMoment.Dedicated(campId, "s-wren", "s-auk", null, "h-lantern"), dedicated)
-            said(CampMoment.Moved(campId, "s-auk", CampAction.NEXT))
-            runCatching {
-                compose.waitUntil(1_000) {
-                    compose.mainClock.advanceTimeByFrame()
-                    shown(skipped)
-                }
-            }.onFailure { if (it !is ComposeTimeoutException) throw it }
-            assertFalse("the skip over your dedication", shown(skipped))
-        }
+            saidAndTaken(CampMoment.Moved(campId, "s-auk", CampAction.NEXT), notes)
+            assertEquals("your dedication, no skip", listOf(true to false, false to true), notes.takeLast(2).map { it.dedication to (it.words == drink) })
+        } }
     }
 
     @Test
     fun aMoveToldWhileKjbIsStoppedOrStillShowingAsItStopsIsNeverShownWhenItOpensAgainADedicationIs() {
-        inTheAppsCamp {
+        inTheAppsCamp { readingNotes { notes ->
             camp(hosting)
             compose.mainClock.autoAdvance = false
             compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
@@ -3723,30 +3699,30 @@ class CampPlayerLayoutTest {
                     shown(what)
                 }
             }.onFailure { if (it !is ComposeTimeoutException) throw it }.isSuccess
-            // The words are read off the main thread: some turns of both for a moment told while stopped.
             fun whileStopped(told: () -> Unit = {}) {
                 compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
                 told()
-                repeat(20) {
-                    compose.mainClock.advanceTimeByFrame()
-                    shadowOf(Looper.getMainLooper()).idle()
-                    Thread.sleep(10)
-                }
                 compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             }
-            whileStopped { said(CampMoment.Moved(campId, "s-auk", CampAction.NEXT)) }
-            assertFalse("a skip told while stopped", comes(skipped))
+            whileStopped { saidAndTaken(CampMoment.Moved(campId, "s-auk", CampAction.NEXT), notes) }
+            assertEquals("a skip told while stopped", listOf(sharedWords("camp_drink_said", "Auk")), notes.map { it.words })
             said(CampMoment.Moved(campId, "s-auk", CampAction.NEXT))
             assertTrue("a skip told while open", comes(skipped))
             whileStopped()
             compose.mainClock.advanceTimeByFrame()
             assertFalse("its bubble, once stopped", shown(skipped))
-            whileStopped { said(CampMoment.Dedicated(campId, "s-auk", "s-wren", null, "h-lantern")) }
+            whileStopped {
+                said(CampMoment.Dedicated(campId, "s-auk", "s-wren", null, "h-lantern"))
+                compose.waitUntil(10_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    notes.last().dedication
+                }
+            }
             assertTrue("a dedication told while stopped", comes(thanks))
             whileStopped()
             compose.mainClock.advanceTimeByFrame()
             assertTrue("its bubble and its Thanks, once stopped", shown(thanks))
-        }
+        } }
     }
 
     @Test
@@ -4705,16 +4681,37 @@ class CampPlayerLayoutTest {
         val state = Huddle::class.java.getDeclaredField("state").apply { isAccessible = true }
         val real = state.get(huddle)
         state.set(huddle, read)
-        val notes = mutableListOf<CampNote>()
+        try {
+            readingNotes { notes ->
+                camp(hosting)
+                compose.setContent { Shell(1f, graph) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+                compose.waitForIdle()
+                test(notes)
+            }
+        } finally {
+            state.set(huddle, real)
+        }
+    }
+
+    /** [test] with each note the header sets, in their order. */
+    private fun readingNotes(test: (List<CampNote>) -> Unit) {
+        val notes = CopyOnWriteArrayList<CampNote>()
         val watching = Snapshot.registerGlobalWriteObserver { set -> (((set as? State<*>)?.value as? IndexedValue<*>)?.value as? CampNote)?.let { notes += it } }
         try {
-            camp(hosting)
-            compose.setContent { Shell(1f, graph) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
-            compose.waitForIdle()
             test(notes)
         } finally {
             watching.dispose()
-            state.set(huddle, real)
+        }
+    }
+
+    /** [moment], then a drink for Auk, waited for: the header takes them one by one, so by then it is done with [moment]. */
+    private fun saidAndTaken(moment: CampMoment, notes: List<CampNote>) {
+        val before = notes.size
+        said(moment)
+        said(CampMoment.Break(campId, "s-auk"))
+        compose.waitUntil(10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            notes.drop(before).any { it.words == sharedWords("camp_drink_said", "Auk") }
         }
     }
 

@@ -5914,8 +5914,8 @@ class CampTest {
         assertEquals(emptyList(), net.moved("auk"))
     }
 
-    /** Wren's Camp with Auk, Kit and Rook, all let control, whose next song's file takes [readMs] more to read, Auk's Next held for it. */
-    private suspend fun TestScope.heldNext(readMs: Long): Net {
+    /** Wren's Camp with Auk, Kit and Rook, all let control, whose next song's file takes [readMs] more to read. */
+    private suspend fun TestScope.slowNext(readMs: Long): Net {
         val net = camped(listOf("auk", "kit", "rook"), CampSettings(CampControl.EVERYONE))
         val wren = net["wren"]
         wren.player.songs = mapOf(tinSong.path to CampSong(ferry, "h-tin"))
@@ -5924,9 +5924,15 @@ class CampTest {
         val now = wren.camp.serverNow()!!
         val added = line.apply(Timeline.Command.Add(listOf(Timeline.Entry(0, ferry)), next = false), now, 0)
         wren.camp.putLine(added.apply(Timeline.Command.Move(line.nextId, added.entries.first { it.hash == "h-bell" }.id), now, 0), mapOf(line.nextId to tinSong))
+        return net
+    }
+
+    /** [slowNext], Auk's Next held for that song. */
+    private suspend fun TestScope.heldNext(readMs: Long): Net {
+        val net = slowNext(readMs)
         net["auk"].camp.control(CampAction.NEXT)
         wait(500)
-        assertEquals(Timeline.Outcome.HELD, wren.camp.timeline!!.taps.last().outcome)
+        assertEquals(Timeline.Outcome.HELD, net["wren"].camp.timeline!!.taps.last().outcome)
         return net
     }
 
@@ -5970,6 +5976,60 @@ class CampTest {
             assertEquals("h-bell", campPlace(net["rook"].view.state!!, net["rook"].camp.serverNow()!!)!!.hash, "Kit's pick $kits")
             listOf("wren", "auk", "rook").forEach { assertEquals(told, net.moved(it), "$it, Kit's pick $kits") }
         }
+    }
+
+    @Test
+    fun `a song the host picks that never plays its file gone or taken out a second later is told to no one who moved`() = runTest {
+        val told = listOf(true, false).associateWith { gone ->
+            val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+            val wren = net["wren"]
+            // The song before it is still read, so its own read starts with the pick. The song after it has its title.
+            wren.player.songMs = mapOf(reedSong.path to 60_000L) + if (gone) emptyMap() else mapOf(tinSong.path to 60_000L)
+            val line = wren.camp.timeline!!
+            val now = wren.camp.serverNow()!!
+            val tin = line.nextId + 1
+            val songs = listOf(Timeline.Entry(0, ferry), Timeline.Entry(0, ferry.copy(title = "Tin Roof")), Timeline.Entry(0, ferry.copy(title = "Tin Roof"), "h-twin"))
+            wren.camp.putLine(line.apply(Timeline.Command.Add(songs, next = false), now, 0), mapOf(line.nextId to reedSong, tin to tinSong))
+            // Past the bell and the ferry, which come first.
+            assertTrue(wren.camp.pick(tin))
+            assertEquals(Timeline.Outcome.HELD, wren.camp.timeline!!.taps.last().outcome, "gone $gone")
+            if (!gone) {
+                wait(1_000)
+                assertTrue(wren.camp.remove(tin, now = true))
+            }
+            wait(5_000)
+            assertEquals("h-twin", campPlace(net["kit"].view.state!!, net["kit"].camp.serverNow()!!)!!.hash, "gone $gone")
+            listOf("wren", "auk", "kit").flatMap { net.moved(it) }
+        }
+        assertEquals(mapOf(true to emptyList(), false to emptyList()), told, "by whether its file was gone")
+    }
+
+    @Test
+    fun `a pick folded in the same millisecond as the held Next it takes the place of is told to every member who moved`() = runTest {
+        val net = slowNext(readMs = 8_000)
+        val wren = net["wren"]
+        val id = wren.camp.timeline!!.entries.first { it.hash == "h-bell" }.id
+        val seq = net.states("auk").last().seq
+        wren.camp.received(wren.state.friends.first { it.id == "f-auk" }, Message.CampSignal("tap-next", 0, camp(net), CampSignalType.CONTROL, action = CampAction.NEXT, positionMs = 0, seq = seq))
+        wren.camp.received(wren.state.friends.first { it.id == "f-kit" }, Message.CampSignal("tap-bell", 0, camp(net), CampSignalType.PICK, hash = "h-bell", nth = 0, entry = id))
+        val (next, pick) = wren.camp.timeline!!.taps.takeLast(2)
+        assertEquals(listOf(Timeline.Outcome.REPLACED, Timeline.Outcome.APPLIED), listOf(next.outcome, pick.outcome))
+        assertEquals(next.foldedAt, pick.foldedAt)
+        wait(3_000)
+        listOf("wren", "auk", "rook").forEach { assertEquals(listOf(listOf("s-kit", null, 0L, "Brass Bell")), net.moved(it), it) }
+    }
+
+    @Test
+    fun `a drag by the mover of a held Next another move took the place of is told who moved`() = runTest {
+        val net = heldNext(readMs = 8_000)
+        val wren = net["wren"]
+        wren.player.songs += bellCopy.path to CampSong(bell, "h-bell")
+        assertTrue(wren.camp.playNow(listOf(bellCopy)))
+        wait(500)
+        net["auk"].camp.control(CampAction.SEEK, 20_000)
+        wait(3_000)
+        assertEquals(20_000L, wren.camp.timeline!!.taps.last().targetMs)
+        listOf("wren", "kit", "rook").forEach { assertEquals(listOf(listOf("s-auk", CampAction.SEEK, 20_000L, null)), net.moved(it), it) }
     }
 
     @Test
@@ -6020,11 +6080,14 @@ class CampTest {
             assertTrue(kit.camp.stepOut(why))
             wait(500)
             net["auk"].camp.control(CampAction.NEXT)
-            wait(1_600)
+            wait(1_750)
+            assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+            assertEquals(told, net.moved("kit"), "$why, still out")
             // Back while the host's states still carry it.
-            if (why == StepOut.OWN) assertEquals(told, net.moved("kit"), "$why")
+            val back = net.states("kit").size
             kit.camp.rejoin()
             wait(5_000)
+            assertEquals("s-auk", net.states("kit")[back].moved?.self, "$why")
             assertEquals(CampPhase.LISTENING, kit.view.phase)
             assertEquals(told, net.moved("kit"), "$why")
         }
@@ -6040,6 +6103,21 @@ class CampTest {
         net.asleepMs = 120_000
         wait(3_000)
         assertEquals(emptyList(), net.moved("kit"))
+    }
+
+    @Test
+    fun `a move a phone heard just before it slept two minutes never shows as another's move wakes it who moved`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), CampSettings(CampControl.EVERYONE))
+        net["auk"].camp.control(CampAction.NEXT)
+        repeat(40) { if (net.states("kit").none { it.moved != null }) advanceTimeBy(50) }
+        runCurrent()
+        assertNotNull(net.states("kit").last().moved)
+        net.asleepMs = 120_000
+        net["rook"].camp.control(CampAction.SEEK, 30_000)
+        wait(1_000)
+        assertEquals("s-rook", net.states("kit").last().moved?.self, "heard inside the wait")
+        wait(3_000)
+        assertEquals(listOf(listOf("s-rook", CampAction.SEEK, 30_000L, null)), net.moved("kit"))
     }
 
     @Test
