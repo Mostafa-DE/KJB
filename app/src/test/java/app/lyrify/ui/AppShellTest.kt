@@ -84,6 +84,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
@@ -1008,8 +1011,9 @@ class AppShellTest {
     }
 
     @Test
-    @Config(sdk = [34, 36])
+    @Config(sdk = [30, 31, 34, 36])
     fun thePhonesBackClosesWhatsNewOverTheRealShell() {
+        grantAsAtInstall(compose.activity.application)
         showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
         val skip = hasContentDescription(sharedWords("whats_new_skip"))
         compose.waitUntil("What's new shows", 30_000) { said(skip) }
@@ -1021,8 +1025,13 @@ class AppShellTest {
         assertFalse(compose.activity.isFinishing)
     }
 
+    private fun frames(count: Int) = repeat(count) {
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+        compose.mainClock.advanceTimeByFrame()
+    }
+
     @Test
-    @Config(sdk = [31, 34, 36])
+    @Config(sdk = [30, 31, 34, 36])
     fun aBackSwipeThatBeginsOnTheCardsClosesWhatsNew() {
         grantAsAtInstall(compose.activity.application)
         showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
@@ -1031,10 +1040,6 @@ class AppShellTest {
         val density = compose.density.density
         fun top() = compose.onNode(skip).getUnclippedBoundsInRoot().top.value
         fun card() = compose.onNode(cards).fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].value()
-        fun frames(ms: Int) = repeat(ms / 16) {
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
-            compose.mainClock.advanceTimeByFrame()
-        }
         var down = 0L
         // As Android sends it to the window on top.
         fun finger(action: Int, x: Float, y: Float) = compose.runOnUiThread {
@@ -1045,7 +1050,11 @@ class AppShellTest {
             if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_MOVE) down = 0
         }
         val lost = mutableListOf<String>()
-        for (number in 1..2) for (way in listOf(36f, -36f)) for (gap in (0..28).map { it * 16 }) {
+        // Frames from the finger's end to Back: around the same frame, around the cards' own end (19), one between and one long after.
+        val gaps = (0..3) + 10 + (16..22) + 28
+        // Before Android 16 Back is a key, which follows no finger.
+        val swipes = if (Build.VERSION.SDK_INT >= 36) listOf(false, true) else listOf(false)
+        for (swipe in swipes) for (number in 1..2) for (way in listOf(null, 36f, -36f)) for (gap in gaps) {
             compose.mainClock.autoAdvance = true
             compose.waitUntil("What's new shows", 30_000) { said(skip) }
             compose.settle()
@@ -1054,34 +1063,35 @@ class AppShellTest {
             val rest = top()
             val place = compose.onNode(cards).getUnclippedBoundsInRoot()
             // In Android's zone for Back (30 dp from the edge, config_backGestureInset), on the cards.
-            val x = if (way > 0) 20f else 412f - 20f
+            val x = if (way == null || way > 0) 20f else 412f - 20f
             val y = (place.top + place.bottom).value / 2
             assertTrue("the finger misses the cards at $place", x > place.left.value && x < place.right.value)
             compose.mainClock.autoAdvance = false
             val at = card()
             var moved = 0f
             try {
-                run {
+                if (way != null) {
                     finger(MotionEvent.ACTION_DOWN, x, y)
-                    frames(16)
+                    frames(1)
                     repeat(3) {
                         finger(MotionEvent.ACTION_MOVE, x + way * (it + 1) / 3, y)
-                        frames(16)
+                        frames(1)
                     }
                     moved = card() - at
                 }
             } finally {
-                if (down != 0L) finger(MotionEvent.ACTION_CANCEL, x + way, y)
+                if (down != 0L) finger(MotionEvent.ACTION_CANCEL, x + (way ?: 0f), y)
             }
             frames(gap)
-            compose.phonesBack()
+            compose.phonesBack(swipe)
             var lowest = rest
             repeat(40) {
-                frames(16)
+                frames(1)
                 if (said(skip)) lowest = maxOf(lowest, top())
             }
-            val case = "sdk ${Build.VERSION.SDK_INT}, card $number, finger $way dp, gap $gap ms: cards moved $moved, sheet from $rest to at most $lowest, ${if (said(skip)) "there at ${top()}" else "gone"}"
-            println("CASE $case")
+            val case = "sdk ${Build.VERSION.SDK_INT}, card $number, finger ${way ?: "none"} dp, swipe $swipe, gap ${gap * 16} ms: cards moved $moved, sheet from $rest to at most $lowest, ${if (said(skip)) "there at ${top()}" else "gone"}"
+            // On the first card only a finger to the left has a card to turn.
+            if (way != null && (number == 2 || way < 0)) assertTrue("the finger wasn't on the cards: $case", moved != 0f)
             if (said(skip)) {
                 lost += case
                 compose.mainClock.autoAdvance = true
@@ -1094,6 +1104,92 @@ class AppShellTest {
         }
         assertEquals("Back lost", "", lost.joinToString("\n"))
         assertTrue("Back was the page's too", said(hasContentDescription("Paper Lantern, Wren", substring = true)))
+    }
+
+    @Test
+    @Config(sdk = [30, 31, 34, 36])
+    fun fromItsFirstSightOnThePhonesBackClosesWhatsNewAsItRises() {
+        grantAsAtInstall(compose.activity.application)
+        showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
+        val handle = hasTestTag(SHEET_HANDLE_TAG)
+        val after = (0..30).associateWith { stage ->
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil("What's new is gone", 10_000) { drawn(handle) == 0 }
+            compose.mainClock.autoAdvance = false
+            var waited = 0
+            while (drawn(handle) == 0 && waited++ < 400) frames(1)
+            frames(stage)
+            val seen = compose.onNode(handle, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y < compose.onNode(isDialog()).fetchSemanticsNode().size.height
+            compose.phonesBack()
+            frames(40)
+            val there = drawn(handle) == 1
+            compose.mainClock.autoAdvance = true
+            compose.settle()
+            if (drawn(handle) == 1) compose.phonesBack()
+            seen to there
+        }
+        // Before anyone saw it, Back doesn't answer it: it comes up.
+        assertEquals(after.mapValues { (_, back) -> back.first to !back.first }, after)
+        assertTrue("both were asked", after.values.map { it.first }.toSet() == setOf(true, false))
+    }
+
+    @Test
+    fun aFingerOnTheCardsStillTurnsThemPullsWhatsNewDownAndCatchesItAsBackSlidesItAway() {
+        showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
+        val skip = hasContentDescription(sharedWords("whats_new_skip"))
+        val cards = compose.onNode(hasAnyAncestor(isDialog()) and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+        fun card() = cards.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].value()
+        fun top() = compose.onNode(skip).getUnclippedBoundsInRoot().top
+        compose.waitUntil("What's new shows", 30_000) { said(skip) }
+        compose.settle()
+        val (rest, first) = top() to card()
+        cards.performTouchInput { swipeLeft() }
+        compose.settle()
+        assertTrue("the cards didn't turn", card() > first)
+
+        compose.mainClock.autoAdvance = false
+        compose.phonesBack()
+        var waited = 0
+        while (top() < rest + 40.dp && waited++ < 200) frames(1)
+        assertTrue("Back didn't slide it: ${top()}, from $rest", top() >= rest + 40.dp)
+        cards.performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(0f, -60f)) }
+            up()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.settle()
+        assertTrue("caught, it went away", said(skip))
+        assertEquals("caught, it isn't back up", rest, top())
+
+        cards.performTouchInput { swipeDown(startY = centerY, endY = centerY + 1_500f, durationMillis = 150) }
+        compose.settle()
+        assertFalse("pulled down, it stays", said(skip))
+    }
+
+    @Test
+    @Config(qualifiers = "w375dp-h667dp-xhdpi")
+    fun backClosesASongsSheetWheneverItsListsFlingEnds() {
+        openASongsSheet()
+        fun at() = compose.onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val lost = (0..150).filter { gap ->
+            compose.mainClock.autoAdvance = true
+            if (!said(sheetContent)) openTheSheet(songsMore)
+            compose.settle()
+            compose.mainClock.autoAdvance = false
+            compose.onNode(sheetContent).performTouchInput { swipeUp(startY = centerY, endY = centerY - 300f, durationMillis = 100) }
+            assertTrue("the list didn't move", at() > 0f)
+            frames(gap)
+            compose.phonesBack()
+            frames(40)
+            said(sheetContent).also {
+                compose.mainClock.autoAdvance = true
+                compose.settle()
+                if (said(sheetContent)) compose.phonesBack()
+                compose.settle()
+            }
+        }
+        assertEquals("Back lost, in frames after the lift", emptyList<Int>(), lost)
     }
 
     @Test
