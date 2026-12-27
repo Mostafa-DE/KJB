@@ -71,9 +71,9 @@ enum Message {
         switch signal["y"] as? String {
         case "invite":
             guard let camp, let song, whole(signal["r"]) != nil else { return nil }
-            // From a KJB before 4.4 this phone can't join it; an open Camp's only with "Friends' open Camps" on.
-            let open = ["ask", "free"].contains(signal["j"] as? String)
-            guard friend.level >= 4, !open || item.openCamps else { return nil }
+            // From a KJB before 4.4 this phone can't join it. An open Camp's too, whatever "Friends' open Camps" is set to: iOS
+            // shows a notification for this wake-up anyway.
+            guard friend.level >= 4 else { return nil }
             return .notice(Words(title: "\(friend.name) started a Camp. Join?", body: song.title), camp: camp)
         case "resend":
             guard let song, file != nil, let hash = signal["h"] as? String, hash.wholeMatch(of: #/[A-Za-z0-9:._-]{1,128}/#) != nil else { return nil }

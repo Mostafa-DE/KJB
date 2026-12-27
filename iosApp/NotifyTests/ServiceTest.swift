@@ -16,6 +16,8 @@ final class ServiceTest: XCTestCase {
 
     override func setUp() async throws {
         place.removePersistentDomain(forName: "ServiceTest")
+        server.later = []
+        server.answer.after = 0
         try await server.start()
     }
 
@@ -117,6 +119,14 @@ final class ServiceTest: XCTestCase {
         } catch is Server.Refused {}
     }
 
+    func testTheServersOwnWordsShowForAnAnswerOverTwoMegabytes() throws {
+        let song = try inbox((4, InboxTest.song("Harbour Lights")))
+        for (size, said) in [(2 * 1024 * 1024, "Harbour Lights"), (2 * 1024 * 1024 + 1, fixed.body)] {
+            server.answer = .init(body: Data(repeating: 0x20, count: size - song.count) + song)
+            XCTAssertEqual(shown(service(seconds: 60, request: 60), within: 70)?.body, said, "\(size)")
+        }
+    }
+
     /// Its figure is for a reader: KJB runs in the same process here and takes memory of its own meanwhile.
     func testTenFullPagesAreReadAndPrintTheMemoryTheyTake() throws {
         let songs = Array(repeating: #"{"t":"\#(String(repeating: "a", count: 200))","d":1}"#, count: 46).joined(separator: ",")
@@ -195,11 +205,11 @@ final class ServiceTest: XCTestCase {
         let service = "app.lyrify.kjb.notifytests"
         XCTAssertTrue(NotifyItem.put(nil, service: service), "none there")
         XCTAssertNil(NotifyItem.read(service: service))
-        XCTAssertTrue(NotifyItem.put(#"{"openCamps":true,"asks":false,"friends":[]}"#, service: service))
-        XCTAssertTrue(NotifyItem.put(#"{"openCamps":false,"asks":true,"friends":[{"box":"in-Kit","key":"k","name":"Kit","level":7}]}"#, service: service))
+        XCTAssertTrue(NotifyItem.put(#"{"asks":false,"friends":[]}"#, service: service))
+        XCTAssertTrue(NotifyItem.put(#"{"asks":true,"friends":[{"box":"in-Kit","key":"k","name":"Kit","level":7}]}"#, service: service))
         let item = try XCTUnwrap(NotifyItem.read(service: service))
         XCTAssertEqual(item.friends.map(\.name), ["Kit"])
-        XCTAssertFalse(item.openCamps)
+        XCTAssertTrue(item.asks)
 
         var found: CFTypeRef?
         let all: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrSynchronizable: kSecAttrSynchronizableAny, kSecMatchLimit: kSecMatchLimitAll, kSecReturnAttributes: true]
@@ -223,7 +233,7 @@ final class ServiceTest: XCTestCase {
         var asked: Error?
         // Again a few times: KJB, which runs here without a friend, takes the item away as it starts.
         for _ in 1...20 where asked == nil {
-            XCTAssertTrue(keys.put(item: #"{"openCamps":false,"asks":true,"friends":[{"box":"in-Kit","key":"k","name":"Kit","level":7}]}"#))
+            XCTAssertTrue(keys.put(item: #"{"asks":true,"friends":[{"box":"in-Kit","key":"k","name":"Kit","level":7}]}"#))
             do {
                 let read = try await service.read(nil)
                 XCTAssertNil(read)

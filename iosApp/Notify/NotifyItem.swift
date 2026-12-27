@@ -11,7 +11,6 @@ struct NotifyItem: Decodable {
         let level: Int
     }
 
-    let openCamps: Bool
     let asks: Bool
     let friends: [Friend]
 

@@ -8,7 +8,7 @@ struct Inbox {
         let read: Int64
     }
 
-    /// Too much waits, or the answer is not Huddle's.
+    /// Too much waits.
     struct Unread: Error {}
 
     let item: NotifyItem
@@ -74,7 +74,7 @@ struct Inbox {
                     guard asking.keys.contains(mailbox.mailbox), let friend = friends.last(where: { $0.box == mailbox.mailbox }) else { continue }
                     var left = false
                     for one in mailbox.messages {
-                        guard let place = Int64(one.id) else { throw Unread() }
+                        guard let place = Int64(one.id) else { continue }
                         let message = Message(one.data, from: friend, item: item)
                         came.append(Came(place: place, age: answer.now - one.sentAt, message: message))
                         if case .bye = message { left = true; break }

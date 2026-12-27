@@ -20,8 +20,8 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * iosApp/NotifyTests/messages.json: what the iPhone's notification extension, which has no Kotlin, must read as KJB does.
- * Messages sealed here, each with the words Android's notification has for it; MessagesTest.swift opens the same file. Here
- * each is what KJB seals and says today.
+ * Messages sealed here, each with the words Android's notification has for it, of open Camps as with "Friends' open Camps" on;
+ * MessagesTest.swift opens the same file. Here each is what KJB seals and says today.
  */
 class NotifyGoldenTest {
     private class Case(val what: String, val plain: ByteArray, val friend: Friend = kit, val chosen: Boolean = false, val spoil: ((ByteArray) -> ByteArray)? = null)
@@ -53,9 +53,8 @@ class NotifyGoldenTest {
         Case("a friend you named", sent(Card(CardKind.SONG, listOf(harbour))), friend = rook),
         Case("a Camp", signal(CampSignalType.INVITE, harbour)),
         Case("a Camp of a KJB before 4.4", signal(CampSignalType.INVITE, harbour), friend = rook),
-        Case("an open Camp with that setting off", signal(CampSignalType.INVITE, harbour, join = CampJoin.FREE)),
-        Case("an open Camp with that setting on", signal(CampSignalType.INVITE, harbour, join = CampJoin.FREE), chosen = true),
-        Case("a Camp friends ask to join with that setting off", signal(CampSignalType.INVITE, harbour, join = CampJoin.ASK)),
+        Case("an open Camp", signal(CampSignalType.INVITE, harbour, join = CampJoin.FREE)),
+        Case("a Camp friends ask to join", signal(CampSignalType.INVITE, harbour, join = CampJoin.ASK)),
         Case("a Camp a newer KJB opens another way", raw("""{"v":1,"i":"m","t":1,"k":"signal","q":{"c":"$campId","y":"invite","s":{"t":"Harbour Lights","d":1},"r":1,"j":"newer"}}""")),
         Case("a Camp without its start", raw("""{"v":1,"i":"m","t":1,"k":"signal","q":{"c":"$campId","y":"invite","s":{"t":"Harbour Lights","d":1}}}""")),
         Case("a Camp without its id", raw("""{"v":1,"i":"m","t":1,"k":"signal","q":{"y":"invite","s":{"t":"Harbour Lights","d":1},"r":1}}""")),
@@ -137,10 +136,11 @@ class NotifyGoldenTest {
         assertEquals("Rookie sent you a song" to "Harbour Lights", said["a friend you named"])
         assertEquals("Kit sent you a song" to "Harbour Lights", said["a song file whose Camp has no id"])
         assertEquals("Kit started a Camp. Join?" to "Harbour Lights", said["a Camp"])
-        assertEquals("Kit started a Camp. Join?" to "Harbour Lights", said["an open Camp with that setting on"])
+        assertEquals("Kit started a Camp. Join?" to "Harbour Lights", said["an open Camp"])
+        assertEquals("Kit started a Camp. Join?" to "Harbour Lights", said["a Camp friends ask to join"])
         assertEquals("Kit asks for Harbour Lights again" to "Auk", said["an ask for a song again"])
         assertEquals("Kit wants your copy of Harbour Lights" to "Auk", said["a want of your copy"])
-        for (none in listOf("a Camp's song file", "a Camp of a KJB before 4.4", "an open Camp with that setting off", "a want of your copy sent at once", "a need of a card's file", "a file now there", "a join", "a play", "a goodbye")) assertNull(none, said[none])
+        for (none in listOf("a Camp's song file", "a Camp of a KJB before 4.4", "a want of your copy sent at once", "a need of a card's file", "a file now there", "a join", "a play", "a goodbye")) assertNull(none, said[none])
     }
 
     /** Whether [box] is this case's: it opens to the same, or is spoilt still. */
@@ -155,7 +155,7 @@ class NotifyGoldenTest {
         val settings = case.chosen.settings()
         // As SongFiles keeps an ask with that setting on; the extension can't know whether you have the song.
         val asks = { listOfNotNull((message as? Message.CampSignal)?.song?.takeIf { settings.askFirst }?.let { ResendAsk(case.friend.id, it, hash = null, fileId = null, at = AT) }) }
-        when (val notice = noticeOf(case.friend, message, asks) { settings.openCamps }) {
+        when (val notice = noticeOf(case.friend, message, asks) { true }) {
             is PushNotice.CampStarted -> string("huddle_camp_started", notice.name) to notice.song.title
             is PushNotice.CardSent -> string("huddle_sent_${notice.card.kind.name.lowercase()}", notice.name) to listOfNotNull(notice.card.name ?: notice.card.songs.first().title, notice.card.note).joinToString("\n")
             is PushNotice.SongAsked -> string(if (notice.copy) "huddle_file_wants" else "huddle_file_asks", notice.name, notice.song.title) to notice.song.artist.orEmpty()
@@ -163,7 +163,7 @@ class NotifyGoldenTest {
         }
     }
 
-    private fun Boolean.settings() = HuddleSettings(openCamps = this, askFirst = !this)
+    private fun Boolean.settings() = HuddleSettings(askFirst = !this)
 
     private fun JsonObject.said(key: String) = getValue(key).jsonPrimitive.contentOrNull
 

@@ -82,7 +82,7 @@ class NotifyKeysTest {
         kept(huddle())
         val key = HuddleCrypto.encode(KEY)
         assertEquals(
-            listOf<String?>("""{"openCamps":false,"asks":true,"friends":[{"box":"in-Kit","key":"$key","name":"Kitten","level":6},{"box":"in-Rook","key":"$key","name":"Rook","level":6}]}"""),
+            listOf<String?>("""{"asks":true,"friends":[{"box":"in-Kit","key":"$key","name":"Kitten","level":6},{"box":"in-Rook","key":"$key","name":"Rook","level":6}]}"""),
             puts.toList(),
         )
     }
@@ -158,10 +158,10 @@ class NotifyKeysTest {
     fun `the settings a notification goes by are in the item and what it doesn't hold writes nothing`() = runTest {
         held.value = held.value.copy(friends = listOf(friend("Kit")))
         kept(huddle())
-        settings.value = HuddleSettings(openCamps = true, askFirst = false)
+        settings.value = HuddleSettings(askFirst = false)
         runCurrent()
-        assertTrue(puts.lastOrNull().orEmpty().startsWith("""{"openCamps":true,"asks":false,"""), "$puts")
-        settings.value = settings.value.copy(wifiOnly = true)
+        assertTrue(puts.lastOrNull().orEmpty().startsWith("""{"asks":false,"""), "$puts")
+        settings.value = settings.value.copy(wifiOnly = true, openCamps = true)
         held.value = held.value.copy(friends = held.value.friends.map { it.copy(lastPlayed = 5, seen = listOf("m1")) }, push = "wren-1")
         runCurrent()
         assertEquals(2, puts.size)

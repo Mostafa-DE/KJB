@@ -38,7 +38,6 @@ internal suspend fun keepNotifyKeys(states: Flow<HuddleState>, settings: Flow<Hu
 internal fun notifyItem(state: HuddleState, settings: HuddleSettings): String? = state.friends.takeIf { it.isNotEmpty() }?.let { friends ->
     JsonObject(
         mapOf(
-            "openCamps" to JsonPrimitive(settings.openCamps),
             "asks" to JsonPrimitive(settings.askFirst),
             "friends" to JsonArray(
                 friends.map { JsonObject(mapOf("box" to JsonPrimitive(it.inBox), "key" to JsonPrimitive(it.inKey), "name" to JsonPrimitive(it.shownName), "level" to JsonPrimitive(it.level))) },

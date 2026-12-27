@@ -38,7 +38,7 @@ final class InboxTest: XCTestCase {
     static let key = Data(repeating: 7, count: 32)
     static func friends(_ names: String...) -> NotifyItem {
         let friends = names.map { NotifyItem.Friend(box: "in-\($0)", key: key.base64EncodedString().replacingOccurrences(of: "=", with: ""), name: $0, level: 6) }
-        return NotifyItem(openCamps: false, asks: true, friends: friends)
+        return NotifyItem(asks: true, friends: friends)
     }
 
     static func sealed(_ json: String, for box: String) throws -> String {
@@ -212,7 +212,7 @@ final class InboxTest: XCTestCase {
 
     func testMoreFriendsThanOneCallTakesAreAskedInSeveral() async throws {
         let friends = (1...65).map { NotifyItem.Friend(box: "in-\($0)", key: "", name: "\($0)", level: 6) }
-        _ = try await newest(NotifyItem(openCamps: false, asks: true, friends: friends))
+        _ = try await newest(NotifyItem(asks: true, friends: friends))
         XCTAssertEqual(server.asked.map { ($0["mailboxes"] as? [Any])?.count }, [64, 1, 64, 1], "asked, and once more as nothing came")
     }
 
@@ -226,8 +226,17 @@ final class InboxTest: XCTestCase {
         XCTAssertEqual(server.asked.count, 10)
     }
 
+    func testAMessageWhoseIdIsNoNumberIsLeftOutAlone() async throws {
+        for title in ["Harbour Lights", "Salt Road", "Low Tide", "Salt Road"] { try server.post(Self.song(title), from: "Kit") }
+        let inbox = Inbox(item: Self.friends("Kit"), post: { body in
+            Data(String(decoding: try self.server.answer(body), as: UTF8.self).replacingOccurrences(of: #""id":"2""#, with: #""id":"x""#).replacingOccurrences(of: #""id":"4""#, with: #""id":"4x""#).utf8)
+        })
+        let newest = try await inbox.newest(after: nil)
+        XCTAssertEqual(newest, Inbox.Newest(words: .init(title: "Kit sent you a song", body: "Low Tide"), read: 3))
+    }
+
     func testAnAnswerThatIsNotHuddlesIsNone() async throws {
-        for text in ["", "{}", "[]", #"{"now":1,"mailboxes":[{"mailbox":"in-Kit","more":false,"messages":[{"id":"x","sentAt":1,"data":""}]}]}"#] {
+        for text in ["", "{}", "[]", #"{"now":1,"mailboxes":[{"mailbox":"in-Kit","more":false,"messages":[{"id":"1","data":""}]}]}"#] {
             do {
                 _ = try await Inbox(item: Self.friends("Kit"), post: { _ in Data(text.utf8) }).newest(after: nil)
                 XCTFail(text)
