@@ -117,7 +117,7 @@ class BackupQueuesTest {
         val huddle = part(withKey = true)
         assertEquals(own + kjbs.map { null }, words(pickedSource(""), own + kjbs, huddle, labels))
         assertEquals(own + kjbs.map { null }, words(pickedSource(""), own + kjbs, huddle = null, labels))
-        // An album's queue called the same is the album's, and with no labels, or a part as it was, every word stays.
+        // An album's queue called the same is the album's, and with no labels nor made, or a part as it was, every word stays.
         assertEquals(own + kjbs, words(album.source, own + kjbs, huddle, labels))
         assertEquals(own + kjbs, words(pickedSource(""), own + kjbs, huddle, labels = emptyList()))
         assertEquals(own + kjbs, words(pickedSource(""), own + kjbs, part(withKey = false), labels))

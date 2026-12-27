@@ -56,6 +56,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.lifecycleScope
@@ -1670,11 +1671,28 @@ class HuddleHostTest {
     @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
     fun theBackupPassphrasesFieldsAndButtonsAreReachedOnASmallPhoneAsTheKeyboardComesUpToAField() = passphraseReached(keyboard = 260.dp, typing = true)
 
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun theBackupPassphrasesCardLiesBetweenTheBarsOnASmallPhone() = passphraseReached(bars = true)
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
+    fun theBackupPassphrasesCardLiesBetweenTheBarsOnASmallPhoneWithTheLargestText() = passphraseReached(bars = true)
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun theBackupPassphrasesCardLiesBetweenTheBarsOnASmallPhoneOverTheKeyboard() = passphraseReached(keyboard = 260.dp, bars = true)
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
+    fun theBackupPassphrasesCardLiesBetweenTheBarsOnASmallPhoneOverTheKeyboardWithTheLargestText() = passphraseReached(keyboard = 260.dp, bars = true)
+
     /**
-     * The passphrase dialog's two fields and two buttons, each whole on the screen, or on what [keyboard] leaves of it, after
-     * one scroll of the card: never performScrollTo, which goes on for ever where a card stays put. [typing]: the first field has focus.
+     * The passphrase dialog's two fields and two buttons, each whole on what [keyboard] and [bars] (a status bar of 24 dp and a
+     * button bar of 48 dp) leave of the screen, after one scroll of the card: never performScrollTo, which goes on for ever where
+     * a card stays put. The card keeps its 24 dp from them. [typing]: the first field has focus.
      */
-    private fun passphraseReached(keyboard: Dp = 0.dp, typing: Boolean = false) {
+    private fun passphraseReached(keyboard: Dp = 0.dp, typing: Boolean = false, bars: Boolean = false) {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit") } }
         compose.setContent { Shell { HuddlePage(onBack = {}) } }
         waitFor(sharedWords("menu_more"))
@@ -1692,23 +1710,34 @@ class HuddleHostTest {
             return node
         }
         if (typing) scrolledTo("huddle_passphrase_field").performClick().assertIsFocused()
-        if (keyboard > 0.dp) {
+        val (status, buttons) = if (bars) 24.dp to 48.dp else 0.dp to 0.dp
+        if (bars || keyboard > 0.dp) {
             compose.runOnUiThread {
                 decor.setOnApplyWindowInsetsListener { view, insets ->
-                    view.onApplyWindowInsets(WindowInsets.Builder(insets).setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, with(compose.density) { keyboard.roundToPx() })).setVisible(WindowInsets.Type.ime(), true).build())
+                    val given = WindowInsets.Builder(insets)
+                    with(compose.density) {
+                        if (bars) given.setInsets(WindowInsets.Type.statusBars(), Insets.of(0, status.roundToPx(), 0, 0)).setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, buttons.roundToPx()))
+                        if (keyboard > 0.dp) given.setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, keyboard.roundToPx())).setVisible(WindowInsets.Type.ime(), true)
+                    }
+                    view.onApplyWindowInsets(given.build())
                 }
                 decor.requestApplyInsets()
             }
             compose.waitForIdle()
         }
         val screen = compose.onNode(isRoot() and hasAnyDescendant(hasText(sharedWords("huddle_passphrase_text")))).getUnclippedBoundsInRoot()
+        assertTrue("the root in a window of 568 dp: $screen", screen.bottom in 567.dp..569.dp)
+        val free = DpRect(screen.left, screen.top + status, screen.right, screen.bottom - maxOf(buttons, keyboard))
+        fun DpRect.within(room: DpRect) = left >= room.left && top >= room.top && right <= room.right && bottom <= room.bottom
         val whole = listOf("huddle_passphrase_field", "huddle_passphrase_again", "remove_cancel", "huddle_passphrase_set").map { name ->
             val node = scrolledTo(name)
             val at = node.getUnclippedBoundsInRoot()
             // Cut off by nothing, on no side.
-            Triple(name, at.bottom - at.top >= 48.dp, at == node.getBoundsInRoot() && at.bottom <= screen.bottom - keyboard)
+            Triple(name, at.bottom - at.top >= 48.dp, at == node.getBoundsInRoot() && at.within(free))
         }
         assertEquals(whole.map { (name) -> Triple(name, true, true) }, whole)
+        val card = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(sharedWords("huddle_passphrase_set")))).getUnclippedBoundsInRoot()
+        assertTrue("the card at $card, free is $free", card.within(DpRect(free.left + 24.dp, free.top + 24.dp, free.right - 24.dp, free.bottom - 24.dp)))
     }
 
     @Test
