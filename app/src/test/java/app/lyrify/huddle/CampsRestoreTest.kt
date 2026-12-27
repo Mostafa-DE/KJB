@@ -54,6 +54,12 @@ class CampsRestoreTest {
         goodbyes = listOf(RecapGoodbye("f-auk", "rock")), joins = 2, breaks = 1, lost = 1, celebrations = 1, newHost = wren.id, closing = "goodnight",
     )
 
+    private val odd = recap(98).let { it.copy(dedications = listOf(it.dedications.single().copy(note = "\r\n\t\u0001 {\"camp\":1} \u2028\u202e\ufeff عود 🤘🏽 \\n \\\\ end\n"))) }
+    private val received = Received("m1", wren.id, T0, Card(CardKind.SONG, listOf(lantern), note = "for Kit"))
+    private val sent = Sent("m2", wren.id, T0 + 1, Card(CardKind.SONG, listOf(lantern)))
+    private val plays = listOf(FriendPlay(wren.id, T0 + 3, lantern, favourite = true), FriendPlay(wren.id, T0 + 2, lantern))
+    private val photo = ByteArray(64) { (it * 7).toByte() }
+
     private fun camp(recap: CampRecap): String = """{"camp":${json.encodeToString(CampRecap.serializer(), recap)}}"""
 
     /** [recap]'s line with [change] made to its JSON. */
@@ -73,7 +79,8 @@ class CampsRestoreTest {
         val log = SqlHuddleLog(OpenHelperSql(db), Dispatchers.Unconfined)
         val storage = MemoryHuddle()
         private val server = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(HuddleServer::class.java)) { _, method, _ -> error("the server was asked: ${method.name}") } as HuddleServer
-        private val huddle = Huddle(storage, server, "huddle.invalid", listOf("huddle.invalid"), { T0 + 1_000 * HOUR }, random, scope, log, photos = tempPhotos(), opens = { true })
+        val photos = tempPhotos()
+        private val huddle = Huddle(storage, server, "huddle.invalid", listOf("huddle.invalid"), { T0 + 1_000 * HOUR }, random, scope, log, photos = photos, opens = { true })
 
         suspend fun back(part: String, passphrase: String = ""): BroughtBack? = huddle.restore(part, passphrase.toCharArray())
 
@@ -104,6 +111,27 @@ class CampsRestoreTest {
         assertEquals(1, locked.restore(part(camps.map(::camp), PASSPHRASE), PASSPHRASE))
         assertEquals(camps, locked.camps())
         assertEquals(listOf("Wren"), locked.storage.now.friends.map { it.name })
+    }
+
+    /**
+     * Huddle's part as it is kept in src/test/resources/camps-in-a-backup, plain and locked with [PASSPHRASE]: a friend with a
+     * photo, a card each way, two plays and a hundred Camps, the 98th with a note of odd characters and line breaks, the 99th
+     * with every optional field missing and the 100th with a field no version knows. 4.6.0 and 4.7.0 opened these two files
+     * with their own code on 27 December 2026: everything but the Camps came back. So they are never written again.
+     */
+    @Test
+    fun `the part kept in the repository comes back whole, plain and locked`() = runBlocking {
+        val camps = (1..97).map(::recap) + odd + CampRecap(campId(99), T0 + 99 * HOUR, T0 + 99 * HOUR + 5, hosted = true) + recap(100)
+        for ((file, passphrase) in mapOf("plain" to "", "locked" to PASSPHRASE)) {
+            val phone = Phone()
+            assertEquals(file, BroughtBack(1), phone.back(checkNotNull(javaClass.getResource("/camps-in-a-backup/$file.json")).readText(), passphrase))
+            assertEquals(file, camps, phone.camps())
+            assertEquals(file, listOf(sent, received), phone.log.cards(0, 10))
+            assertEquals(file, plays, phone.log.plays(null, 0, 10))
+            assertEquals(file, state.copy(backupKey = phone.storage.now.backupKey), phone.storage.now)
+            assertEquals(file, file == "locked", phone.storage.now.backupKey != null)
+            assertEquals(file, listOf(photo.toList()), phone.photos.load().map { (id, kept) -> kept.jpeg.toList().also { assertEquals(wren.id, id) } })
+        }
     }
 
     @Test
@@ -145,6 +173,23 @@ class CampsRestoreTest {
         assertEquals(1, phone.restore(part(before.map(::camp))))
         assertTrue(phone.log.foldCamps(emptySet()))
         assertEquals(before, phone.camps())
+    }
+
+    @Test
+    fun `a Camp this phone has any one row of, not folded yet, stays the phone's own`() = runBlocking {
+        val rows = mapOf(
+            "camp_visits" to "(camp_id, started_at, last_seen) VALUES ('${campId(1)}', 7, 8)",
+            "camp_friends" to "(camp_id, friend) VALUES ('${campId(1)}', 'f-wren')",
+            "camp_reactions" to "(id, camp_id, at, emoji, sent) VALUES ('r-1', '${campId(1)}', 7, '🔥', 1)",
+            "camp_songs" to "(camp_id, at, hash, title) VALUES ('${campId(1)}', 7, 'h-lantern', 'Lantern')",
+            "camp_moments" to "(camp_id, at, kind) VALUES ('${campId(1)}', 7, 'joined')",
+        )
+        for ((table, row) in rows) {
+            val phone = Phone()
+            phone.db.writableDatabase.execSQL("INSERT INTO $table $row")
+            assertEquals(table, 1, phone.restore(part(listOf(camp(recap(1)), camp(recap(2))))))
+            assertEquals(table, listOf(campId(2)), phone.db.readableDatabase.rawQuery("SELECT camp_id FROM camp_recaps", null).use { found -> buildList { while (found.moveToNext()) add(found.getString(0)) } })
+        }
     }
 
     @Test
