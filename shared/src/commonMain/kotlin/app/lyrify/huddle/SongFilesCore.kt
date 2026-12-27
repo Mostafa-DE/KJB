@@ -2052,7 +2052,9 @@ class SongFiles(
         var dropped: OwedAck? = null
         val answer = landing.withLock {
             // A Listen first copy only while it is here: one gone (its days, or its file) is kept no more.
-            val entry = book()?.incoming?.firstOrNull { it.fileId == fileId && (it.temporary || it.listen && it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true) } ?: return@withLock KeepAnswer.NOT_SAVED
+            val entry = book()?.incoming?.firstOrNull { it.fileId == fileId && (it.temporary || it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true) } ?: return@withLock KeepAnswer.NOT_SAVED
+            // Kept already, by a Keep this one waited for.
+            if (!entry.temporary && !entry.listen) return@withLock KeepAnswer.HAD
             // A library not read says nothing of a copy here, as in [finish] (council): not saved now, so no check undoes it later.
             if (phone.songs() == null) return@withLock KeepAnswer.NOT_READ
             // Copied into the library by a Keep stopped before the book said so: that copy, never a second, as [finish] does.

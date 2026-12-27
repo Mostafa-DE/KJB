@@ -1665,7 +1665,8 @@ class SongFilesTest {
         assertArrayEquals(bytes, File(kept.saved!!).readBytes())
         assertFalse("the listen copy goes", File(here.saved!!).exists())
         assertEquals(SongRef(kept.saved!!), files.playable(card.file!!.hash))
-        assertEquals("nothing to keep twice", KeepAnswer.NOT_SAVED, files.keep(fileId))
+        assertEquals("nothing to keep twice", KeepAnswer.HAD, files.keep(fileId))
+        assertEquals(listOf(kept.saved), receiver.phone.saves)
     }
 
     @Test
@@ -1847,6 +1848,34 @@ class SongFilesTest {
         assertFalse(again.incoming.value.getValue(fileId).listen)
         assertEquals(listOf(landed), File(receiver.root, "saved").listFiles()!!.toList())
         assertFalse(File(listenPath).exists())
+    }
+
+    @Test
+    fun `a second Keep that waited for the first says the song is in the library, saved once, and not once its file is gone`() = runTest {
+        val huddle = FakeFiles { 1_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        val fileId = listening(huddle, receiver, files, 105, backgroundScope).first
+        val saving = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        receiver.phone.onSave = {
+            saving.complete(Unit)
+            gate.await()
+        }
+        try {
+            val first = async { files.keep(fileId) }
+            saving.await()
+            val second = async(start = CoroutineStart.UNDISPATCHED) { files.keep(fileId) }
+            assertTrue("both wait", first.isActive && second.isActive)
+            gate.complete(Unit)
+            assertEquals(KeepAnswer.SAVED to KeepAnswer.HAD, first.await() to second.await())
+        } finally {
+            gate.complete(Unit)
+        }
+        val saved = files.incoming.value.getValue(fileId).saved!!
+        assertEquals(listOf(saved), receiver.phone.saves.toList())
+        assertTrue(File(saved).delete())
+        assertEquals(KeepAnswer.NOT_SAVED, files.keep(fileId))
     }
 
     @Test
@@ -7511,7 +7540,7 @@ class SongFilesTest {
             assertEquals(FileStep.DONE, files.receive(coming.fileId))
             assertEquals(2, receiver.phone.saves.size)
             assertEquals(SongRef(receiver.phone.saves.last()), files.playable(coming.hash))
-            assertEquals("nothing to save twice", KeepAnswer.NOT_SAVED, files.keep(coming.fileId))
+            assertEquals("nothing to save twice", KeepAnswer.HAD, files.keep(coming.fileId))
             assertEquals("unknown", KeepAnswer.NOT_SAVED, files.keep("x".repeat(22)))
         } finally {
             scope.cancel()
@@ -9582,7 +9611,7 @@ class SongFilesTest {
                 save.start()
                 save.join()
                 receiver.phone.onLyrics = {}
-                assertEquals("kept already: Save again saves nothing", KeepAnswer.NOT_SAVED, files.keep(first.fileId))
+                assertEquals("kept already: Save again saves nothing", KeepAnswer.HAD, files.keep(first.fileId))
                 assertEquals(1, File(receiver.root, "saved").list().orEmpty().size)
                 while (receiver.phone.pipeline.isEmpty()) delay(10)
 
