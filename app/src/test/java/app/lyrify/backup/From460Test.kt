@@ -218,6 +218,13 @@ class From460Test {
     }
 
     @Test
+    @Config(instrumentedPackages = ["from460.unread"])
+    fun `playlists that cannot be read now are told to the song files as not read, never as empty`() {
+        assertTrue("a folder in the file's place", File(app.filesDir, "datastore/playlists.json").mkdirs())
+        started { assertNull(PhoneFiles(app).playlists().first()) }
+    }
+
+    @Test
     @Config(instrumentedPackages = ["from460.on"])
     fun `a phone of 4_6_0 with downloading on listens first from the update on, and no song it had a card of ever goes, however far it had come`() {
         val server = GoldenServer()
