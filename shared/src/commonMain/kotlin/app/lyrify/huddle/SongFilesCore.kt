@@ -382,8 +382,8 @@ private data class FileBook(
  *   reach them.
  * - With "Songs friends send me" on Ask before downloading, a card's file is [FileStage.HELD] on the server till its end, or
  *   till [download]; one asked for with Get <name>'s copy comes at once. On Listen first it comes whole into the app's own
- *   listen folder ([IncomingFile.listen]), plays from its card and is saved only by [keep]; [resume] lets it go [LISTEN_MS]
- *   after it landed. On Always keep, and for one asked for, it is saved as above. One this phone can't play ([FilePhone.plays]) is HELD either
+ *   listen folder ([IncomingFile.listen]), plays from its card and is saved only by [keep]; it goes [LISTEN_MS]
+ *   after it landed ([start], [resume]). On Always keep, and for one asked for, it is saved as above. One this phone can't play ([FilePhone.plays]) is HELD either
  *   way, its sender told nothing, and a Camp's failed, without a window too.
  * - A Camp's song ([fetch]) plays while it arrives (`kjbfile://<fileId>`, [source]); on a full disk only through a small
  *   window in memory, never saved, and let go once the Camp moved on ([played]). A temporary copy (fx14) comes whole as a
@@ -591,6 +591,17 @@ class SongFiles(
         // A book not read stops here, its parts and rows as they are, and [readAgain] starts once it can be (fx17); one not
         // written, till the next start.
         val read = lock.withLock { loaded().also { unstarted = it == null } } ?: return
+        // First of all, as each step below may wait for a song's save, or end the start: one put in a list is marked at once.
+        scope.launch {
+            combine(phone.playlists().map { lists -> lists?.let(::listed).orEmpty().filterTo(HashSet()) { it.startsWith("$SCHEME://") } }.distinctUntilChanged(), incoming) { listed, rows ->
+                rows.values.filter { it.stage == FileStage.SAVED && !it.temporary && "$SCHEME://${it.fileId}" in listed }
+            }.collect(::keepListed)
+        }
+        // Days run out are seen once an answer says the server's clock, not only as KJB next comes to the front.
+        scope.launch {
+            friends.time.known()
+            sweep()
+        }
         val here = withContext(Dispatchers.IO) { afterCamp(read.incoming, how).filter { now - it.at < KEEP_MS && (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
         val book = change { book ->
             book.copy(
@@ -621,18 +632,7 @@ class SongFiles(
                 }
             }
         }
-        // Before [resume], which waits for each song it saves: one put in a list meanwhile is marked at once.
-        scope.launch {
-            combine(phone.playlists().map { lists -> lists?.let(::listed).orEmpty().filterTo(HashSet()) { it.startsWith("$SCHEME://") } }.distinctUntilChanged(), incoming) { listed, rows ->
-                rows.values.filter { it.stage == FileStage.SAVED && !it.temporary && "$SCHEME://${it.fileId}" in listed }
-            }.collect(::keepListed)
-        }
         resume()
-        // Days run out are seen once an answer says the server's clock, not only as KJB next comes to the front.
-        scope.launch {
-            friends.time.known()
-            sweep()
-        }
     }
 
     /**
@@ -1372,8 +1372,8 @@ class SongFiles(
     }
 
     /**
-     * The whole song arrived: its hash checked, saved into the KJB folder (a Camp's temporary copy into the app's own folder,
-     * fx14, as the book says then: a Save meanwhile keeps it), acknowledged; its part gone. Then its lyrics, as a download's
+     * The whole song arrived: its hash checked, saved into the KJB folder (on Listen first into the listen folder, and a Camp's
+     * temporary copy into the app's own, fx14, as the book says then: a Save meanwhile keeps it), acknowledged; its part gone. Then its lyrics, as a download's
      * (4.3): the synced ones that came with it, else the usual lookup; a temporary copy's `.lrc` lies beside it, where the
      * lyrics panel reads it, and goes with it ([keep], [ended], [start]), and no lookup is made for it.
      */
@@ -1941,6 +1941,8 @@ class SongFiles(
                             dropped = before.file.token?.takeIf { it != file.token && it != (before.card ?: before.takeIf { row -> row.friendId != null })?.file?.token }?.let { OwedAck(file.fileId, it, before.file.expiresAt) }
                             book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = stage, got = 0, saved = null, at = clock(), temporary = how != CampFetch.KEEP && it.card?.stage !in UNDER_WAY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, listen = false, landed = 0, keeping = null, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it }, owed = book.owed.owing(listOfNotNull(dropped)).takenBack(file.fileId, file.token))
                         }
+                        // "Keep this Camp's songs" on, and a friend sent it here on Listen first before.
+                        how == CampFetch.KEEP -> book.toKeep(setOf(file.fileId))
                         else -> book
                     }
                     // Its Camp ended before this change: nothing written down, nothing fetched (council r8f).
@@ -1957,6 +1959,7 @@ class SongFiles(
                 if (plays && before.stage == FileStage.OTHER_COPY && before.file.onRequest) before.friendId?.let { tell(it, before.song, file.fileId, have = false) }
             }
             receive(file.fileId, null)
+            if (how == CampFetch.KEEP) keepAsked()
         }.invokeOnCompletion { wanted.update { it - file.fileId } }
     }
 

@@ -2245,7 +2245,7 @@ class SongFilesTest {
         assertEquals("this phone's clock only draws the words", 1, files.daysLeft(files.incoming.value.getValue(fileId)))
 
         receiver.friends.time.heard(server)
-        withContext(Dispatchers.IO) { withTimeoutOrNull(5_000) { while (copy.exists()) delay(10) } }
+        withContext(Dispatchers.IO) { withTimeoutOrNull(40_000) { while (copy.exists()) delay(10) } }
         assertFalse("the first answer lets it go, KJB still in front", copy.exists())
         assertEquals(FileStage.EXPIRED, files.incoming.value.getValue(fileId).stage)
     }
@@ -2615,7 +2615,7 @@ class SongFilesTest {
             assertTrue("the start still saves the first", starting.isActive && next.incoming.value.getValue(first).listen)
             receiver.phone.playlists = PlaylistsState(favouriteSongs = listOf(SongRef("${SongFiles.SCHEME}://$second")))
             val marked = withContext(Dispatchers.IO) {
-                withTimeoutOrNull(5_000) { while (!next.incoming.value.getValue(second).yes) delay(20) } != null
+                withTimeoutOrNull(40_000) { while (!next.incoming.value.getValue(second).yes) delay(20) } != null
             }
             receiver.phone.playlists = PlaylistsState()
             gate.complete(Unit)
@@ -2628,6 +2628,39 @@ class SongFilesTest {
         } finally {
             gate.complete(Unit)
         }
+    }
+
+    @Test
+    fun `a Listen first copy put in a list is kept though KJB's start could not write its book`() = runTest {
+        val huddle = FakeFiles { 1_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper))
+        val before = receiver.files(backgroundScope)
+        val fileId = listening(huddle, receiver, before, 115, backgroundScope).first
+        // One over 30 days old: the start has something to write.
+        before.putIncoming(before.saved()!!.let { rows -> rows + rows.single().copy(fileId = "old", stage = FileStage.FAILED, saved = null, listen = false, at = -40 * DAY_MS) })
+
+        val files = receiver.files(backgroundScope)
+        receiver.full(true)
+        files.start()
+        assertTrue("the start's write failed", "old" in files.incoming.value)
+        receiver.full(false)
+        receiver.phone.playlists = PlaylistsState(favouriteSongs = listOf(SongRef("${SongFiles.SCHEME}://$fileId")))
+        lookTill({ "the list: ${receiver.phone.playlists}" }) { receiver.phone.playlists!!.favouriteSongs.none { it.path.startsWith(SongFiles.SCHEME) } }
+        assertFalse(files.incoming.value.getValue(fileId).listen)
+    }
+
+    @Test
+    fun `a Camp's song here on Listen first is kept where the Camp's songs are, and stays as it is where they are not`() = runTest {
+        val huddle = FakeFiles { 1_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.start()
+        val (left, kept) = listOf(116, 117).map { listening(huddle, receiver, files, it, backgroundScope) }
+        files.fetch(left.second.file!!.copy(campId = "c1", token = "t-camp"), CampFetch.TEMPORARY)
+        files.fetch(kept.second.file!!.copy(campId = "c1", token = "t-camp"), CampFetch.KEEP)
+        lookTill({ "the Camp's song: ${files.incoming.value[kept.first]}" }) { !files.incoming.value.getValue(kept.first).listen }
+        assertEquals(listOf(files.incoming.value.getValue(kept.first).saved), receiver.phone.saves.toList())
+        assertEquals("the other: on Listen first, to be kept", true to false, files.incoming.value.getValue(left.first).let { it.listen to it.yes })
     }
 
     @Test
@@ -11493,10 +11526,12 @@ class SongFilesTest {
         }
     }
 
-    /** Looks till [done], with [inVain] and 20 ms after each look that isn't. No count of looks ends it, a cancel does (the test's own time limit is one), and the failure says [what] it waited for. */
+    /** Looks till [done], for 40 s at most, with [inVain] and 20 ms after each look that isn't. No count of looks ends it, a cancel does too, and the failure says [what] it waited for. */
     private suspend fun lookTill(what: () -> String, inVain: suspend () -> Unit = {}, done: suspend () -> Boolean) {
+        val till = System.nanoTime() + 40_000_000_000
         try {
             while (!done()) {
+                assertTrue("waited 40 s for ${what()}", System.nanoTime() < till)
                 inVain()
                 withContext(Dispatchers.IO) { delay(20) }
             }

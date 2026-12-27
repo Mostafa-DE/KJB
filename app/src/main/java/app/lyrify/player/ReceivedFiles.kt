@@ -108,7 +108,14 @@ object ReceivedFiles {
 
     /** The heart of [song] turned to [favourite] from outside KJB: a kept song's by its address in the library. */
     suspend fun setFavourite(context: Context, song: SongRef, favourite: Boolean): Boolean {
-        val own = if (song.path.startsWith("${SongFiles.SCHEME}://")) campOwnSong(song, HuddleGraph.files(context).incoming.value) else null
+        val own = if (song.path.startsWith("${SongFiles.SCHEME}://")) {
+            val files = HuddleGraph.files(context)
+            // The tap may be what starts KJB: its book is read first, and unread it can't say which song's heart to empty.
+            if (files.saved() == null && !favourite) return false
+            campOwnSong(song, files.incoming.value)
+        } else {
+            null
+        }
         return LibraryGraph.favourites(context).setSongs(if (favourite) listOf(own ?: song) else listOfNotNull(song, own), favourite)
     }
 }

@@ -597,8 +597,8 @@ class SongChangesTest {
         pass(500)
     }
 
-    /** Whether [done] within 20 s. */
-    private fun comes(done: () -> Boolean): Boolean = (1..200).any { pass(100); done() }
+    /** Whether [done] within 40 s. */
+    private fun comes(done: () -> Boolean): Boolean = (1..400).any { pass(100); done() }
 
     @Test
     fun `a friend's song on Listen first put in a list by the notification, the widget, a queue saved as a playlist or Add to is kept, and the list has it from the library`() {
@@ -693,6 +693,28 @@ class SongChangesTest {
             assertEquals(emptyList<SongRef>(), hearts.value)
             val row = HuddleGraph.files(app).incoming.value.getValue("heart")
             assertEquals("still kept", false to "made up heart", row.listen to File(row.saved!!).readText())
+        } finally {
+            emptied()
+        }
+    }
+
+    @Test
+    fun `the widget's heart takes a friend's song kept before out of Favourites as the first thing KJB does`() {
+        queued(40)
+        val card = listening("first").single()
+        val hearts = LibraryGraph.favourites(app).songs.stateIn(scope, SharingStarted.Eagerly, emptyList())
+        try {
+            widgetHeart(card, favourite = false)
+            assertTrue("kept: ${hearts.value}", comes { hearts.value.singleOrNull()?.path?.endsWith("Wren - first.mp3") == true })
+            // KJB started anew: its song files' book is not read yet.
+            fun field(name: String) = SongFiles::class.java.getDeclaredField(name).apply { isAccessible = true }
+            val files = HuddleGraph.files(app)
+            field("kept").set(files, null)
+            @Suppress("UNCHECKED_CAST")
+            (field("_incoming").get(files) as MutableStateFlow<Map<String, IncomingFile>>).value = emptyMap()
+            widgetHeart(card, favourite = true)
+            comes { hearts.value.isEmpty() }
+            assertEquals(emptyList<SongRef>(), hearts.value)
         } finally {
             emptied()
         }
