@@ -1511,7 +1511,7 @@ interface CampFiles {
     /** Fetches a Camp song's [file] as [how] says. */
     fun fetch(file: SongFile, how: CampFetch)
 
-    /** This member keeps the Camp's songs: a friend's copy of the song of [hash] on Listen first, here or on its way, is kept too. */
+    /** The Camp's song of [hash] is kept here, by a member who keeps them or a host a member added it to: a friend's copy of it on Listen first, here or on its way, is kept too. */
     suspend fun keepHere(hash: String) = Unit
 
     /** Where the received song of [hash] plays from once enough of it is here (saved, or arriving: `kjbfile://`); null till then. */
@@ -4582,6 +4582,8 @@ class Camp(
             }.also { if (it) adds += waiting }
         }
         if (!goes) return false
+        // A host keeps a member's song it lacks, one it has only from a friend on Listen first too.
+        songs.indices.filter { found[it]?.same == null }.forEach { files.keepHere(songs[it].hash) }
         val asking = lock.withLock { posting.getOrPut(friend.id) { Mutex() } }
         waiting.filter { it.copy == null }.map { it.song.hash }.distinct().forEach { hash ->
             // Its End on its way, the Camp takes no more songs ([written]): none is asked for. Read in the member's post order
