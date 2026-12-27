@@ -621,16 +621,17 @@ class SongFiles(
                 }
             }
         }
+        // Before [resume], which waits for each song it saves: one put in a list meanwhile is marked at once.
+        scope.launch {
+            combine(phone.playlists().map { lists -> lists?.let(::listed).orEmpty().filterTo(HashSet()) { it.startsWith("$SCHEME://") } }.distinctUntilChanged(), incoming) { listed, rows ->
+                rows.values.filter { it.stage == FileStage.SAVED && !it.temporary && "$SCHEME://${it.fileId}" in listed }
+            }.collect(::keepListed)
+        }
         resume()
         // Days run out are seen once an answer says the server's clock, not only as KJB next comes to the front.
         scope.launch {
             friends.time.known()
             sweep()
-        }
-        scope.launch {
-            combine(phone.playlists().map { lists -> lists?.let(::listed).orEmpty().filterTo(HashSet()) { it.startsWith("$SCHEME://") } }.distinctUntilChanged(), incoming) { listed, rows ->
-                rows.values.filter { it.stage == FileStage.SAVED && !it.temporary && "$SCHEME://${it.fileId}" in listed }
-            }.collect(::keepListed)
         }
     }
 

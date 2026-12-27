@@ -2434,6 +2434,81 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Listen first copy put in a list and taken out again while KJB's start still saves another is kept, and here after its days`() = runTest {
+        var now = 1_800_000_000_000L
+        val huddle = FakeFiles { 1_900_000_000_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper), clock = { now })
+        val run = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+        val before = receiver.files(run)
+        before.start()
+        val first = listening(huddle, receiver, before, 101, backgroundScope).first
+        val (second, _, copy) = listening(huddle, receiver, before, 102, backgroundScope)
+        val bytes = copy.readBytes()
+        // The first is to be kept, but not saved yet as KJB stops.
+        receiver.phone.access = false
+        receiver.phone.playlists = PlaylistsState(favouriteSongs = listOf(SongRef("${SongFiles.SCHEME}://$first")))
+        lookTill({ "the first's mark" }) { before.incoming.value.getValue(first).yes }
+        receiver.phone.playlists = PlaylistsState()
+        run.cancel()
+
+        receiver.phone.access = true
+        val saving = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        receiver.phone.onSave = {
+            saving.complete(Unit)
+            gate.await()
+        }
+        val next = receiver.files(backgroundScope)
+        try {
+            val starting = backgroundScope.launch { next.start() }
+            saving.await()
+            assertTrue("the start still saves the first", starting.isActive && next.incoming.value.getValue(first).listen)
+            receiver.phone.playlists = PlaylistsState(favouriteSongs = listOf(SongRef("${SongFiles.SCHEME}://$second")))
+            val marked = withContext(Dispatchers.IO) {
+                withTimeoutOrNull(5_000) { while (!next.incoming.value.getValue(second).yes) delay(20) } != null
+            }
+            receiver.phone.playlists = PlaylistsState()
+            gate.complete(Unit)
+            starting.join()
+            now += 8 * DAY_MS
+            next.resume()
+            val row = next.incoming.value.getValue(second)
+            assertEquals("marked, then after its days: its stage, and its audio", Triple(true, FileStage.SAVED, true), Triple(marked, row.stage, row.saved?.let { File(it).readBytes().contentEquals(bytes) }))
+            assertFalse(row.listen)
+        } finally {
+            gate.complete(Unit)
+        }
+    }
+
+    @Test
+    fun `a Listen first copy a list has as KJB starts is kept once, marked before or not`() = runTest {
+        for ((n, marked) in listOf(true, false).withIndex()) {
+            val huddle = FakeFiles { 1_000L }
+            val receiver = Side("receiver-$n", huddle, listOf(juniper))
+            val run = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+            val before = receiver.files(run)
+            if (marked) before.start()
+            val fileId = listening(huddle, receiver, before, 103 + n, backgroundScope).first
+            receiver.phone.access = false
+            receiver.phone.playlists = PlaylistsState(favouriteSongs = listOf(SongRef("${SongFiles.SCHEME}://$fileId")))
+            if (marked) lookTill({ "its mark" }) { before.incoming.value.getValue(fileId).yes }
+            run.cancel()
+
+            receiver.phone.access = true
+            val next = receiver.files(backgroundScope)
+            assertEquals("$marked", marked, next.saved()!!.single().yes)
+            val starting = backgroundScope.launch { next.start() }
+            next.resume()
+            starting.join()
+            lookTill({ "the list: ${receiver.phone.playlists}" }) { receiver.phone.playlists!!.favouriteSongs.none { it.path.startsWith(SongFiles.SCHEME) } }
+            next.resume()
+            assertEquals("$marked", listOf(next.incoming.value.getValue(fileId).saved), receiver.phone.saves.toList())
+            assertEquals("$marked", receiver.phone.saves.toList(), receiver.phone.playlists!!.favouriteSongs.map { it.path })
+            assertEquals("$marked", 1, File(receiver.root, "saved").list()!!.size)
+        }
+    }
+
+    @Test
     fun `a playlist made of many Listen first copies marks them all in one write before the first is copied`() = runTest {
         val huddle = FakeFiles { 1_000L }
         val receiver = Side("receiver", huddle, listOf(juniper))
@@ -10870,6 +10945,9 @@ class SongFilesTest {
         /** Heard as each song is saved, its path written down: a full disk, or KJB stopped there (u6). */
         var afterSave: () -> Unit = {}
 
+        /** Heard in each save with its name taken: one that takes its time. */
+        var onSave: suspend () -> Unit = {}
+
         /** Heard in each save with its name taken, the song not moved there yet, then with it moved: KJB stopped there (c5). */
         var beforeMove: () -> Unit = {}
         var afterMove: () -> Unit = {}
@@ -10901,6 +10979,7 @@ class SongFilesTest {
             val to = at?.let(::File)?.takeIf { it.parentFile == folder && it.length() == 0L } ?: DownloadFolders.free(folder, "${song.artist} - ${song.title}.$ext")
             if (!chosen(to.path)) return null
             to.createNewFile()
+            onSave()
             beforeMove()
             part.toFile().copyTo(to, overwrite = true)
             afterMove()
