@@ -25,6 +25,7 @@ import app.lyrify.huddle.FileStep
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.GoldenServer
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePhotoFiles
@@ -46,8 +47,14 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlaceFile
 import app.lyrify.player.PlayerCore
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueFiles
+import app.lyrify.player.QueueItem
+import app.lyrify.player.QueueSource
+import app.lyrify.player.QueuesJson
 import app.lyrify.player.Repeat
+import app.lyrify.player.SourceKind
 import app.lyrify.player.queuesStore
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.ReceivedSongs
@@ -332,6 +339,23 @@ class From460Test {
             assertTrue("the backup is a whole one", texts.any { "Paper Lantern" in it })
             assertTrue("4.6.0 given it goes on asking before a download", texts.any { "\"autoDownload\":false" in it })
             assertEquals(emptyList<String>(), listOf("file-listen", "Glass Tide", "\"landed\"").filter { word -> texts.any { word in it } })
+        }
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["from460.locked"])
+    fun `small fixes to queues in a backup of a phone of 4_6_0`() {
+        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        val songs = listOf(LANTERN, BELL).mapIndexed { i, name -> QueueItem(i + 1L, SongRef("/storage/emulated/0/Music/Harbour Glass/$name")) }
+        val book = QueueBook(listOf(Queue("q1", QueueSource(SourceKind.CAMP, campId, "Auk"), songs, index = 1, positionMs = 30_000)), saved = listOf("q1"), nextId = 2, nextUid = 3)
+        unpacked { name, _ -> if (name == "files/datastore/queues.json") QueuesJson.encode(book) else null }
+        started(huddle = true) {
+            val bytes = Backups.make(app)!!.bytes
+            val files = BackupFixtures.entries(bytes)
+            assertTrue("Huddle's part is locked", HuddleBackup.locked(files.single { it.first == BackupBundle.HUDDLE }.second))
+            assertEquals("the sections", emptyList<String>(), files.filterNot { it.first == BackupBundle.HUDDLE }.filter { (_, text) -> "\"Auk\"" in text || campId in text }.map { it.first })
+            assertEquals("the songs", listOf("" to listOf(LANTERN, BELL)), BackupFixtures.contents(bytes).queues?.queues?.map { queue -> queue.source.name to queue.items.map { it.song.name } })
+            assertEquals("the phone's own", book.queues.single().source, stores.queues()?.queues?.single()?.source)
         }
     }
 

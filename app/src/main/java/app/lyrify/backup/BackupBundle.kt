@@ -15,6 +15,7 @@ import app.lyrify.data.LyricsStatus
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsJson
 import app.lyrify.downloads.DownloadsMemory
+import app.lyrify.huddle.HuddleBackup
 import app.lyrify.library.PlaylistsJson
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
@@ -25,6 +26,7 @@ import app.lyrify.player.QueuesJson
 import app.lyrify.player.Repeat
 import app.lyrify.player.SongState
 import app.lyrify.player.Speed
+import app.lyrify.player.asPicked
 import app.lyrify.settings.BackupSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
@@ -267,7 +269,7 @@ sealed interface BackupRead {
  * [Section]: the stores' own stored forms where they name songs by path only, else the backup's own form
  * ([SectionJson]). Never in it: the songs and their `.lrc` files (they move with the Music folder), the AI models,
  * caches, Covers & tags' Undo copies, MediaStore ids, Bluetooth addresses and Start when connected's links, the
- * automatic backup's folder, the Camp log (a Camp's queue still in the queues goes with them).
+ * automatic backup's folder, the Camp log.
  *
  * Format 2 added the paths below the root and sizes, the queue playing, Repeat, the speeds and the part repeating, the
  * AI switch, and the tones, Duplicates, Covers & tags, names kept apart and recent searches sections, all as new keys or
@@ -329,7 +331,7 @@ object BackupBundle {
         }
         val sections = buildList {
             snapshot.playlists?.let { add(Section.PLAYLISTS to PlaylistsJson.encode(bare(it))) }
-            snapshot.queues?.let { add(Section.QUEUES to withKeys(QueuesJson.encode(bare(it)), REPEAT_KEY to snapshot.repeat?.name?.let(::JsonPrimitive))) }
+            snapshot.queues?.let { add(Section.QUEUES to withKeys(QueuesJson.encode(bare(it, picked = snapshot.huddle?.let(HuddleBackup::locked) != false)), REPEAT_KEY to snapshot.repeat?.name?.let(::JsonPrimitive))) }
             parts[Section.PLAYS]?.let { add(Section.PLAYS to it[0]) }
             snapshot.songState?.let { add(Section.BOOKMARKS to SectionJson.marks(it)) }
             snapshot.equalizer?.let { add(Section.EQUALIZER to EqProfilesJson.encode(it.copy(unknownProfiles = emptyMap()))) }
@@ -407,8 +409,10 @@ object BackupBundle {
         favouriteAdded = state.favouriteAdded,
     )
 
-    /** Every queue as it is, the one playing at its song and second, without ids. */
-    private fun bare(book: QueueBook): QueueBook = book.copy(queues = book.queues.map { queue -> queue.copy(items = queue.items.map { it.copy(song = bare(it.song)) }) })
+    /** Every queue, the one playing at its song and second, without ids; [picked]: by [asPicked]. */
+    private fun bare(book: QueueBook, picked: Boolean): QueueBook = book.copy(
+        queues = book.queues.map { queue -> (if (picked) asPicked(queue) else queue).copy(items = queue.items.map { it.copy(song = bare(it.song)) }) },
+    )
 
     /** The books without the chapters read from their files: the phone they come back to reads them again. */
     private fun bare(state: BookState): BookState = state.copy(books = state.books.mapValues { (_, entry) -> entry.copy(chapters = null, chaptersStamp = null, chaptersLeftOut = 0) })

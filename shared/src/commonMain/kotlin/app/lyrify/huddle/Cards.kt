@@ -1172,7 +1172,7 @@ object Messages {
     const val CAMP_BRINGS_MAX: Int = 5
 
     /** A Camp's or a song file's id: 16 random bytes, base64url. */
-    private val RANDOM_ID = Regex("[A-Za-z0-9_-]{22}")
+    internal val RANDOM_ID = Regex("[A-Za-z0-9_-]{22}")
 
     /** A song file's key or a friend's token for it: 32 random bytes, base64url. */
     private val SECRET = Regex("[A-Za-z0-9_-]{43}")
