@@ -59,6 +59,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -2158,8 +2159,24 @@ class HuddleGraphIosTest {
     private class Notices : OwnNotices {
         val asked = mutableListOf<String>()
 
-        override fun sent() {
-            asked += "sent"
+        /** What the next notice's words wait for. */
+        var making: CompletableDeferred<Unit>? = null
+
+        override suspend fun words(notice: PushNotice): Pair<String, String> {
+            making.also { making = null }?.await()
+            return when (notice) {
+                is PushNotice.CampStarted -> "${notice.name} starts" to notice.song.title
+                is PushNotice.CardSent -> "${notice.name} sends" to notice.card.songs.first().title
+                is PushNotice.SongAsked -> "${notice.name} ${if (notice.copy) "wants" else "asks"}" to notice.song.title
+            }
+        }
+
+        override fun sent(title: String, body: String) {
+            asked += "$title $body"
+        }
+
+        override fun inviteOver() {
+            asked += "invite over"
         }
 
         override fun knocked() {
@@ -2182,7 +2199,7 @@ class HuddleGraphIosTest {
     private inner class Reads(library: IosLibraryGraph, settings: Settings = Settings(), shown: Boolean = true) {
         private var message: Message? = null
         private var place = 0
-        private val notices = Notices()
+        val notices = Notices()
         val made = graph(http = { if (it.url.endsWith("messages/inbox")) HttpAnswer.Answered(200, emptyMap(), inbox(checkNotNull(message), place).encodeToByteArray()) else online.exchange(it) }, library = library, sockets = null, settings = settings)
 
         init {
@@ -2217,11 +2234,13 @@ class HuddleGraphIosTest {
         befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
         val reads = Reads(library())
 
-        assertEquals(listOf("sent"), reads.asksFor(card), "a card")
-        assertEquals(listOf("sent"), reads.asksFor(campInvite), "an invite")
-        assertEquals(listOf("sent"), reads.asksFor(ask), "an ask")
+        assertEquals(listOf("Kit sends Paper Lantern"), reads.asksFor(card), "a card")
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite), "an invite")
+        assertEquals(listOf("Kit asks Paper Lantern"), reads.asksFor(ask), "an ask")
         assertEquals(emptyList(), reads.asksFor(openInvite), "an open Camp's with that setting off")
         assertEquals(emptyList(), reads.asksFor(want), "a want not kept to choose")
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", FILE, "kjb-huddle.test", 100, 1, 4_000_000_000_000, HuddleCrypto.encode(ByteArray(32)), HuddleCrypto.encode(ByteArray(32)))
+        assertEquals(emptyList(), reads.asksFor(card.copy(id = "m9", card = card.card.copy(file = file.copy(campId = campInvite.campId)))), "a Camp's own song file")
         assertEquals(emptyList(), reads.asksFor(card.copy(id = "m6")) { reads.made.front.value = true }, "KJB opened before it shows")
         reads.made.front.value = true
         assertEquals(emptyList(), reads.asksFor(card.copy(id = "m7")), "in front")
@@ -2235,7 +2254,7 @@ class HuddleGraphIosTest {
         val reads = Reads(library(), shown = false)
         assertEquals(emptyList(), reads.asksFor(card), "nothing to show it with")
         // In either order: each is a turn of its own on the main queue.
-        assertEquals(listOf("knock over", "sent"), reads.show().sorted())
+        assertEquals(listOf("Kit sends Paper Lantern", "knock over"), reads.show().sorted())
     }
 
     @Test
@@ -2257,8 +2276,57 @@ class HuddleGraphIosTest {
         withTimeout(10.seconds) { library.repository.state.first { (it as? LibraryState.Ready)?.library?.songs?.singleOrNull()?.artist == "Rook" } }
         val reads = Reads(library, Settings(huddle = HuddleSettings(openCamps = true)))
 
-        assertEquals(listOf("sent"), reads.asksFor(want), "a want kept to choose: ${reads.made.files.asks.value}")
-        assertEquals(listOf("sent"), reads.asksFor(openInvite), "an open Camp's with that setting on")
+        assertEquals(listOf("Kit wants Paper Lantern"), reads.asksFor(want), "a want kept to choose: ${reads.made.files.asks.value}")
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(openInvite), "an open Camp's with that setting on")
+    }
+
+    @Test
+    fun `behind the front KJB's own notification names a friend as you call them`() = runBlocking {
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL, rename = "Auk")))
+        assertEquals(listOf("Auk starts Paper Lantern"), Reads(library()).asksFor(campInvite))
+    }
+
+    @Test
+    fun `of two messages behind the front the newer one shows last also when the older one's words take longer`() = runBlocking {
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library())
+        val making = CompletableDeferred<Unit>()
+        reads.notices.making = making
+        assertEquals(emptyList(), reads.asksFor(campInvite), "its words are not there yet")
+        assertEquals(emptyList(), reads.asksFor(Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))), "the older one is not shown yet")
+        making.complete(Unit)
+        mainTurn()
+        assertTrue(mainUntil { reads.notices.asked.size == 2 }, "${reads.notices.asked}")
+        assertEquals(listOf("Kit starts Paper Lantern", "Kit sends Paper Lantern"), reads.notices.asked.toList())
+    }
+
+    @Test
+    fun `KJB opened while a notification's words are made shows none`() = runBlocking {
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library())
+        val making = CompletableDeferred<Unit>()
+        reads.notices.making = making
+        assertEquals(emptyList(), reads.asksFor(campInvite), "its words are not there yet")
+        reads.made.front.value = true
+        making.complete(Unit)
+        mainTurn()
+        assertFalse(mainUntil(200.milliseconds) { reads.notices.asked.isNotEmpty() }, "${reads.notices.asked}")
+    }
+
+    @Test
+    fun `behind the front a Camp's end takes its own invite away and nothing else`() = runBlocking {
+        val end = campInvite.copy(id = "m10", type = CampSignalType.END, song = null, startedAt = null)
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library())
+
+        assertEquals(emptyList(), reads.asksFor(end), "none shown")
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite))
+        assertEquals(emptyList(), reads.asksFor(end.copy(id = "m11", campId = openInvite.campId)), "another Camp's")
+        assertEquals(listOf("invite over"), reads.asksFor(end.copy(id = "m12")), "this one's")
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite.copy(id = "m13")))
+        assertEquals(listOf("Kit sends Paper Lantern"), reads.asksFor(card), "in the invite's place")
+        assertEquals(emptyList(), reads.asksFor(end.copy(id = "m14")), "the card stays")
     }
 
     @Test

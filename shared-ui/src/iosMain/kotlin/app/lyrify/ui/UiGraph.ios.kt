@@ -40,6 +40,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.OwnNotices
+import app.lyrify.huddle.PushNotice
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Deleted
@@ -453,26 +454,30 @@ internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIVie
     }
 }
 
-/** KJB's own notifications in iOS's Notification Center, saying [sent] or [knock]; iOS shows none without its permission. */
-internal class IosNotices(private val sent: String, private val knock: String) : OwnNotices {
+/** KJB's own notifications in iOS's Notification Center, a friend's asking to join saying [knock]; iOS shows none without its permission. */
+internal class IosNotices(private val knock: String) : OwnNotices {
     private val center get() = UNUserNotificationCenter.currentNotificationCenter()
 
     /** The ids that may show now. Main thread only. */
     private val wanted = mutableSetOf<String>()
 
-    override fun sent() = add(SENT, sent)
+    override suspend fun words(notice: PushNotice) = noticeWords(notice)
 
-    override fun knocked() = add(KNOCK, knock)
+    override fun sent(title: String, body: String) = add(SENT, title, body)
+
+    override fun inviteOver() = remove(SENT)
+
+    override fun knocked() = add(KNOCK, "KJB", knock)
 
     override fun knockOver() = remove(KNOCK)
 
     override fun opened() = remove(SENT, KNOCK)
 
-    private fun add(id: String, words: String) {
+    private fun add(id: String, title: String, body: String) {
         wanted += id
         val content = UNMutableNotificationContent().apply {
-            setTitle("KJB")
-            setBody(words)
+            setTitle(title)
+            setBody(body)
             setSound(UNNotificationSound.defaultSound)
         }
         center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, null)) { error ->
