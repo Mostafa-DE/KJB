@@ -62,6 +62,17 @@ class BookStoreTest {
     private fun TestScope.store(storage: BookStorage): BookStore = BookStore(storage, TestScope(StandardTestDispatcher(testScheduler)))
 
     @Test
+    fun `a pause at the start of a book never played keeps it as played, the next one there changes nothing`() = runTest {
+        val book = booksOf(listOf(song("Audiobooks/Quiet Orchard.m4b", durationMs = 900_000)), BookMarks()).single()
+        val store = store(MemoryBooks(BookState().withSpeed(book, Speed(1.25f))))
+        runCurrent()
+        for (now in listOf(5L, 9L)) {
+            store.keep(book, BookPlace(), now, listenedTo = false)
+            assertEquals(5L, store.state.value.entryOf(book)?.lastPlayedAt)
+        }
+    }
+
+    @Test
     fun `a restore's change is written at once, and says when every write fails, so the books' note stays`() = runTest {
         val storage = MemoryBooks().apply { writes = false }
         val store = store(storage)
@@ -251,6 +262,41 @@ class BookStoreTest {
         store.change { it.startOver(keeper) }
         runCurrent()
         assertEquals(BookPlace(), disk.stored.placeOf(keeper))
+    }
+
+    @Test
+    fun `a place heard makes a finished book one listened to again, from its first moment, and one not heard leaves it as it was`() = runTest {
+        val finished = kept.finished(keeper, now = 8)
+        val store = store(MemoryBooks(finished))
+        runCurrent()
+        store.keep(keeper, BookPlace(0, 120_000), now = 20, listenedTo = false)
+        assertEquals(finished, store.state.value)
+        store.keep(orchard, BookPlace(0, 70_000), now = 21, listenedTo = false)
+        assertEquals(finished.withPlace(orchard, BookPlace(0, 70_000), now = 21), store.state.value)
+        store.keep(keeper, BookPlace(0, 400), now = 22, listenedTo = true)
+        assertFalse(store.state.value.entryOf(keeper)!!.finished)
+        assertEquals(BookPlace(0, 400), store.state.value.placeOf(keeper))
+    }
+
+    @Test
+    fun `a finished book not heard before it could be read keeps the day it was played last`() = runTest {
+        val finished = kept.finished(keeper, now = 8)
+        val ways = listOf<Triple<String, Long, (BookStore) -> Unit>>(
+            Triple("not heard", 8) { it.keep(keeper, BookPlace(0, 120_000), now = 20, listenedTo = false) },
+            Triple("heard", 20) { it.keep(keeper, BookPlace(0, 120_000), now = 20, listenedTo = true) },
+            Triple("heard to its end", 20) { store -> store.change { it.finished(keeper, now = 20) } },
+        )
+        for ((way, playedAt, act) in ways) {
+            val disk = FailingRead(finished)
+            val store = store(disk)
+            advanceTimeBy(1_000)
+            act(store)
+            disk.fails = false
+            advanceTimeBy(31_000)
+            assertTrue(store.readable)
+            assertEquals(way, playedAt, store.state.value.entryOf(keeper)!!.lastPlayedAt)
+            assertEquals(way, way != "heard", store.state.value.entryOf(keeper)!!.finished)
+        }
     }
 
     @Test

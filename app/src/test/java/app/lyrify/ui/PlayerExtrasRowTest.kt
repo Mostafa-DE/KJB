@@ -51,6 +51,7 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.Book
 import app.lyrify.books.BookChapters
+import app.lyrify.books.BookDriver
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookPlace
@@ -60,10 +61,12 @@ import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.Chapter
 import app.lyrify.books.Media3Chapters
+import app.lyrify.books.PlayingBook
 import app.lyrify.books.ReadChapters
 import app.lyrify.books.bookSource
 import app.lyrify.books.chaptersStamp
 import app.lyrify.books.playingBook
+import app.lyrify.books.toPlace
 import app.lyrify.data.LedgerState
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
@@ -76,6 +79,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
 import app.lyrify.player.CampPart
+import app.lyrify.player.FakeExtrasPort
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerExtras
@@ -116,6 +120,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -908,15 +913,6 @@ class PlayerExtrasRowTest {
     fun aBooksSheetOffersStartOverOncePlayedAndMarkFinishedUntilItIsAndTheStoreKeepsBoth() = booksTab { _, book, _, _ ->
         val books = BooksGraph.store(compose.activity)
         fun entry() = books.state.value.entryOf(book)!!
-        fun tap(row: String, status: String, vararg offered: String) {
-            val cards = hasContentDescription(status, substring = true)
-            waitFor { compose.onAllNodes(cards).fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
-            waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isNotEmpty() }
-            assertEquals(status, offered.toList(), listOf("book_start_over", "book_mark_finished").filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() })
-            compose.onNodeWithText(sharedWords(row)).performClick()
-            waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isEmpty() }
-        }
         tap("book_mark_finished", sharedWords("book_not_started"), "book_mark_finished")
         assertEquals(true, entry().finished)
         tap("book_start_over", sharedWords("book_finished"), "book_start_over")
@@ -924,6 +920,58 @@ class PlayerExtrasRowTest {
         compose.runOnUiThread { books.change { it.withPlace(book, BookPlace(0, 5_000), now = 2) } }
         tap("book_start_over", sharedWords("book_chapter_of", plainNumber(2), plainNumber(3)), "book_start_over", "book_mark_finished")
         assertEquals(BookPlace(), entry().place)
+    }
+
+    /** On the sheet of the book whose card says [status], which offers [offered] of its two marks: a tap on [row]. */
+    private fun tap(row: String, status: String, vararg offered: String) {
+        val cards = hasContentDescription(status, substring = true)
+        waitFor { compose.onAllNodes(cards).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
+        waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(status, offered.toList(), listOf("book_start_over", "book_mark_finished").filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() })
+        compose.onNodeWithText(sharedWords(row)).performClick()
+        waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun theSheetsMarksReachTheBookInThePlayerWhichGoesToItsStartPausedWhenFinishedAndTheCardPlaysItFromThere() = booksTab { tale, book, nav, starts ->
+        val books = BooksGraph.store(compose.activity)
+        val port = FakeExtrasPort()
+        val core = PlayerGraph.core(compose.activity)
+        val library = Library.of(listOf(seed, tale), Settings())
+        val driver = BookDriver(port, { PlayingBook(book, 0) }, books, goTo = { start -> core.upkeep { it.toPlace(start, library, now = 5).book } }, core::savePlace, core::started) { 5 }
+        fun placed() = core.change { QueueBook().play(listOf(tale.ref), 0, bookSource(book), now = 1).book.place(0, 5_000) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        try {
+            compose.runOnUiThread {
+                scope.launch { driver.run() }
+                placed()
+                driver.playingChanged(true)
+                port.positionMs = 5_000
+                // Looked at now: heard, however quick the tap.
+                driver.playingChanged(true)
+            }
+            tap("book_mark_finished", sharedWords("book_not_started"), "book_mark_finished")
+            assertEquals("it plays on", false, port.playing)
+            compose.runOnUiThread {
+                // What sounds until the pause.
+                port.positionMs = 5_300
+                driver.playingChanged(false)
+                driver.stopped()
+            }
+            assertEquals(true, books.state.value.entryOf(book)!!.finished)
+            compose.onAllNodes(hasContentDescription(sharedWords("book_finished"), substring = true)).onLast().performClick()
+            waitFor { starts.isNotEmpty() }
+            assertEquals("the place the card plays from", listOf<Pair<Long, Long?>>(0L to 0L), starts)
+            compose.runOnUiThread {
+                nav.close(FullScreen.Player)
+                placed()
+            }
+            tap("book_start_over", sharedWords("book_finished"), "book_start_over")
+            waitFor { core.book.value.current?.positionMs == 0L }
+        } finally {
+            scope.cancel()
+        }
     }
 
     /**
@@ -1343,7 +1391,7 @@ class PlayerExtrasRowTest {
         // Played again from its start, as the book driver keeps it.
         compose.runOnUiThread {
             PlayerGraph.core(compose.activity).change { QueueBook().play(book.parts.map { it.ref }, 0, bookSource(book), now = 1).book.place(0, 20_000) }
-            books.change { it.withPlace(book, BookPlace(0, 20_000), now = 3) }
+            books.keep(book, BookPlace(0, 20_000), now = 3, listenedTo = true)
         }
     }
 
