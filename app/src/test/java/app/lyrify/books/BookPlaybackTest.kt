@@ -1353,19 +1353,21 @@ class BookPlaybackTest {
     }
 
     @Test
-    fun `a pause as the player comes back from a song to a finished book, before it says so, is no listen`() = runTest {
-        val run = driving()
-        run.store.markFinished(book)
-        run.playing = null
-        run.driver.songStarted(uid = 9, lap = false, natural = false)
-        run.driver.playingChanged(true)
-        run.playing = PlayingBook(book, 1)
-        run.port.positionMs = 308_000
-        run.driver.playingChanged(false)
-        run.driver.songStarted(uid = 2, lap = false, natural = false)
-        run.driver.stopped()
-        runCurrent()
-        assertTrue(run.store.state.value.entryOf(book)!!.finished)
+    fun `a pause as the player goes from a song or another part to a finished book's part, before it says so, is no listen`() = runTest {
+        for (before in listOf(null, PlayingBook(book, 0))) {
+            val run = driving()
+            run.store.markFinished(book)
+            run.playing = before
+            run.driver.songStarted(uid = 9, lap = false, natural = false)
+            run.driver.playingChanged(true)
+            run.playing = PlayingBook(book, 1)
+            run.port.positionMs = 308_000
+            run.driver.playingChanged(false)
+            run.driver.songStarted(uid = 2, lap = false, natural = false)
+            run.driver.stopped()
+            runCurrent()
+            assertTrue("from $before", run.store.state.value.entryOf(book)!!.finished)
+        }
     }
 
     @Test
