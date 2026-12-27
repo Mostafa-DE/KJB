@@ -74,8 +74,11 @@ class WorkflowRulesTest {
                 "sign: no needs build",
                 "sign: checkout, Gradle, archive or cache",
                 "sign: no SHA-256 check of build's archive",
-                "sign: no entitlements check before the upload",
-                "sign: entitlements check keeps get-task-allow",
+                "sign: not checked before the upload: entitlements-read",
+                "sign: not checked before the upload: extension-read",
+                "sign: not checked before the upload: get-task-allow",
+                "sign: not checked before the upload: extension-keychain",
+                "sign: not checked before the upload: extension-get-task-allow",
                 "sign: signing tool not logged to a file: keychain initialize",
                 "sign: signing tool not logged to a file: app-store-connect publish --path \"\$ipa\"",
                 "sign: signing tool not logged to a file: /usr/bin/codesign --force --sign - KJB.app",
@@ -126,6 +129,7 @@ class WorkflowRulesTest {
             *listOf(
                 "plutil -p \"\$RUNNER_TEMP/profile.plist\"", "/usr/libexec/PlistBuddy -c Print a", "step a plutil -lint a; plutil -p a",
                 "a=\$(plutil -extract Name raw a)", "echo \"\$team\"", "echo \"\${profile_name}\"",
+                "echo \"\$prefix\"", "echo \"\$group\"", "echo \"\$notify_name\"", "echo \"\${profile_notify#*.}\"",
                 "echo \$profile_app", "echo \"\${profile_app#*.}\"", "step \"\$profile_app\" test a = a",
             ).map { it to listOf("sign: a plist's value, or the team's or the profile's name: $it") }.toTypedArray(),
         )
@@ -136,7 +140,7 @@ class WorkflowRulesTest {
     fun `a step is logged only when the wrapper's own body sends it to the log`() {
         val write = "if \"\$@\" >> \"\$log\" 2>&1; then"
         val tools = GOOD.lines().map { it.trim() }.filter { Regex("""step .*(keychain|exportArchive|codesign|publish)""").containsMatchIn(it) }
-        assertEquals(4, tools.size)
+        assertEquals(6, tools.size)
         val wrappers = listOf(
             GOOD.replace(write, "if \"\$@\"; then") + "\n          $write echo a; fi",
             GOOD.replace("exit 1", "\"\$@\""),
@@ -167,6 +171,16 @@ class WorkflowRulesTest {
         val defaults = "defaults:\n  run:\n    shell: bash -v {0}"
         assertEquals(listOf("shell -v or -x"), broken("$defaults\n$GOOD"))
         assertEquals(listOf("shell -v or -x"), broken(GOOD.replace("    environment: testflight", "    environment: testflight\n${defaults.prependIndent("    ")}")))
+    }
+
+    @Test
+    fun `each check of KJB's and its extension's signature stands before the upload`() {
+        val upload = "          step upload app-store-connect publish --path KJB.ipa"
+        for (check in CHECKS) {
+            val missing = listOf("sign: not checked before the upload: ${check.split(" ")[1]}")
+            assertEquals(missing, broken(GOOD.replace("          $check\n", "")))
+            assertEquals(missing, broken(GOOD.replace("          $check\n", "").replace(upload, "$upload\n          $check")))
+        }
     }
 
     @Test
@@ -218,10 +232,9 @@ class WorkflowRulesTest {
         if (!Regex("""(?m)^\s+needs:\s*\[?\s*build\s*]?\s*$""").containsMatchIn(job)) add("no needs build")
         if (BUILDS.containsMatchIn(job) || CACHE.containsMatchIn(job)) add("checkout, Gradle, archive or cache")
         if ("needs.build.outputs.sha256" !in job || !Regex("""shasum -a 256 -c""").containsMatchIn(run)) add("no SHA-256 check of build's archive")
-        val entitlements = run.indexOf("codesign --display --entitlements")
-        val upload = run.indexOf("app-store-connect publish")
-        if (entitlements < 0 || upload < 0 || entitlements > upload) add("no entitlements check before the upload")
-        if (run.lines().none { "get-task-allow" in it && "!= true" in it }) add("entitlements check keeps get-task-allow")
+        val steps = run.lines().map { it.trim() }
+        val checked = steps.take(steps.indexOfFirst { "app-store-connect publish" in it }.coerceAtLeast(0))
+        CHECKS.filter { it !in checked }.forEach { add("not checked before the upload: ${it.split(" ")[1]}") }
         val logged = STEP.findAll(run).singleOrNull()?.value?.lines()?.map { it.trim() } == WRAPPER
         run.lines().map { it.trim() }.filter { TOOL.containsMatchIn(it) }
             .filterNot { logged && it.startsWith("step ") }
@@ -354,7 +367,7 @@ class WorkflowRulesTest {
          * A line that reads a plist, or names the team or the profile, and the ones ios.yml has: into /dev/null, a variable,
          * a file, `test`'s arguments or, through the wrapper, the log.
          */
-        val PLIST = Regex("""\b(plutil|PlistBuddy)\b|\$\{?(team|profile_name|profile_app)\b""")
+        val PLIST = Regex("""\b(plutil|PlistBuddy)\b|\$\{?(team|prefix|group|profile_name|profile_app|profile_notify|notify_name)\b""")
         val PLIST_READ = listOf(
             """if plutil -lint -s "${'$'}config" > /dev/null 2>&1; then echo "firebase config: pass"; else echo "firebase config: fail"; exit 1; fi""",
             """profile_app=${'$'}(plutil -extract Entitlements.application-identifier raw "${'$'}RUNNER_TEMP/profile.plist" 2>/dev/null || echo absent)""",
@@ -362,12 +375,25 @@ class WorkflowRulesTest {
             """profile_name=${'$'}(plutil -extract Name raw "${'$'}RUNNER_TEMP/profile.plist")""",
             """team=${'$'}(plutil -extract TeamIdentifier.0 raw "${'$'}RUNNER_TEMP/profile.plist")""",
             """<key>teamID</key><string>${'$'}team</string>""",
-            """<dict><key>app.lyrify.kjb</key><string>${'$'}profile_name</string></dict>""",
             """step aps-environment test "${'$'}(plutil -extract aps-environment raw "${'$'}signed" 2>/dev/null)" = production""",
             """step associated-domains test "${'$'}(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains' "${'$'}signed" 2>/dev/null | grep -c applinks:)" = 2""",
             """step get-task-allow test "${'$'}(plutil -extract get-task-allow raw "${'$'}signed" 2>/dev/null || echo absent)" != true""",
+            """case "${'$'}(plutil -extract Entitlements.application-identifier raw "${'$'}RUNNER_TEMP/found.plist" 2>/dev/null)" in""",
+            """profile_notify=${'$'}(plutil -extract Entitlements.application-identifier raw "${'$'}RUNNER_TEMP/profile-notify.plist" 2>/dev/null || echo absent)""",
+            """step profile-notify test "${'$'}{profile_notify#*.}" = app.lyrify.kjb.notify""",
+            """notify_name=${'$'}(plutil -extract Name raw "${'$'}RUNNER_TEMP/profile-notify.plist")""",
+            """<array><string>${'$'}profile_app</string></array>""",
+            """<dict><key>app.lyrify.kjb</key><string>${'$'}profile_name</string><key>app.lyrify.kjb.notify</key><string>${'$'}notify_name</string></dict>""",
+            """step extension-keychain test "${'$'}(plutil -extract keychain-access-groups json -o - "${'$'}RUNNER_TEMP/signed-notify.plist" 2>/dev/null)" = "[\"${'$'}profile_app\"]"""",
+            """step extension-get-task-allow test "${'$'}(plutil -extract get-task-allow raw "${'$'}RUNNER_TEMP/signed-notify.plist" 2>/dev/null || echo absent)" != true""",
             """step export-compliance plutil -extract ITSAppUsesNonExemptEncryption raw "${'$'}app/Info.plist"""",
         )
+
+        /** The signatures of KJB and of its extension read and compared, as ios.yml has them, each by its own name. */
+        val CHECKS = listOf(
+            """step entitlements-read codesign --display --entitlements "${'$'}RUNNER_TEMP/signed.plist" --xml "${'$'}app"""",
+            """step extension-read codesign --display --entitlements "${'$'}RUNNER_TEMP/signed-notify.plist" --xml "${'$'}app/PlugIns/KJBNotify.appex"""",
+        ) + PLIST_READ.filter { Regex("""step (extension-)?(get-task-allow|keychain) .*""").matches(it) }
 
         val GOOD = """
             |on:
@@ -407,8 +433,7 @@ class WorkflowRulesTest {
             |          step keychain keychain initialize
             |          echo '<key>method</key><string>app-store-connect</string>' > export.plist
             |          step export xcodebuild -exportArchive -archivePath KJB.xcarchive
-            |          step entitlements codesign --display --entitlements signed.plist --xml KJB.app
-            |          ${PLIST_READ.single { "get-task-allow" in it }}
+            ${CHECKS.joinToString("\n") { "|          $it" }}
             |          step upload app-store-connect publish --path KJB.ipa
         """.trimMargin()
 

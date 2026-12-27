@@ -75,7 +75,7 @@ jobs:
           "$xcodegen" --version
           "$xcodegen" generate --spec iosApp/project.yml
           # The generator must leave the committed entitlements as they are.
-          git diff --exit-code iosApp/KJB.entitlements
+          git diff --exit-code iosApp/KJB.entitlements iosApp/KJBNotify.entitlements
       - name: Version, build day and Info.plist values
         env:
           # The answer the friend gave once in App Store Connect (Q9): true or false. Unset, the key is left out and the
@@ -180,6 +180,16 @@ jobs:
           done
           plutil -lint "$app/PrivacyInfo.xcprivacy"
           echo "archive privacy: pass (manifest, camera, microphone)"
+          # The notification extension: KJB's keychain group, whose prefix the sign job puts in, and KJB's own versions and server.
+          notify="$app/PlugIns/KJBNotify.appex"
+          codesign --display --entitlements - --xml "$notify" > "$RUNNER_TEMP/notify.plist"
+          case "$(plutil -extract keychain-access-groups.0 raw "$RUNNER_TEMP/notify.plist")" in *app.lyrify.kjb) ;; *) exit 1 ;; esac
+          for key in CFBundleShortVersionString CFBundleVersion KJBHuddleHost; do
+            echo "$key"
+            test "$(plutil -extract "$key" raw "$notify/Info.plist")" = "$(plutil -extract "$key" raw "$app/Info.plist")"
+          done
+          plutil -lint "$notify/PrivacyInfo.xcprivacy"
+          echo "archive extension: pass"
       - name: Pack the archive
         id: pack
         run: |
@@ -709,14 +719,39 @@ jobs:
           step keychain keychain initialize
           # Its calls go to the log too: without them it writes Apple's title for an error and not the code word.
           step signing-files app-store-connect fetch-signing-files app.lyrify.kjb --strict-match-identifier --type IOS_APP_STORE --create --log-api-calls
+          step signing-files-notify app-store-connect fetch-signing-files app.lyrify.kjb.notify --strict-match-identifier --type IOS_APP_STORE --create --log-api-calls
           step certificates keychain add-certificates
           profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-          step profile security cms -D -i "$(ls "$profiles"/*.mobileprovision | head -1)" -o "$RUNNER_TEMP/profile.plist"
-          # The app's own, never one of an identifier that starts like it. The value begins with the team: never print it.
+          # One for KJB and one for its notification extension: with none, or a second one for either, nothing says which to sign with.
+          step profiles test "$(ls "$profiles"/*.mobileprovision 2>/dev/null | grep -c .)" = 2
+          for file in "$profiles"/*.mobileprovision; do
+            step profile security cms -D -i "$file" -o "$RUNNER_TEMP/found.plist"
+            case "$(plutil -extract Entitlements.application-identifier raw "$RUNNER_TEMP/found.plist" 2>/dev/null)" in
+              *.app.lyrify.kjb) mv "$RUNNER_TEMP/found.plist" "$RUNNER_TEMP/profile.plist" ;;
+              *.app.lyrify.kjb.notify) mv "$RUNNER_TEMP/found.plist" "$RUNNER_TEMP/profile-notify.plist" ;;
+            esac
+          done
+          # Each its own, never one of an identifier that starts like it. The values begin with the team: never print them.
           profile_app=$(plutil -extract Entitlements.application-identifier raw "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo absent)
           step profile-app test "${profile_app#*.}" = app.lyrify.kjb
+          profile_notify=$(plutil -extract Entitlements.application-identifier raw "$RUNNER_TEMP/profile-notify.plist" 2>/dev/null || echo absent)
+          step profile-notify test "${profile_notify#*.}" = app.lyrify.kjb.notify
           profile_name=$(plutil -extract Name raw "$RUNNER_TEMP/profile.plist")
+          notify_name=$(plutil -extract Name raw "$RUNNER_TEMP/profile-notify.plist")
           team=$(plutil -extract TeamIdentifier.0 raw "$RUNNER_TEMP/profile.plist")
+          # The archive was signed without a team, so the extension's keychain group, KJB's app ID, has no prefix yet: signed again with it.
+          cat > "$RUNNER_TEMP/notify.entitlements" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>keychain-access-groups</key>
+            <array><string>$profile_app</string></array>
+          </dict>
+          </plist>
+          PLIST
+          step extension-group codesign --force --sign - --generate-entitlement-der --entitlements "$RUNNER_TEMP/notify.entitlements" \
+            "$RUNNER_TEMP/KJB.xcarchive/Products/Applications/KJB.app/PlugIns/KJBNotify.appex"
           cat > "$RUNNER_TEMP/export.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -728,7 +763,7 @@ jobs:
             <key>signingCertificate</key><string>Apple Distribution</string>
             <key>teamID</key><string>$team</string>
             <key>provisioningProfiles</key>
-            <dict><key>app.lyrify.kjb</key><string>$profile_name</string></dict>
+            <dict><key>app.lyrify.kjb</key><string>$profile_name</string><key>app.lyrify.kjb.notify</key><string>$notify_name</string></dict>
             <key>uploadSymbols</key><false/>
           </dict>
           </plist>
@@ -744,6 +779,10 @@ jobs:
           step aps-environment test "$(plutil -extract aps-environment raw "$signed" 2>/dev/null)" = production
           step associated-domains test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains' "$signed" 2>/dev/null | grep -c applinks:)" = 2
           step get-task-allow test "$(plutil -extract get-task-allow raw "$signed" 2>/dev/null || echo absent)" != true
+          # The extension may read KJB's keychain group and no other.
+          step extension-read codesign --display --entitlements "$RUNNER_TEMP/signed-notify.plist" --xml "$app/PlugIns/KJBNotify.appex"
+          step extension-keychain test "$(plutil -extract keychain-access-groups json -o - "$RUNNER_TEMP/signed-notify.plist" 2>/dev/null)" = "[\"$profile_app\"]"
+          step extension-get-task-allow test "$(plutil -extract get-task-allow raw "$RUNNER_TEMP/signed-notify.plist" 2>/dev/null || echo absent)" != true
           step export-compliance plutil -extract ITSAppUsesNonExemptEncryption raw "$app/Info.plist"
           # Internal testing only (Q3 = A): no --testflight, which asks for Beta App Review.
           step upload app-store-connect publish --path "$ipa"
