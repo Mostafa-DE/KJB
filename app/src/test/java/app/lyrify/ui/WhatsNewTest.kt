@@ -111,24 +111,26 @@ class WhatsNewTest {
     @Test
     fun `KJB 4_7's release is versionCode 27 with its six cards, the next after this build's while that is 26`() {
         assertEquals(listOf(27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
-        // True before and after the version goes up to 27.
-        assertEquals(BuildConfig.VERSION_CODE, whatsNewDue(0, BuildConfig.VERSION_CODE).first().versionCode)
+        // Settings and the shell open with the build's own release: this build's, and named 26 or 27 the same.
+        for (version in listOf(BuildConfig.VERSION_CODE, 26, 27)) assertEquals(version, whatsNewDue(0, version).first().versionCode)
         assertEquals(listOf("4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
         val next = RELEASES.first()
         assertEquals(
-            listOf("Every friend, any phone", "Listen first, then keep", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up"),
+            listOf("Every friend, any phone", "A friend sends a song?", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up"),
             next.cards.map { sharedWords(it.title) },
         )
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, null, null), next.cards.map { it.tryIt })
         assertEquals(
-            "Friends whose phone is a different kind from yours can have KJB now too. Ask whoever gave you KJB how they get it, then start a Camp and hear the same song at the same moment. Turn it up \uD83E\uDD18",
-            sharedWords("whats_new_any_phone_text"),
+            listOf(
+                "Friends whose phone is a different kind from yours can have KJB now too. Ask whoever gave you KJB how they get it, then start a Camp and hear the same song at the same moment. Turn it up \uD83E\uDD18",
+                "With Listen first, you play it from its card. Tap Keep if it rocks, or it goes after 7 days. What KJB already saved stays. Want Always keep, or to be asked before each download? Pick it in Settings, Huddle.",
+                "Someone skipped your song? Now the Camp says who. It also says who went back, jumped ahead or picked a song. The host needs KJB 4.7 for it. No hard feelings \uD83C\uDFB8",
+                "A title or artist too long for the player now scrolls by, so you can read all of it. Yes, even that live version from 1987.",
+                "Chapter titles that came out as boxes now read as words, and chapters missing from the end of some long audiobooks show up. A long one without any says so.",
+                "Your favourites show a heart in your library and in Search. Insights sits at the top of your main pages. Lyrics over the lock screen close once you unlock your phone.",
+            ),
+            next.cards.map { sharedWords(it.text) },
         )
-        // What cards 2 and 3 promise by a number or a name.
-        val listen = sharedWords("whats_new_listen_first_text")
-        for (fact in listOf("Keep", "7 days", "Always keep")) assertTrue("$fact: $listen", fact in listen)
-        val moved = sharedWords("whats_new_who_moved_text")
-        assertTrue(moved, "The host needs KJB ${next.name}" in moved)
         val new = RELEASES.single { it.versionCode == 26 }
         assertEquals(
             listOf(
@@ -320,10 +322,13 @@ class WhatsNewTest {
         compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
         version = 27
         calm()
-        compose.onNodeWithText("Every friend, any phone").assertExists()
-        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 1, 6)).assertExists()
         assertEquals(27, settings.nav.whatsNewSeen)
-        compose.onNodeWithContentDescription(skip).performClick()
+        for ((at, title) in listOf("Every friend, any phone", "A friend sends a song?", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up").withIndex()) {
+            compose.onNodeWithText(title).assertExists()
+            compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", at + 1, 6)).assertExists()
+            compose.onNodeWithText(sharedWords(if (at == 5) "tour_done" else "tour_next")).performClick()
+            compose.waitForIdle()
+        }
         calm()
         compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
         assertEquals(27, settings.nav.whatsNewSeen)
