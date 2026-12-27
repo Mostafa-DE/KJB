@@ -5,10 +5,12 @@ import app.lyrify.huddle.CampHistory
 import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CampVisit
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.KeptCampSong
 import app.lyrify.huddle.KeptReaction
 import app.lyrify.huddle.RecapSong
 import app.lyrify.huddle.campRecapsOf
+import app.lyrify.huddle.fullCamp
 import app.lyrify.library.Library
 import app.lyrify.library.Playlist
 import app.lyrify.library.Song
@@ -1001,6 +1003,19 @@ class InsightsPageTest {
             listOf(CampPlayed(inCamp(harbour, 0).song, 3, 320_000, harbour), CampPlayed(inCamp(copper, 0).song, 2, 260_000, copper), CampPlayed(nightSwim, 2, 260_000, null)),
             card.songs,
         )
+    }
+
+    @Test
+    fun `Camps at every limit of a backup add up, as many as one brings`() {
+        val full = fullCamp("c-full").copy(friends = mapOf(wren.id to CampRecap.MS_MAX), sent = mapOf("\uD83D\uDD25" to CampRecap.COUNT_MAX), songs = emptyList(), dedications = emptyList(), goodbyes = emptyList(), loved = emptyMap())
+        val sources = PageSources(friends = listOf(wren), camps = CampHistory(recaps = (1..HuddleBackup.CAMPS_MAX).map { full.copy(campId = "c-$it") }))
+
+        val card = shown(page(emptyList(), period = ListeningPeriod.ALL_TIME, sources = sources).cards.camp)
+
+        assertEquals(500_000_000 to 500_000_000, card.sent to card.received)
+        assertEquals(5_000 * CampRecap.MS_MAX, card.togetherMs)
+        assertEquals(listOf(Top(wren, 5_000, 5_000 * CampRecap.MS_MAX, null)), card.friends)
+        assertEquals(5_000, card.recaps.size)
     }
 
     @Test

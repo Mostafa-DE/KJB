@@ -187,6 +187,17 @@ data class CampRecap(
         const val THANKED: String = "thanked"
         const val NEW_HOST: String = "new_host"
         const val CLOSED: String = "closed"
+
+        /** What a Camp from a backup may hold ([withinLimits]): more than any Camp has, and no more than Insights and the recap can show. */
+        const val LIST_MAX: Int = 1_000
+        const val COUNT_MAX: Int = 100_000
+        const val MS_MAX: Long = 366L * 24 * 60 * 60 * 1_000
+
+        /** The end of the year 9999: a later day has no date. */
+        const val TIME_MAX: Long = 253_402_300_799_999
+
+        /** The largest recap as JSON, in bytes: half of what Android reads of one row. */
+        const val BYTES_MAX: Int = 1024 * 1024
     }
 }
 

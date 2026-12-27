@@ -25,6 +25,7 @@ import app.lyrify.huddle.KeptCampSong
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.RecapDedication
 import app.lyrify.huddle.RecapSong
+import app.lyrify.huddle.fullCamp
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -35,6 +36,8 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.CampCard
 import app.lyrify.stats.FriendName
+import app.lyrify.stats.Top
+import app.lyrify.stats.WordCount
 import app.lyrify.stats.fakeInsightsPage
 import java.time.Instant
 import java.time.ZoneId
@@ -161,6 +164,22 @@ class CampRecapTest {
             CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
         }
         compose.onNodeWithText(" · 20 min · 2 songs", substring = true).assertExists()
+    }
+
+    @Test
+    fun aCampAtEveryLimitOfABackupOpensItsRecap() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(fullCamp("c-full"), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = {}) } }
+        compose.onNodeWithText("Relive it in Insights").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun aCampAtEveryLimitOfABackupHasItsRowInInsights() {
+        val camp = CampCard(1, 0, CampRecap.MS_MAX, 1, listOf(Top(wren, 1, CampRecap.MS_MAX, null)), CampRecap.COUNT_MAX, fullCamp("c-full").sent.map { WordCount(it.key, it.value) }.take(5), CampRecap.COUNT_MAX, emptyList(), recaps = listOf(fullCamp("c-full")), names = mapOf(wren.id to wren))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onNodeWithText("1,000 songs", substring = true).assertExists()
     }
 
     /** A Camp from a 4.4 file, folded after the upgrade: 8:00 to 20:00 with Wren, no time in it kept. */

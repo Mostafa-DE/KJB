@@ -232,6 +232,21 @@ fun tempPhotos(dir: File = Files.createTempDirectory("kjb-photos").toFile().appl
 val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
 val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
 
+/** A Camp as large as one may come back from a backup ([CampRecap.withinLimits]), with the friend f-wren. */
+fun fullCamp(campId: String): CampRecap {
+    fun text(n: Int) = "$n ".padEnd(Messages.TEXT_MAX, 'x')
+    val list = 0 until CampRecap.LIST_MAX
+    return CampRecap(
+        campId, CampRecap.TIME_MAX, CampRecap.TIME_MAX, hosted = true, host = text(0), togetherMs = CampRecap.MS_MAX, inMs = CampRecap.MS_MAX,
+        friends = list.associate { (if (it == 0) "f-wren" else "f-$it") to CampRecap.MS_MAX }, others = CampRecap.COUNT_MAX,
+        sent = list.associate { text(it) to 100 }, received = mapOf("🔥" to CampRecap.COUNT_MAX), loved = list.associate { "h-$it" to CampRecap.COUNT_MAX },
+        songs = list.map { RecapSong("h-$it", CardSong(text(it), null, null, CampRecap.MS_MAX), CampRecap.TIME_MAX, CampRecap.MS_MAX) },
+        dedications = list.map { RecapDedication("f-wren", HuddleBackup.OWN, "h-$it", "\n".repeat(Messages.CAMP_NOTE_MAX), thanked = true) }, otherDedications = CampRecap.COUNT_MAX,
+        goodbyes = list.map { RecapGoodbye("f-wren", "rock") }, joins = CampRecap.COUNT_MAX, breaks = CampRecap.COUNT_MAX, lost = CampRecap.COUNT_MAX, celebrations = CampRecap.COUNT_MAX,
+        newHost = "f-wren", closing = text(0),
+    )
+}
+
 /**
  * Huddle's history and the Camp log on plays.db's own SQL ([PlaysSchema], versions 6 and 10) on the laptop's SQLite, in
  * memory ([db]): what [SqlHuddleLog] runs on the phone, the same statements with the same values ([keptCardArgs],

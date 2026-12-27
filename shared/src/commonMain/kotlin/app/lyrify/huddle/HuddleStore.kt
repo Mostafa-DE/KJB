@@ -544,6 +544,10 @@ object HuddleBackup {
      */
     const val HISTORY_BYTES: Int = 16 * 1024 * 1024
 
+    /** The past Camps read from a section at most, the first in it, and their JSON in all, in bytes: Insights reads every Camp at once. */
+    const val CAMPS_MAX: Int = 5_000
+    const val CAMPS_BYTES: Int = 16 * 1024 * 1024
+
     /** Rows of the history read at a time while a section is made. */
     private const val PAGE = 2_000
 

@@ -1,0 +1,279 @@
+package app.lyrify.huddle
+
+import androidx.test.core.app.ApplicationProvider
+import app.lyrify.stats.OpenHelperSql
+import app.lyrify.stats.PlaysDb
+import app.lyrify.stats.PlaysSchema
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import okio.Buffer
+import okio.GzipSink
+import okio.buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.lang.reflect.Proxy
+import java.security.SecureRandom
+
+/** Past Camps in Huddle's part of a backup, brought back by [Huddle.restore] into plays.db on Android's SQLite. Made-up names only. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class CampsRestoreTest {
+    private val random = SecureRandom()
+    private val json = Json { encodeDefaults = true }
+    private val scope = CoroutineScope(Job())
+    private val opened = ArrayList<PlaysDb>()
+
+    @After
+    fun close() {
+        scope.cancel()
+        opened.forEach(PlaysDb::close)
+    }
+
+    private val wren = Friend("f-wren", "Wren", "o-wren", "i-wren", "ok", "ik", "j-wren", addedAt = 1)
+    private val state = HuddleState(name = "Kit", friends = listOf(wren), past = listOf(PastFriend("f-auk", "Auk", 5)))
+
+    private fun recap(n: Int) = CampRecap(
+        campId(n), T0 + n * HOUR, T0 + n * HOUR + 600_000, hosted = n % 2 == 0, host = wren.id, togetherMs = 500_000, inMs = 600_000, friends = mapOf(wren.id to 500_000L, "f-auk" to 1_000L), others = 1,
+        sent = mapOf("🔥" to 2), received = mapOf("❤️" to 1), loved = mapOf("h-lantern" to 3), songs = listOf(RecapSong("h-lantern", lantern, T0 + n * HOUR, 201_000)),
+        dedications = listOf(RecapDedication(wren.id, HuddleBackup.OWN, "h-lantern", "line one\nline \"two\" \\ \u0000 \u202e 🤘🏽", thanked = true)), otherDedications = 1,
+        goodbyes = listOf(RecapGoodbye("f-auk", "rock")), joins = 2, breaks = 1, lost = 1, celebrations = 1, newHost = wren.id, closing = "goodnight",
+    )
+
+    private fun camp(recap: CampRecap): String = """{"camp":${json.encodeToString(CampRecap.serializer(), recap)}}"""
+
+    /** [recap]'s line with [change] made to its JSON. */
+    private fun changed(recap: CampRecap, change: (JsonObject) -> Map<String, JsonElement>): String =
+        """{"camp":${JsonObject(change(json.encodeToJsonElement(CampRecap.serializer(), recap).jsonObject))}}"""
+
+    /** Huddle's part as a backup holds it: [state], then [lines]; locked with [passphrase], plain without one. */
+    private fun part(lines: List<String>, passphrase: String? = null): String {
+        val packed = Buffer().also { sink -> GzipSink(sink).buffer().use { out -> (listOf(HuddleJson.encode(state)) + lines).forEach { out.writeUtf8(it).writeByte('\n'.code) } } }.readByteArray()
+        val key = passphrase?.let { HuddleBackup.newKey(it.toCharArray(), random, rounds = 1_000) } ?: return """{"format":2,"lines":"${HuddleCrypto.encode(packed)}"}"""
+        val box = HuddleCrypto.seal(checkNotNull(HuddleCrypto.decode(key.key)), packed, "KJB Huddle 2 backup".encodeToByteArray(), random)
+        return """{"format":2,"kdf":"pbkdf2-sha256","rounds":1000,"salt":"${key.salt}","box":"${HuddleCrypto.encode(box)}"}"""
+    }
+
+    private inner class Phone {
+        val db = PlaysDb(ApplicationProvider.getApplicationContext(), name = null).also(opened::add)
+        val log = SqlHuddleLog(OpenHelperSql(db), Dispatchers.Unconfined)
+        val storage = MemoryHuddle()
+        private val server = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(HuddleServer::class.java)) { _, method, _ -> error("the server was asked: ${method.name}") } as HuddleServer
+        private val huddle = Huddle(storage, server, "huddle.invalid", listOf("huddle.invalid"), { T0 + 1_000 * HOUR }, random, scope, log, photos = tempPhotos(), opens = { true })
+
+        suspend fun restore(part: String, passphrase: String = ""): Int? = huddle.restore(part, passphrase.toCharArray())
+
+        suspend fun camps(): List<CampRecap> = campRecapsOf(checkNotNull(log.campHistorySince(0)))
+    }
+
+    @Test
+    fun `past Camps come back from a plain part and from a locked one, with the friends`() = runBlocking {
+        val camps = (1..100).map(::recap)
+        val plain = Phone()
+        assertEquals(1, plain.restore(part(camps.map(::camp))))
+        assertEquals(camps, plain.camps())
+        val locked = Phone()
+        assertEquals(1, locked.restore(part(camps.map(::camp), PASSPHRASE), PASSPHRASE))
+        assertEquals(camps, locked.camps())
+        assertEquals(listOf("Wren"), locked.storage.now.friends.map { it.name })
+    }
+
+    @Test
+    fun `restored twice, each Camp is there once`() = runBlocking {
+        val phone = Phone()
+        repeat(2) { assertEquals(1, phone.restore(part(listOf(camp(recap(1)), camp(recap(2)))))) }
+        assertEquals(listOf(recap(1), recap(2)), phone.camps())
+    }
+
+    @Test
+    fun `another passphrase brings nothing back`() = runBlocking {
+        val phone = Phone()
+        assertNull(phone.restore(part(listOf(camp(recap(1))), PASSPHRASE), "high tide at noon"))
+        assertEquals(emptyList<CampRecap>(), phone.camps())
+        assertEquals(HuddleState(), phone.storage.now)
+    }
+
+    @Test
+    fun `the phone's own Camps stay as they are, a Camp on both the phone's`() = runBlocking {
+        val phone = Phone()
+        val own = recap(1).copy(joins = 9)
+        phone.log.keepCamp(CampVisit(recap(3).campId, T0, hosted = false, endedAt = T0 + 60_000, lastSeen = T0 + 60_000))
+        assertTrue(phone.log.foldCamps(emptySet()))
+        phone.db.writableDatabase.execSQL(PlaysSchema.CAMP_RECAP, campRecapArgs(own))
+        val before = phone.camps()
+
+        assertEquals(1, phone.restore(part(listOf(camp(recap(1)), camp(recap(2))))))
+        assertEquals((before + recap(2)).sortedBy { it.startedAt }, phone.camps())
+    }
+
+    @Test
+    fun `a Camp whose rows this phone hasn't folded yet isn't added to itself`() = runBlocking {
+        val phone = Phone()
+        val visit = CampVisit(campId(1), T0, hosted = false, endedAt = T0 + 60_000, lastSeen = T0 + 60_000, togetherMs = 60_000, inMs = 60_000, host = wren.id, friends = mapOf(wren.id to 60_000L))
+        assertTrue(phone.log.keepCamp(visit))
+        assertTrue(phone.log.keepCampSong(KeptCampSong(campId(1), T0, "h-lantern", lantern)))
+        val before = phone.camps()
+
+        assertEquals(1, phone.restore(part(before.map(::camp))))
+        assertTrue(phone.log.foldCamps(emptySet()))
+        assertEquals(before, phone.camps())
+    }
+
+    @Test
+    fun `KJB stopped between the Camps and the friends brings the rest at the next restore`() = runBlocking {
+        val phone = Phone()
+        phone.storage.writable = false
+        assertNull(phone.restore(part(listOf(camp(recap(1))))))
+        phone.storage.writable = true
+        assertEquals(1, phone.restore(part(listOf(camp(recap(1))))))
+        assertEquals(listOf(recap(1)), phone.camps())
+        assertEquals(listOf("Wren"), phone.storage.now.friends.map { it.name })
+    }
+
+    @Test
+    fun `a Camp's row this phone can't read stays, and the others come back`() = runBlocking {
+        val phone = Phone()
+        phone.db.writableDatabase.execSQL("INSERT INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES ('${campId(1)}', 7, 8, 0, 'not a recap')")
+        assertEquals(1, phone.restore(part(listOf(camp(recap(1)), camp(recap(2))))))
+        assertEquals(listOf(recap(2)), phone.camps())
+        assertEquals(listOf("not a recap"), phone.db.readableDatabase.rawQuery("SELECT recap FROM camp_recaps WHERE camp_id = ?", arrayOf(campId(1))).use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } })
+    }
+
+    @Test
+    fun `a Camp with every optional field missing and one with a field no version knows read back`() = runBlocking {
+        val phone = Phone()
+        val short = """{"camp":{"campId":"${campId(1)}","startedAt":$T0,"endedAt":${T0 + 5},"hosted":true}}"""
+        assertEquals(1, phone.restore(part(listOf(short, changed(recap(2)) { it + ("mood" to JsonPrimitive("loud")) }))))
+        assertEquals(listOf(CampRecap(campId(1), T0, T0 + 5, hosted = true), recap(2)), phone.camps())
+    }
+
+    @Test
+    fun `a line that is no Camp ended is left out alone`() = runBlocking {
+        val bad = listOf(
+            "not JSON", """{"camp":7}""", """{"camp":{}}""", camp(recap(3).copy(endedAt = null)), camp(recap(3).copy(campId = "")),
+            changed(recap(3)) { it - "campId" }, changed(recap(3)) { it + ("joins" to JsonPrimitive("many")) }, changed(recap(3)) { it + ("joins" to JsonPrimitive(99_999_999_999)) },
+        )
+        for (line in bad) {
+            val phone = Phone()
+            assertEquals(line, 1, phone.restore(part(listOf(camp(recap(1)), line, camp(recap(2))))))
+            assertEquals(line, listOf(recap(1), recap(2)), phone.camps())
+        }
+    }
+
+    @Test
+    fun `a Camp past what KJB keeps of one is left out alone`() = runBlocking {
+        val long = "x".repeat(Messages.TEXT_MAX + 1)
+        val base = recap(3)
+        val song = base.songs.single()
+        val dedication = base.dedications.single()
+        val many = CampRecap.LIST_MAX + 1
+        val most = CampRecap.COUNT_MAX + 1
+        val past = mapOf(
+            "id" to base.copy(campId = long),
+            "start before 1970" to base.copy(startedAt = -1),
+            "start past the last day" to base.copy(startedAt = CampRecap.TIME_MAX + 1),
+            "end before 1970" to base.copy(endedAt = -1),
+            "end past the last day" to base.copy(endedAt = CampRecap.TIME_MAX + 1),
+            "host" to base.copy(host = long),
+            "time together below 0" to base.copy(togetherMs = -1),
+            "time together" to base.copy(togetherMs = CampRecap.MS_MAX + 1),
+            "length below 0" to base.copy(inMs = -1),
+            "length" to base.copy(inMs = CampRecap.MS_MAX + 1),
+            "friend's id" to base.copy(friends = mapOf(long to 1)),
+            "friend's time below 0" to base.copy(friends = mapOf(wren.id to -1)),
+            "friend's time" to base.copy(friends = mapOf(wren.id to CampRecap.MS_MAX + 1)),
+            "friends" to base.copy(friends = (1..many).associate { "f-$it" to 1L }),
+            "others below 0" to base.copy(others = -1),
+            "others" to base.copy(others = most),
+            "sent emoji" to base.copy(sent = mapOf(long to 1)),
+            "sent below 0" to base.copy(sent = mapOf("🔥" to -1, "🤘" to 5)),
+            "sent" to base.copy(sent = mapOf("🔥" to Int.MAX_VALUE, "🤘" to Int.MAX_VALUE, "🥁" to 5)),
+            "sent emojis" to base.copy(sent = (1..many).associate { "$it" to 1 }),
+            "received emoji" to base.copy(received = mapOf(long to 1)),
+            "received below 0" to base.copy(received = mapOf("🔥" to -1, "🤘" to 5)),
+            "received" to base.copy(received = mapOf("🔥" to most)),
+            "received emojis" to base.copy(received = (1..many).associate { "$it" to 1 }),
+            "loved hash" to base.copy(loved = mapOf(long to 1)),
+            "loved below 0" to base.copy(loved = mapOf("h-lantern" to -1)),
+            "loved" to base.copy(loved = mapOf("h-lantern" to most)),
+            "loved songs" to base.copy(loved = (1..many).associate { "$it" to 1 }),
+            "song's hash" to base.copy(songs = listOf(song.copy(hash = long))),
+            "song's title" to base.copy(songs = listOf(song.copy(song = lantern.copy(title = long)))),
+            "song's artist" to base.copy(songs = listOf(song.copy(song = lantern.copy(artist = long)))),
+            "song's album" to base.copy(songs = listOf(song.copy(song = lantern.copy(album = long)))),
+            "song's length below 0" to base.copy(songs = listOf(song.copy(song = lantern.copy(durationMs = -1)))),
+            "song's length" to base.copy(songs = listOf(song.copy(song = lantern.copy(durationMs = CampRecap.MS_MAX + 1)))),
+            "song's time below 0" to base.copy(songs = listOf(song.copy(at = -1))),
+            "song's time" to base.copy(songs = listOf(song.copy(at = CampRecap.TIME_MAX + 1))),
+            "song's time heard below 0" to base.copy(songs = listOf(song.copy(heardMs = -1))),
+            "song's time heard" to base.copy(songs = listOf(song.copy(heardMs = CampRecap.MS_MAX + 1))),
+            "songs" to base.copy(songs = List(many) { song }),
+            "dedication from" to base.copy(dedications = listOf(dedication.copy(from = long))),
+            "dedication to" to base.copy(dedications = listOf(dedication.copy(to = long))),
+            "dedication hash" to base.copy(dedications = listOf(dedication.copy(hash = long))),
+            "dedication note" to base.copy(dedications = listOf(dedication.copy(note = "x".repeat(Messages.CAMP_NOTE_MAX + 1)))),
+            "dedications" to base.copy(dedications = List(many) { dedication }),
+            "other dedications below 0" to base.copy(otherDedications = -1),
+            "other dedications" to base.copy(otherDedications = most),
+            "goodbye's friend" to base.copy(goodbyes = listOf(RecapGoodbye(long, "rock"))),
+            "goodbye" to base.copy(goodbyes = listOf(RecapGoodbye("f-auk", long))),
+            "goodbyes" to base.copy(goodbyes = List(many) { base.goodbyes.single() }),
+            "joins below 0" to base.copy(joins = -1), "joins" to base.copy(joins = most),
+            "breaks below 0" to base.copy(breaks = -1), "breaks" to base.copy(breaks = most),
+            "lost below 0" to base.copy(lost = -1), "lost" to base.copy(lost = most),
+            "celebrations below 0" to base.copy(celebrations = -1), "celebrations" to base.copy(celebrations = most),
+            "new host" to base.copy(newHost = long),
+            "closing line" to base.copy(closing = long),
+            "bytes" to base.copy(songs = List(CampRecap.LIST_MAX) { song.copy(song = CardSong("é".repeat(200), "é".repeat(200), "é".repeat(200), 1)) }),
+        )
+        for ((what, camp) in past) {
+            val phone = Phone()
+            assertEquals(what, 1, phone.restore(part(listOf(camp(recap(1)), camp(camp), camp(recap(2))))))
+            assertEquals(what, listOf(recap(1), recap(2)), phone.camps())
+        }
+    }
+
+    @Test
+    fun `a Camp at every one of those limits comes back`() = runBlocking {
+        val phone = Phone()
+        assertEquals(1, phone.restore(part(listOf(camp(fullCamp(campId(1)))))))
+        assertEquals(listOf(fullCamp(campId(1))), phone.camps())
+    }
+
+    @Test
+    fun `the first 5,000 Camps of a backup come back, and the first 16 MB of them`() = runBlocking {
+        val phone = Phone()
+        fun small(n: Int) = CampRecap("c-$n", T0 - n, T0 - n, hosted = false)
+        assertEquals(1, phone.restore(part((1..HuddleBackup.CAMPS_MAX + 2).map { camp(small(it)) })))
+        assertEquals((HuddleBackup.CAMPS_MAX downTo 1).map { "c-$it" }, phone.camps().map { it.campId })
+
+        val large = Phone()
+        val bytes = json.encodeToString(CampRecap.serializer(), fullCamp("c-10")).encodeToByteArray().size
+        val room = HuddleBackup.CAMPS_BYTES / bytes
+        assertTrue("$bytes", room in 16..80)
+        assertEquals(1, large.restore(part((10..99).map { camp(fullCamp("c-$it").copy(startedAt = T0 - it)) } + camp(small(1)))))
+        assertEquals((1..room).map { "c-${it + 9}" } + "c-1", large.camps().map { it.campId }.sortedByDescending { it.length })
+    }
+
+    private companion object {
+        const val PASSPHRASE = "low tide at noon"
+        const val T0 = 1_790_000_000_000L
+        const val HOUR = 3_600_000L
+
+        /** A Camp's id as KJB makes it: 22 characters of base64url. */
+        fun campId(n: Int): String = "Y2FtcC1vbmUtMTIzNDU" + n.toString().padStart(3, '0')
+    }
+}
