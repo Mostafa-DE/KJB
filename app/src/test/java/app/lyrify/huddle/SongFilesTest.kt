@@ -2822,6 +2822,32 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a kept song's row stays while a queue has the song by its card's address, a month on, and goes once none does`() = runTest {
+        var now = 1_800_000_000_000L
+        val huddle = FakeFiles { 1_900_000_000_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper), clock = { now })
+        val before = receiver.anew(backgroundScope)
+        val fileId = listening(huddle, receiver, before, 122, backgroundScope).first
+        assertEquals(KeepAnswer.SAVED, before.keep(fileId))
+        val saved = before.incoming.value.getValue(fileId).saved!!
+        val card = SongRef("${SongFiles.SCHEME}://$fileId")
+        val queue = Queue("q1", QueueSource(SourceKind.HUDDLE, "q1", "Kit"), listOf(QueueItem(0, card)), 0)
+        now += 40 * DAY_MS
+        for ((name, queues) in listOf("pinned" to QueueBook(listOf(queue), saved = listOf("q1"), pinned = listOf("q1")), "not read" to null)) {
+            receiver.phone.queues = queues
+            val files = receiver.anew(backgroundScope)
+            files.start()
+            assertEquals("$name: its library path", SongRef(saved), files.queuedAs(card))
+            assertNotNull("$name: it plays", files.source(fileId))
+        }
+        receiver.phone.queues = QueueBook()
+        val files = receiver.anew(backgroundScope)
+        files.start()
+        assertEquals("in no queue", emptySet<String>(), files.incoming.value.keys)
+        assertTrue("the song stays", File(saved).exists())
+    }
+
+    @Test
     fun `a Listen first copy a list has as KJB starts is kept once, marked before or not`() = runTest {
         for ((n, marked) in listOf(true, false).withIndex()) {
             val huddle = FakeFiles { 1_000L }
