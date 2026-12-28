@@ -30,7 +30,7 @@ private const val DISCOVER_MAX_PLAYS = 1
 /** A song not played for this long has gone quiet. */
 private const val QUIET_MS: Long = 60 * 86_400_000L
 
-/** The bucket of a song with [counted] plays before [at], the last of any kind at [lastPlayedAt]. */
+/** The bucket of a song with [counted] plays before [at], the last that was no early skip at [lastPlayedAt]. */
 fun bucketAt(counted: Int, lastPlayedAt: Long?, at: Long): Bucket = when {
     counted <= DISCOVER_MAX_PLAYS -> Bucket.DISCOVER
     lastPlayedAt == null || at - lastPlayedAt >= QUIET_MS -> Bucket.REDISCOVER
@@ -61,9 +61,9 @@ sealed interface Reason {
     @Serializable @SerialName("follows")
     data class Follows(val song: String) : Reason
 
-    /** "You often play the two together". */
+    /** "You played the two together" ([often]: "You often play the two together"). */
     @Serializable @SerialName("together")
-    data object Together : Reason
+    data class Together(val often: Boolean) : Reason
 
     /** "New from Kestrel, who you play a lot". */
     @Serializable @SerialName("new_from")
@@ -126,9 +126,10 @@ class Weighed(private val otherwise: () -> Reason? = { null }) {
     var all: Double = 0.0
         private set
 
+    /** What [part] gave. KJB itself reads only [all] and [reason]; by this the tests check that the parts add up to [all]. */
     operator fun get(part: Part): Double = given().filter { it.part == part }.sumOf { it.amount }
 
-    /** Adds what [part] gave; a part with [words] is added once. */
+    /** Adds what [part] gave. Callers add a part with [words] once at most; nothing here checks it. */
     fun add(part: Part, amount: Double, words: ((ZoneId) -> Reason?)? = null): Weighed {
         all += amount
         if (amount > 0) last = Gave(part, amount, words, last)
@@ -143,8 +144,8 @@ class Weighed(private val otherwise: () -> Reason? = { null }) {
 }
 
 /**
- * The share of a song's weight a part must have given to be said. The owner's word is the real reason or none, and at half
- * the line still tells most of why the song came; below it that isn't true any more.
+ * The share of a song's weight a part must have given to be said. A line says the real reason or there is none, and at half
+ * it still tells most of why the song came; below it that isn't true any more.
  */
 internal const val CLEARLY = 0.5
 
@@ -173,8 +174,12 @@ internal fun heldBySkips(taste: SongTaste?, at: Long): Boolean = taste != null &
 /** A song liked at least this much (or a favourite) is loved: a rediscovery once quiet, and never held out by skips. */
 internal const val LOVED = 3.0
 
-/** An artist or a genre liked at least this much (0 to 1) is one "you play a lot". */
+/** An artist or a genre liked at least this much (0 to 1) is one of yours. */
 private const val LIKED = 0.3
+
+/** Whether an artist or a genre with these [songs], liked this much ([liking]), is one "you play a lot": the most liked of a new phone may have one play. */
+private fun aLot(liking: Double, songs: List<Song>?, taste: Taste): Boolean =
+    liking >= LIKED && songs.orEmpty().sumOf { taste.songs[it.path]?.counted ?: 0 } >= MONTH_MIN
 
 /** Every new song has this much weight, so a phone with no history still finds something. */
 private const val DISCOVER_BASE = 0.05
@@ -238,10 +243,10 @@ private fun weighed(song: Song, bucket: Bucket, taste: Taste, library: Library, 
             val like = artists.mapNotNull { likeness[it.name] }.maxByOrNull { it.second }
             val loved = min(FRIENDS_CAP, FRIENDS_EACH * (friends?.friends ?: 0))
             return Weighed().add(Part.OTHER, DISCOVER_BASE)
-                .add(Part.ARTIST, ARTIST_PART * liked) { artist?.name?.takeIf { liked >= LIKED }?.let { if ((mine?.counted ?: 0) == 0) Reason.NewFrom(it) else Reason.MoreFrom(it) } }
-                .add(Part.GENRE, GENRE_PART * often) { genre?.takeIf { often >= LIKED }?.let { Reason.LikedGenre(it) } }
+                .add(Part.ARTIST, ARTIST_PART * liked) { artist?.takeIf { aLot(liked, it.songs, taste) }?.let { if ((mine?.counted ?: 0) == 0) Reason.NewFrom(it.name) else Reason.MoreFrom(it.name) } }
+                .add(Part.GENRE, GENRE_PART * often) { genre?.takeIf { aLot(often, library.genre(it)?.songs, taste) }?.let { Reason.LikedGenre(it) } }
                 .add(Part.OTHER, ALBUM_PART * (albumKey(song)?.let(taste::album) ?: 0.0))
-                .add(Part.LIKE_ARTIST, SIMILAR_PART * (like?.second ?: 0.0)) { like?.let { Reason.LikeArtist(it.first, often = true) } }
+                .add(Part.LIKE_ARTIST, SIMILAR_PART * (like?.second ?: 0.0)) { like?.let { Reason.LikeArtist(it.first, often = aLot(taste.artist(it.first), library.artist(it.first)?.songs, taste)) } }
                 .add(Part.FRIENDS, loved) { friends?.let { Reason.Friends(it.friends) } }
                 // Their plays of the week weigh a little and are never told.
                 .add(Part.OTHER, min(FRIENDS_CAP - loved, FRIENDS_WEEK_EACH * (friends?.playsThisWeek ?: 0)))
@@ -343,7 +348,7 @@ fun mixOf(adventure: Adventure, outcomes: List<Outcome>): Mix {
 private const val MIN_EXPLORE = 0.1
 private const val MAX_EXPLORE = 0.6
 
-/** A month with at least this many picks (or plays) is worth saying. */
+/** A month with at least this many picks (or plays) is worth saying, and an artist or a genre with this many plays. */
 private const val MONTH_MIN = 3
 
 /** The months a "this month" reason looks back over. */
@@ -363,10 +368,13 @@ private fun ownPlays(mine: SongTaste?, now: Long, zone: ZoneId): Reason? {
     return when {
         picked != null && picked.value >= MONTH_MIN -> Reason.Picked(picked.value, picked.month())
         played != null && played.value >= MONTH_MIN -> Reason.Played(played.value, played.month())
-        mine.heardFully >= MONTH_MIN && mine.earlySkips == 0 && mine.heardFully >= mine.ended * EVERY_TIME -> Reason.HeardToEnd
+        everyTime(mine.heardFully, mine.earlySkips, mine.ended) -> Reason.HeardToEnd
         else -> played?.let { Reason.Played(it.value, it.month()) }
     }
 }
+
+/** Whether a song with these plays ([SongTaste] has the same counts) is heard to the end every time. */
+internal fun everyTime(heardFully: Int, earlySkips: Int, ended: Int): Boolean = heardFully >= MONTH_MIN && earlySkips == 0 && heardFully >= ended * EVERY_TIME
 
 /** A month is kept as its middle, the same month wherever the phone travels. */
 private const val MID_MONTH = 15
@@ -782,7 +790,7 @@ internal fun alike(taste: Taste, library: Library, seed: Seed, bases: Set<Basis>
             weighed.add(Part.YEARS, YEARS_PART) { Reason.SameYears }
         }
         if (Basis.ARTIST in bases && like != null) {
-            weighed.add(Part.LIKE_ARTIST, LIKE_ARTIST_PART * like.second.score) { Reason.LikeArtist(like.first, often = taste.artist(like.first) >= LIKED) }
+            weighed.add(Part.LIKE_ARTIST, LIKE_ARTIST_PART * like.second.score) { Reason.LikeArtist(like.first, often = aLot(taste.artist(like.first), library.artist(like.first)?.songs, taste)) }
         }
         if (Basis.ARTIST in bases && sameArtist) {
             val sameAlbum = albumKey(song) in seedAlbums
@@ -791,7 +799,7 @@ internal fun alike(taste: Taste, library: Library, seed: Seed, bases: Set<Basis>
         if (Basis.TOGETHER in bases && withSeed != null) {
             val (other, weight) = withSeed
             weighed.add(Part.TOGETHER, TOGETHER_PART + weight) {
-                if (taste.follows[other.path]?.any { it.path == song.path && it.weight >= FOLLOW_MIN } == true) Reason.Follows(other.path) else Reason.Together
+                if (taste.follows[other.path]?.any { it.path == song.path && it.weight >= FOLLOW_MIN } == true) Reason.Follows(other.path) else Reason.Together(often = weight >= FOLLOW_MIN)
             }
         }
         if (weighed.all <= 0) return@forEach

@@ -51,9 +51,10 @@ class TasteTest {
         counted: Boolean = heardMs >= song.durationMs / 2,
         imported: Boolean = false,
         path: String = song.path,
+        source: SourceKind = SourceKind.ALBUM,
     ) = LoggedPlay(
         SongRef(path, song.ref.mediaStoreId), startedAt, heardMs, counted,
-        start = by?.let { PlayStart(it, SourceKind.ALBUM, shuffled, null) }, zoneOffsetMinutes = if (by == null) null else 180,
+        start = by?.let { PlayStart(it, source, shuffled, null) }, zoneOffsetMinutes = if (by == null) null else 180,
         end = how?.let { PlayEnded(it, leftAtMs) }, imported = imported,
     )
 
@@ -65,6 +66,27 @@ class TasteTest {
         assertEquals(1.0, playValue(play(copper, now, by = StartedBy.AUTO), copper.durationMs), 1e-9)
         assertEquals(1.0, playValue(play(copper, now, by = StartedBy.NEXT), copper.durationMs), 1e-9)
         assertEquals(0.25, playValue(play(copper, now, by = StartedBy.SUGGESTED), copper.durationMs), 1e-9)
+    }
+
+    @Test
+    fun `a song a Camp put on is one heard, and one tapped in a friend's list is a pick`() {
+        val october = at("2026-10-10T20:00+03:00")
+        fun nine(source: SourceKind) = Taste.of(List(9) { play(copper, october + it * DAY_MS.toLong(), by = StartedBy.PICKED, source = source) }, library, emptyMap(), now, amman)
+        val camp = nine(SourceKind.CAMP)
+        val mine = camp.songs.getValue(copper.path)
+        assertEquals(9.0, mine.love, 1e-9)
+        assertEquals(0, mine.picks)
+        assertEquals(emptyMap<YearMonth, Int>(), mine.picksByMonth)
+        assertEquals(mapOf(YearMonth.of(2026, 10) to 9), mine.playsByMonth)
+        val said = reasonNow(copper, Bucket.FAMILIAR, camp, library, amman)
+        assertTrue("$said", said is Reason.Played && said.times == 9)
+        for (source in listOf(SourceKind.HUDDLE, SourceKind.ALBUM)) {
+            val taste = nine(source)
+            assertEquals("$source", 18.0, taste.songs.getValue(copper.path).love, 1e-9)
+            assertEquals("$source", 9, taste.songs.getValue(copper.path).picks)
+            val picked = reasonNow(copper, Bucket.FAMILIAR, taste, library, amman)
+            assertTrue("$source: $picked", picked is Reason.Picked && picked.times == 9)
+        }
     }
 
     @Test
@@ -167,7 +189,7 @@ class TasteTest {
     }
 
     @Test
-    fun `a song skipped a lot leaves its artist as it was`() {
+    fun `a song skipped on 10 days leaves its artist as it was`() {
         val skips = List(10) { play(ember, daysAgo(1.0 + it), how = PlayEnd.NEXT, leftAtMs = 3_000) }
         val heard = listOf(play(copper, daysAgo(12.0)), play(paper, daysAgo(11.0)))
         val taste = Taste.of(heard + skips.reversed(), library, emptyMap(), now, amman)
@@ -190,6 +212,14 @@ class TasteTest {
         )
         val follows = Taste.of(plays, library, emptyMap(), now, amman).follows[copper.path]
         assertEquals(listOf(Follow(paper.path, 2.0), Follow(ember.path, 0.5), Follow(fog.path, 0.25)), follows)
+    }
+
+    @Test
+    fun `a song a Camp put on after another follows it as one in order does`() {
+        val start = daysAgo(5.0)
+        fun next(source: SourceKind) = Taste.of(listOf(play(copper, start, source = source), play(paper, start + copper.durationMs, by = StartedBy.PICKED, source = source)), library, emptyMap(), now, amman).follows[copper.path]
+        assertEquals(listOf(Follow(paper.path, 0.5)), next(SourceKind.CAMP))
+        assertEquals(listOf(Follow(paper.path, 1.0)), next(SourceKind.HUDDLE))
     }
 
     @Test

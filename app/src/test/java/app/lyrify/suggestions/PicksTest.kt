@@ -86,7 +86,7 @@ class PicksTest {
     }
 
     @Test
-    fun `a song skipped a lot is in no pool, and friends never rescue it`() {
+    fun `a song skipped with Next on 4 days is in no pool, and friends never rescue it`() {
         val skipped = of(6, 0, 0)
         val skips = List(4) { play(skipped, now - (10 + it) * day, how = PlayEnd.NEXT, leftAtMs = 3_000) }
         val friends = List(5) { FriendPlay("f$it", skipped.title, skipped.artist, null, null, now - day, favourite = true) }
@@ -154,8 +154,8 @@ class PicksTest {
     private fun forYouSays(song: Song, taste: Taste, library: Library): Reason? =
         forYou(taste, library, startOf(Adventure.MIX), library.songs.mapTo(HashSet()) { it.path } - song.path, Random(1), amman).single().also { assertEquals(song, it.song) }.reason
 
-    private fun known(likings: Map<String, Liking> = emptyMap(), artists: Map<String, Double> = emptyMap(), albums: Map<String, Double> = emptyMap(), genres: Map<String, Double> = emptyMap(), friends: Map<String, FriendLove> = emptyMap(), similar: Map<String, List<SimilarArtist>> = emptyMap()) =
-        Taste(now, Weights(), emptyMap(), likings, artists, albums, genres, emptyMap(), friends, emptySet(), similar)
+    private fun known(songs: Map<String, SongTaste> = emptyMap(), likings: Map<String, Liking> = emptyMap(), artists: Map<String, Double> = emptyMap(), albums: Map<String, Double> = emptyMap(), genres: Map<String, Double> = emptyMap(), friends: Map<String, FriendLove> = emptyMap(), similar: Map<String, List<SimilarArtist>> = emptyMap()) =
+        Taste(now, Weights(), songs, likings, artists, albums, genres, emptyMap(), friends, emptySet(), similar)
 
     @Test
     fun `a song of your own says what gave half of its place, its picks, its heart or the months it was gone, and one its looks brought says nothing`() {
@@ -184,21 +184,60 @@ class PicksTest {
         val slow = song("Music/Slow Ferry.mp3", artist = "Kestrel", genre = "Dream pop", id = 3)
         val bus = song("Music/Night Bus.mp3", artist = "Nobody Yet", id = 4)
         val cousin = song("Music/Second Shore.mp3", artist = "Odile Marsh", id = 5)
-        val small = Library.of(listOf(low, tide, slow, bus, cousin), Settings())
+        val copper = song("Music/Copper Sky.mp3", artist = "Kestrel", genre = "Dream pop", id = 6)
+        val small = Library.of(listOf(low, tide, slow, bus, cousin, copper), Settings())
+        val played = Taste.of(heard(copper, 5), small, emptyMap(), now, amman).songs
 
-        assertEquals(Reason.NewFrom("Kestrel"), forYouSays(low, known(artists = mapOf("Kestrel" to 0.9), genres = mapOf("Dream pop" to 0.4), albums = mapOf(albumKey(low)!! to 0.2)), small))
-        assertEquals(Reason.LikedGenre("Dream pop"), forYouSays(tide, known(genres = mapOf("Dream pop" to 1.0)), small))
+        assertEquals(Reason.NewFrom("Kestrel"), forYouSays(low, known(played, artists = mapOf("Kestrel" to 0.9), genres = mapOf("Dream pop" to 0.4), albums = mapOf(albumKey(low)!! to 0.2)), small))
+        assertEquals(Reason.LikedGenre("Dream pop"), forYouSays(tide, known(played, genres = mapOf("Dream pop" to 1.0)), small))
         // Most of its place, but not one "you play a lot": the words would not be true.
-        assertNull(forYouSays(low, known(artists = mapOf("Kestrel" to 0.25)), small))
-        assertNull(forYouSays(tide, known(genres = mapOf("Dream pop" to 0.25)), small))
-        assertNull(forYouSays(slow, known(artists = mapOf("Kestrel" to 0.4), genres = mapOf("Dream pop" to 0.8)), small))
+        assertNull(forYouSays(low, known(played, artists = mapOf("Kestrel" to 0.25)), small))
+        assertNull(forYouSays(tide, known(played, genres = mapOf("Dream pop" to 0.25)), small))
+        assertNull(forYouSays(slow, known(played, artists = mapOf("Kestrel" to 0.4), genres = mapOf("Dream pop" to 0.8)), small))
         assertEquals(Reason.Friends(2), forYouSays(bus, known(friends = mapOf(bus.path to FriendLove(2, 1))), small))
         // What friends only played this week brings a song a little, and is told nowhere, as in 4.7.0.
         assertNull(forYouSays(bus, known(friends = mapOf(bus.path to FriendLove(0, 7))), small))
         val alike = mapOf("Kestrel" to listOf(SimilarArtist("Odile Marsh", 0.9f)))
-        assertEquals(Reason.LikeArtist("Kestrel", often = true), forYouSays(cousin, known(artists = mapOf("Kestrel" to 0.9), similar = alike), small))
+        assertEquals(Reason.LikeArtist("Kestrel", often = true), forYouSays(cousin, known(played, artists = mapOf("Kestrel" to 0.9), similar = alike), small))
         // Nobody known yet: every song comes by chance alone.
         assertNull(forYouSays(low, known(), small))
+    }
+
+    /** [song] come on and heard to its end on [times] days this month. */
+    private fun heard(song: Song, times: Int): List<LoggedPlay> = List(times) { play(song, now - (times + 1 - it) * day, by = StartedBy.AUTO) }
+
+    @Test
+    fun `an artist or a genre is one you play a lot from 3 plays on, whatever its share of your liking`() {
+        val copper = song("Music/Copper Sky.mp3", artist = "Kestrel", genre = "Dream pop", id = 1)
+        val low = song("Music/Low Sun.mp3", artist = "Kestrel", id = 2)
+        val tide = song("Music/Tide Lines.mp3", artist = "Nobody Yet", genre = "Dream pop", id = 3)
+        val cousin = song("Music/Second Shore.mp3", artist = "Odile Marsh", id = 4)
+        val small = Library.of(listOf(copper, low, tide, cousin), Settings())
+        val alike = mapOf("Kestrel" to listOf(SimilarArtist("Odile Marsh", 0.9f)))
+        fun tasteOf(times: Int, hearts: Map<String, Long> = emptyMap()) = Taste.of(heard(copper, times), small, hearts, now, amman, similar = alike)
+        fun says(taste: Taste) = listOf(low, tide, cousin).map { forYouSays(it, taste, small) } + moreLike(taste, small, Seed.OfSong(low), setOf(Basis.ARTIST), emptySet(), amman).picks.single { it.song == cousin }.reason
+
+        val little = listOf(null, null, Reason.LikeArtist("Kestrel", often = false), Reason.LikeArtist("Kestrel", often = false))
+        assertEquals("one play", little, says(tasteOf(1)))
+        assertEquals("two plays", little, says(tasteOf(2)))
+        assertEquals("a heart and no play", little, says(tasteOf(0, hearts = mapOf(copper.path to 0L))))
+        assertEquals("three plays", listOf(Reason.NewFrom("Kestrel"), Reason.LikedGenre("Dream pop"), Reason.LikeArtist("Kestrel", often = true), Reason.LikeArtist("Kestrel", often = true)), says(tasteOf(3)))
+    }
+
+    @Test
+    fun `More like this says you often play two together only once you do, counted both ways`() {
+        val copper = song("Music/Copper Sky.mp3", artist = "Halden", id = 1)
+        val pier = song("Music/Far Pier.mp3", artist = "Odile Marsh", id = 2)
+        val small = Library.of(listOf(copper, pier), Settings())
+        fun one(first: Song, next: Song, days: Int, by: StartedBy = StartedBy.PICKED, shuffled: Boolean = false) =
+            listOf(play(first, now - days * day, by = StartedBy.AUTO), play(next, now - days * day + first.durationMs, by = by, shuffled = shuffled))
+        fun says(vararg plays: List<LoggedPlay>) =
+            moreLike(Taste.of(plays.toList().flatten().sortedBy { it.startedAt }, small, emptyMap(), now, amman), small, Seed.OfSong(copper), Basis.entries.toSet(), emptySet(), amman).picks.single().reason
+
+        assertEquals("one shuffled neighbour", Reason.Together(often = false), says(one(copper, pier, 5, StartedBy.AUTO, shuffled = true)))
+        assertEquals("picked once and came on once", Reason.Together(often = false), says(one(copper, pier, 5), one(pier, copper, 9, StartedBy.AUTO)))
+        assertEquals("picked once each way", Reason.Together(often = true), says(one(copper, pier, 5), one(pier, copper, 9)))
+        assertEquals("picked after it twice", Reason.Follows(copper.path), says(one(copper, pier, 5), one(copper, pier, 9)))
     }
 
     @Test
@@ -321,7 +360,7 @@ class PicksTest {
             Reason.Played(9, 5L) to """{"type":"played","times":9,"month":5}""",
             Reason.NotSince(5L) to """{"type":"quiet","lastPlayedAt":5}""",
             Reason.Follows("a.mp3") to """{"type":"follows","song":"a.mp3"}""",
-            Reason.Together to """{"type":"together"}""",
+            Reason.Together(true) to """{"type":"together","often":true}""",
             Reason.NewFrom("Kestrel") to """{"type":"new_from","artist":"Kestrel"}""",
             Reason.MoreFrom("Kestrel") to """{"type":"more_from","artist":"Kestrel"}""",
             Reason.LikeArtist("Kestrel", true) to """{"type":"like_artist","artist":"Kestrel","often":true}""",

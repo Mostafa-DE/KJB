@@ -34,9 +34,9 @@ import kotlin.math.sqrt
  * for a late one.
  *
  * A skip in a song's first [earlySkipMs] never lowers its liking: it means "not now" (user, 2026-12-28). The song rests
- * [skipRestMs] for each day it was skipped since it was last heard, at most [skipRestMostMs]; skipped by the user's own
- * choice on [skipDaysOut] such days, it is held out until it is heard again. [runSkips] or more in a row are a search for
- * a mood and say nothing against their songs, which rest [runRestMs]. The rests are first guesses.
+ * [skipRestMs], twice as long for each further day it is skipped before it is heard, at most [skipRestMostMs]; skipped by
+ * the user's own choice on [skipDaysOut] such days, it is held out until it is heard again. [runSkips] or more in a row are
+ * a search for a mood and say nothing against their songs, which rest [runRestMs]. The rests are first guesses.
  */
 data class Weights(
     val picked: Double = 2.0,
@@ -48,7 +48,7 @@ data class Weights(
     val favourite: Double = 1.5,
     val decay: Double = 0.5,
     val lapsPerDay: Int = 3,
-    val skipRestMs: Long = 7 * 86_400_000L,
+    val skipRestMs: Long = 86_400_000L,
     val skipRestMostMs: Long = NOT_NOW_MS,
     val skipDaysOut: Int = 3,
     val runSkips: Int = 3,
@@ -70,7 +70,7 @@ fun playValue(play: LoggedPlay, durationMs: Long, weights: Weights = Weights()):
         else -> play.heardMs.toDouble() / durationMs
     }.coerceIn(0.0, 1.0)
     if (share < weights.heardShare) return 0.0
-    return weights.heard * (if (start.by == StartedBy.PICKED) weights.picked else 1.0) * (if (start.by == StartedBy.SUGGESTED) weights.suggested else 1.0)
+    return weights.heard * (if (startedBy(play) == StartedBy.PICKED) weights.picked else 1.0) * (if (start.by == StartedBy.SUGGESTED) weights.suggested else 1.0)
 }
 
 /** Whether [play] was an early skip under [weights]: Next or a jump before [Weights.earlySkipMs]. */
@@ -78,6 +78,12 @@ fun earlySkip(play: LoggedPlay, weights: Weights = Weights()): Boolean {
     val end = play.end ?: return false
     return (end.how == PlayEnd.NEXT || end.how == PlayEnd.JUMP) && end.atMs < weights.earlySkipMs && play.start != null
 }
+
+/**
+ * How [play] began, as suggestions weigh it: a song in a Camp's queue came on by itself, as the log keeps this user's own
+ * taps there just as it keeps the others'.
+ */
+internal fun startedBy(play: LoggedPlay): StartedBy? = play.start?.let { if (it.by == StartedBy.PICKED && it.source == SourceKind.CAMP) StartedBy.AUTO else it.by }
 
 /** Whether others chose [play]'s song: its skip in a Camp or a Huddle queue says nothing of what this user likes. */
 private fun othersChose(play: LoggedPlay): Boolean = play.start?.source == SourceKind.CAMP || play.start?.source == SourceKind.HUDDLE
@@ -230,7 +236,7 @@ class Taste(
             val found = HashMap<String, Song?>()
             val songOf: (LoggedPlay) -> Song? = { play -> found.getOrPut(play.song.path) { library.resolver.find(play.song)?.takeIf { music(library, it) } } }
             val outcomes = ArrayList<Outcome>()
-            val songs = songTastes(plays, songOf, favourites, library, zone, weights, outcomes)
+            val songs = songTastes(plays, songOf, favourites, library, now, zone, weights, outcomes)
             val interest = interest(interactions, library, now)
             val likings = HashMap<String, Liking>(songs.size)
             songs.values.forEach { taste ->
@@ -358,6 +364,7 @@ private fun songTastes(
     songOf: (LoggedPlay) -> Song?,
     favourites: Map<String, Long>,
     library: Library,
+    now: Long,
     zone: ZoneId,
     weights: Weights,
     outcomes: MutableList<Outcome>,
@@ -431,7 +438,7 @@ private fun songTastes(
         if (b.first == null) b.first = play.startedAt
         val skipped = earlySkip(play, weights)
         if (!skipped) b.last = play.startedAt
-        when (play.start?.by) {
+        when (startedBy(play)) {
             // A pick skipped at once was a mistap, not a choice.
             StartedBy.PICKED -> if (!skipped) {
                 b.picks++
@@ -448,7 +455,8 @@ private fun songTastes(
         }
         when {
             value > 0 -> b.heard()
-            !skipped || othersChose(play) -> Unit
+            // A skip after now was logged while the clock was ahead.
+            !skipped || othersChose(play) || play.startedAt > now -> Unit
             searching[i] -> b.searchedAt = play.startedAt
             else -> {
                 b.restedAt = play.startedAt
@@ -471,7 +479,7 @@ private fun songTastes(
         out[b.path] = SongTaste(
             b.path, b.times.toLongArray(), b.values.toDoubleArray(), b.counted, b.picks, b.heardFully, b.earlySkips, b.suggested, b.ended, b.first, b.last, b.lastCounted,
             b.love, b.byMonth, b.playedByMonth, b.lastSkip,
-            restsUntil = max(b.restedAt + min(b.restDays * weights.skipRestMs, weights.skipRestMostMs), b.searchedAt + weights.runRestMs),
+            restsUntil = max(b.restedAt + min(weights.skipRestMs * 2.0.pow(b.restDays - 1), weights.skipRestMostMs.toDouble()).toLong(), b.searchedAt + weights.runRestMs),
             heldOut = b.ownSkipDays >= weights.skipDaysOut && heart == null && b.love < LOVED,
             heart, b.byPart,
         )
@@ -502,9 +510,9 @@ internal fun follows(plays: List<LoggedPlay>, songOf: (LoggedPlay) -> Song?, wei
             val weight = when {
                 start == null -> FOLLOW_PLAIN
                 start.by == StartedBy.SUGGESTED -> 0.0
-                start.by == StartedBy.PICKED -> 1.0
+                startedBy(play) == StartedBy.PICKED -> 1.0
                 start.shuffled -> FOLLOW_SHUFFLED
-                start.by == StartedBy.AUTO -> FOLLOW_IN_ORDER
+                startedBy(play) == StartedBy.AUTO -> FOLLOW_IN_ORDER
                 else -> FOLLOW_SHUFFLED
             }
             if (weight > 0) table.getOrPut(previous.path) { HashMap() }.merge(song.path, weight, Double::plus)

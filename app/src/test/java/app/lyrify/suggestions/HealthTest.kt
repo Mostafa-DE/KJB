@@ -113,4 +113,12 @@ class HealthTest {
         assertEquals(3, health.discoveries)
         assertEquals(2, health.kept)
     }
+
+    @Test
+    fun `a discovery a Camp put on again is not kept for that`() {
+        val found = List(2) { play(it, now - 10 * day + it, by = StartedBy.SUGGESTED) }
+        val again = List(2) { n -> play(n, now - 5 * day + n * 300_000).let { it.copy(start = it.start!!.copy(source = if (n == 0) SourceKind.CAMP else SourceKind.HUDDLE)) } }
+        val health = healthOf(found + again)
+        assertEquals(2 to 1, health.discoveries to health.kept)
+    }
 }
