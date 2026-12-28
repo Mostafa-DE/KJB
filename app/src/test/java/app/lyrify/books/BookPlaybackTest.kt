@@ -2833,6 +2833,17 @@ class BookPlaybackTest {
         heard.kill()
         assertEquals(BookPlace(1, 5_000), heard.kept.placeOf(book))
 
+        // The library read late, and left before books.json can be read.
+        val unread = Late(this, keptAt(0, 300_000), queues = bookQueue(1), known = null)
+        unread.page.play()
+        unread.hear(2)
+        unread.known = library
+        unread.hear(3)
+        unread.playMusic()
+        unread.readAt()
+        assertTrue(unread.store.readable)
+        assertEquals(BookPlace(1, 5_000), unread.store.state.value.placeOf(book))
+
         // Saved in the very second it ends.
         val ended = Late(this, keptAt(0, 300_000), queues = bookQueue(2), known = asMusic, fails = false)
         checkNotNull(ended.page.playNext(listOf(music.ref)))
