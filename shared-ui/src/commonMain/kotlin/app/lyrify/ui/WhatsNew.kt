@@ -70,10 +70,14 @@ import app.lyrify.sharedui.whats_new_exit_title
 import app.lyrify.sharedui.whats_new_eyebrow
 import app.lyrify.sharedui.whats_new_face_text
 import app.lyrify.sharedui.whats_new_face_title
+import app.lyrify.sharedui.whats_new_fits_text
+import app.lyrify.sharedui.whats_new_fits_title
 import app.lyrify.sharedui.whats_new_fixes_text
 import app.lyrify.sharedui.whats_new_fixes_title
 import app.lyrify.sharedui.whats_new_getting_text
 import app.lyrify.sharedui.whats_new_getting_title
+import app.lyrify.sharedui.whats_new_in_tune_text
+import app.lyrify.sharedui.whats_new_in_tune_title
 import app.lyrify.sharedui.whats_new_join_text
 import app.lyrify.sharedui.whats_new_join_title
 import app.lyrify.sharedui.whats_new_listen_first_text
@@ -100,6 +104,8 @@ import app.lyrify.sharedui.whats_new_react18_text
 import app.lyrify.sharedui.whats_new_react18_title
 import app.lyrify.sharedui.whats_new_react_text
 import app.lyrify.sharedui.whats_new_react_title
+import app.lyrify.sharedui.whats_new_reason_text
+import app.lyrify.sharedui.whats_new_reason_title
 import app.lyrify.sharedui.whats_new_recap_text
 import app.lyrify.sharedui.whats_new_recap_title
 import app.lyrify.sharedui.whats_new_send_text
@@ -169,7 +175,7 @@ data class WhatsNewCard(val title: StringResource, val text: StringResource, val
 data class Release(val versionCode: Int, val name: String, val cards: List<WhatsNewCard>)
 
 /**
- * Every release's cards, the newest first. KJB 4.7 is versionCode 27, KJB 4.6 is 26, KJB 4.5 is 25, KJB 4.4.2 is 24, KJB 4.4.1 is 23, KJB 4.4 is 22, KJB 4.3 is 21 (a 4.3 test build
+ * Every release's cards, the newest first. KJB 4.7.1 is versionCode 28, KJB 4.7 is 27, KJB 4.6 is 26, KJB 4.5 is 25, KJB 4.4.2 is 24, KJB 4.4.1 is 23, KJB 4.4 is 22, KJB 4.3 is 21 (a 4.3 test build
  * was 20), KJB 4.2 is 19 (4.1.0 is 18). Each card's art takes the app's own deep accents (Theme.kt), the mockup's hues. 4.2: Camp's coral glow to the
  * ticket's purple, a friend's blue to the ink violet, the story's teal sea, a friend's amber to coral, and a friend's
  * violet to the ink violet. 4.3: the coral glow to the ticket's pink, a friend's blue to the ticket's purple, a friend's
@@ -182,10 +188,20 @@ data class Release(val versionCode: Int, val name: String, val cards: List<Whats
  * violet to the ink violet. 4.6: a friend's pink to amber, the coral glow to the ticket's pink, a friend's blue to the
  * ticket's purple, a friend's coral to the ticket's purple, and the story's teal sea. 4.7: the coral glow to the
  * ticket's pink, a friend's blue to the ticket's purple, a friend's pink to amber, the story's teal sea, a friend's green
- * to the story's deep sea, and the medal's violet to the ink violet.
+ * to the story's deep sea, and the medal's violet to the ink violet. 4.7.1: a friend's blue to the ticket's purple, the
+ * story's teal sea, and the medal's violet to the ink violet.
  */
 @HiddenFromObjC
 val RELEASES: List<Release> = listOf(
+    Release(
+        28,
+        "4.7.1",
+        listOf(
+            WhatsNewCard(Res.string.whats_new_fits_title, Res.string.whats_new_fits_text, glyph(Glyph.SKIP_NEXT_FILL), listOf(FriendColors[5], HuddleTicket[1]), TryIt.PLAYER),
+            WhatsNewCard(Res.string.whats_new_reason_title, Res.string.whats_new_reason_text, glyph(Glyph.INFO), listOf(StoryTeal[0], StoryTeal[2])),
+            WhatsNewCard(Res.string.whats_new_in_tune_title, Res.string.whats_new_in_tune_text, glyph(Glyph.TUNE), listOf(MedalViolet[1], OwnFaceColor)),
+        ),
+    ),
     Release(
         27,
         "4.7",

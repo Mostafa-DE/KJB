@@ -165,4 +165,11 @@
     <string name="whats_new_chapters_text">Chapter titles that came out as boxes now read as words, and chapters missing from the end of some long audiobooks show up. A long one without any says so.</string>
     <string name="whats_new_small_things_title">Small things, tuned up</string>
     <string name="whats_new_small_things_text">Your favourites show a heart in your library and in Search. Insights sits at the top of your main pages. Lyrics over the lock screen close once you unlock your phone.</string>
+    <!-- KJB 4.7.1's cards. -->
+    <string name="whats_new_fits_title">Skip till it fits</string>
+    <string name="whats_new_fits_text">Skip a few songs, then stay with one: Autoplay goes on with songs like that one, and Smart shuffle mixes some in. A song you skip isn't disliked. KJB just doesn't suggest it for a while.</string>
+    <string name="whats_new_reason_title">The real reason</string>
+    <string name="whats_new_reason_text">Why this? now tells you what really brought a song up. When nothing stood out, it says so. No playing to the crowd.</string>
+    <string name="whats_new_in_tune_title">Small things, back in tune</string>
+    <string name="whats_new_in_tune_text">A finished audiobook stays finished. Going back right after a flick now closes a song's menu. Backups got small fixes, so make a new one after this update. Rock on 🤘</string>
 </resources>

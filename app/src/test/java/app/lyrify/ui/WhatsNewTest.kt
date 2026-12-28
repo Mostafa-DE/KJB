@@ -109,13 +109,24 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `KJB 4_7's release is versionCode 27 with its six cards, the next after this build's while that is 26`() {
-        assertEquals(listOf(27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
-        for (version in listOf(26, 27)) assertEquals(version, whatsNewDue(0, version).first().versionCode)
-        // This build has no cards of its own: who saw 4.7's sees none, who comes from 4.6 sees them.
-        assertEquals(emptyList<Release>() to RELEASES.take(1), whatsNewDue(27, BuildConfig.VERSION_CODE) to whatsNewDue(26, BuildConfig.VERSION_CODE))
-        assertEquals(listOf("4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
-        val next = RELEASES.first()
+    fun `KJB 4_7_1's release is versionCode 28 with its three cards, this build's own, and those before keep theirs`() {
+        assertEquals(listOf(28, 27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
+        for (version in listOf(26, 27, 28)) assertEquals(version, whatsNewDue(0, version).first().versionCode)
+        // Who saw 4.7's sees this build's alone, who comes from 4.6 both.
+        assertEquals(RELEASES.take(1) to RELEASES.take(2), whatsNewDue(27, BuildConfig.VERSION_CODE) to whatsNewDue(26, BuildConfig.VERSION_CODE))
+        assertEquals(listOf("4.7.1", "4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
+        val own = RELEASES.first()
+        assertEquals(listOf("Skip till it fits", "The real reason", "Small things, back in tune"), own.cards.map { sharedWords(it.title) })
+        assertEquals(listOf(TryIt.PLAYER, null, null), own.cards.map { it.tryIt })
+        assertEquals(
+            listOf(
+                "Skip a few songs, then stay with one: Autoplay goes on with songs like that one, and Smart shuffle mixes some in. A song you skip isn't disliked. KJB just doesn't suggest it for a while.",
+                "Why this? now tells you what really brought a song up. When nothing stood out, it says so. No playing to the crowd.",
+                "A finished audiobook stays finished. Going back right after a flick now closes a song's menu. Backups got small fixes, so make a new one after this update. Rock on \uD83E\uDD18",
+            ),
+            own.cards.map { sharedWords(it.text) },
+        )
+        val next = RELEASES.single { it.versionCode == 27 }
         assertEquals(
             listOf("Every friend, any phone", "A friend sends a song?", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up"),
             next.cards.map { sharedWords(it.title) },
@@ -209,21 +220,21 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `a phone on 4_6 sees 4_7's cards once, one on 4_5 4_6's after them, a new 4_7 install none`() {
+    fun `a phone on 4_7 sees 4_7_1's cards once, one on 4_6 4_7's after them, a new 4_7_1 install none`() {
         val (new, last) = RELEASES
-        assertEquals(listOf(new), whatsNewDue(26, current = 27))
-        assertEquals(listOf(new, last), whatsNewDue(25, current = 27))
-        assertEquals(27, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 27))
-        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 27))
+        assertEquals(listOf(new), whatsNewDue(27, current = 28))
+        assertEquals(listOf(new, last), whatsNewDue(26, current = 28))
+        assertEquals(28, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 28))
+        assertEquals(emptyList<Release>(), whatsNewDue(28, current = 28))
     }
 
     @Test
-    fun `a build still named 26 has none of 4_7's cards whatever it saw, and one named 27 has every release's`() {
-        for (seen in 0..27) assertTrue("$seen", whatsNewDue(seen, current = 26).none { it.versionCode == 27 })
+    fun `a build still named 27 has none of 4_7_1's cards whatever it saw, and one named 28 has every release's`() {
+        for (seen in 0..28) assertTrue("$seen", whatsNewDue(seen, current = 27).none { it.versionCode == 28 })
         // Its own are there all the same, for who hasn't seen them.
-        assertEquals(listOf(RELEASES[1]), whatsNewDue(25, current = 26))
-        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 26))
-        assertEquals(RELEASES, whatsNewDue(0, current = 27))
+        assertEquals(listOf(RELEASES[1]), whatsNewDue(26, current = 27))
+        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 27))
+        assertEquals(RELEASES, whatsNewDue(0, current = 28))
     }
 
     @Test
@@ -314,25 +325,33 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `a phone updated from 4_6 to 4_7 gets its six cards once, and a build still named 26 opens nothing`() {
-        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 26)))
-        var version by mutableStateOf(26)
+    fun `a phone updated from 4_7 to 4_7_1 gets its cards once, and a build still named 27 opens nothing`() =
+        opensOnce(from = 27, to = 28, RELEASES.first().cards.map { sharedWords(it.title) })
+
+    @Test
+    fun `a phone updated from 4_6 to 4_7_1 gets 4_7_1's cards and 4_7's after them, once`() =
+        opensOnce(from = 26, to = 28, RELEASES.take(2).flatMap { it.cards }.map { sharedWords(it.title) })
+
+    /** What's new on a phone updated [from] a version whose cards it saw [to] this one: [titles], one after the other, once. */
+    private fun opensOnce(from: Int, to: Int, titles: List<String>) {
+        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = from)))
+        var version by mutableStateOf(from)
         compose.setContent { Shell { key(version) { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = version) } } }
         val skip = sharedWords("whats_new_skip")
         calm()
         compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
-        version = 27
+        version = to
         calm()
-        assertEquals(27, settings.nav.whatsNewSeen)
-        for ((at, title) in listOf("Every friend, any phone", "A friend sends a song?", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up").withIndex()) {
+        assertEquals(to, settings.nav.whatsNewSeen)
+        for ((at, title) in titles.withIndex()) {
             compose.onNodeWithText(title).assertExists()
-            compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", at + 1, 6)).assertExists()
-            compose.onNodeWithText(sharedWords(if (at == 5) "tour_done" else "tour_next")).performClick()
+            compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", at + 1, titles.size)).assertExists()
+            compose.onNodeWithText(sharedWords(if (at == titles.lastIndex) "tour_done" else "tour_next")).performClick()
             compose.waitForIdle()
         }
         calm()
         compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
-        assertEquals(27, settings.nav.whatsNewSeen)
+        assertEquals(to, settings.nav.whatsNewSeen)
     }
 
     @Test
@@ -380,18 +399,18 @@ class WhatsNewTest {
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the largest text each of 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
+    fun `on a small phone with the largest text each of 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
 
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the text as it comes each of 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
+    fun `on a small phone with the text as it comes each of 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
 
     /** Each card turned to and scrolled to its end, between a status bar of 24 dp and a navigation bar of 48 dp. */
     private fun readsToTheEnd(fontScale: Float) {
-        val cards = RELEASES.first().cards
+        val cards = RELEASES.take(2).flatMap { it.cards }
         bars(compose.activity.window)
-        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { WhatsNewSheet(RELEASES.take(1)) {} } }
+        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { WhatsNewSheet(RELEASES.take(2)) {} } }
         compose.waitForIdle()
         bars(checkNotNull(ShadowDialog.getLatestDialog().window))
         compose.waitForIdle()
@@ -450,15 +469,15 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `Try it on each of 4_7's cards opens what the card is about, and the two without a place have none`() {
-        val cards = RELEASES.first().cards
+    fun `Try it on each of 4_7_1's and 4_7's cards opens what the card is about, and those without a place have none`() {
+        val cards = RELEASES.take(2).flatMap { it.cards }
         var card by mutableStateOf(cards.first())
         lateinit var nav: Navigator
         compose.setContent {
             key(card) {
                 Shell(playing = "Music/Made up/Made-up Wren.mp3") {
                     nav = LocalNavigator.current
-                    WhatsNewSheet(listOf(Release(27, "4.7", listOf(card)))) {}
+                    WhatsNewSheet(listOf(Release(28, "4.7.1", listOf(card)))) {}
                 }
             }
         }
@@ -471,7 +490,7 @@ class WhatsNewTest {
             compose.waitForIdle()
             nav.state.views.singleOrNull() ?: nav.opened.page
         }
-        assertEquals(listOf(Page.Huddle(), Page.Huddle(), Page.Huddle(), FullScreen.Player, null, null), opened)
+        assertEquals(listOf(FullScreen.Player, null, null, Page.Huddle(), Page.Huddle(), Page.Huddle(), FullScreen.Player, null, null), opened)
     }
 
     @Test
