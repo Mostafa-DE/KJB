@@ -436,6 +436,7 @@ class PlaybackServiceTest {
             // Those that came and went again count too.
             var most = 0
             scope.launch(Dispatchers.Unconfined) { core.book.collect { most = maxOf(most, suggested.size) } }
+            player.play()
             waitFor("suggestions' answer") { answers.get() > 0 }
             playsOn()
             assertEquals(0, most)
@@ -459,6 +460,7 @@ class PlaybackServiceTest {
         val answers = answers()
         player.play()
         waitFor("suggestions' answer") { answers.get() > 0 }
+        assertEquals("answered while the song left on plays", two.path, queue.current!!.song.path)
         playsOn()
         assertEquals(listOf(one.path, two.path), queue.items.map { it.song.path })
     }
@@ -474,6 +476,7 @@ class PlaybackServiceTest {
         pass(500)
         player.play()
         waitFor("suggestions' answer") { answers.get() > 0 }
+        assertEquals("answered while the song left on plays", songs[2].path, queue.current!!.song.path)
         playsOn()
         assertEquals(listOf(2, 0, 1).map { songs[it].path }, queue.items.map { it.song.path })
     }
