@@ -3,6 +3,7 @@ package app.lyrify.books
 import android.os.Looper
 import androidx.media3.common.PlaybackException
 import app.lyrify.audio.FadeRig
+import app.lyrify.backup.RestorePlan
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -680,6 +681,44 @@ class BookSessionTest {
     }
 
     @Test
+    fun `a book whose only file is taken out of the queue stays where it was heard to once music plays`() = runTest {
+        for (crossfade in listOf(0, 6)) for (plays in listOf(false, true)) {
+            val run = Wired(this, InMemory(), listOf(orchard), positionMs = 300_000, crossfade = crossfade, book = single)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(5_000)
+            run.engine.setPlayWhenReady(plays)
+            run.rig.run(100)
+            run.core.change { queues -> queues.current!!.let { queues.remove(it.id, it.items[0].uid)!!.book } }
+            run.rig.run(100)
+            run.core.change { it.play(listOf(music.ref), 0, QueueSource(SourceKind.FOLDER, "music", "Harbour Glass"), run.core.now()).book }
+            run.rig.run(100)
+            val place = run.store.state.value.placeOf(single)
+            assertTrue("crossfade $crossfade, plays: $plays, kept $place", place.positionMs in 303_500..306_000)
+        }
+    }
+
+    @Test
+    fun `a book a restore puts on after the file of another book was taken out stays at its kept place until it is heard`() = runTest {
+        // Music played before the book there, so none of its songs has the uid of the file taken out.
+        val backup = QueueBook().play(listOf(music.ref), 0, QueueSource(SourceKind.FOLDER, "music", "Harbour Glass"), now = 1).book.play(parts.map(Song::ref), 2, bookSource(book), now = 2).book
+        for (crossfade in listOf(0, 6)) {
+            val run = Wired(this, InMemory(BookState().withPlace(book, BookPlace(1, 300_000), now = 1)), listOf(orchard), positionMs = 300_000, crossfade = crossfade, book = single)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(5_000)
+            run.engine.setPlayWhenReady(false)
+            run.rig.run(100)
+            run.core.change { queues -> queues.current!!.let { queues.remove(it.id, it.items[0].uid)!!.book } }
+            run.rig.run(100)
+            assertEquals("crossfade $crossfade", emptyList<Long>(), run.engine.loaded)
+            run.core.change { RestorePlan.mergeQueues(it, backup) }
+            run.rig.run(100)
+            assertEquals("crossfade $crossfade", Triple(2, 0L, false), run.stands)
+            run.close()
+            assertEquals("crossfade $crossfade", BookPlace(1, 300_000), run.store.state.value.placeOf(book))
+        }
+    }
+
+    @Test
     fun `the part left by Next is kept where it was last heard, the one picked only when the player falls silent to load it`() = runTest {
         for ((crossfade, now) in listOf(0 to 1, 6 to 2)) {
             val run = Wired(this, InMemory(), index = 1, positionMs = 300_000, crossfade = crossfade)
@@ -698,7 +737,7 @@ class BookSessionTest {
 
     @Test
     fun `a part heard as music is kept once its folder is a book again, one before the library is read is not`() = runTest {
-        for (crossfade in listOf(0, 6)) for ((read, positions) in listOf(asMusic to 3_500L..6_000L, null to 0L..0L)) {
+        for (crossfade in listOf(0, 6)) for ((read, positions) in listOf(asMusic to 3_500L..6_000L, null to 0L..0L)) for (tapped in listOf(false, true)) {
             val run = Wired(this, InMemory(), positionMs = 595_000, crossfade = crossfade)
             run.engine.setPlayWhenReady(true)
             run.rig.run(1_000)
@@ -709,9 +748,12 @@ class BookSessionTest {
             run.rig.run(100)
             run.known = library
             run.rig.run(100)
-            run.close()
+            if (tapped) {
+                run.core.change { it.play(listOf(music.ref), 0, QueueSource(SourceKind.FOLDER, "music", "Harbour Glass"), run.core.now()).book }
+                run.rig.run(100)
+            } else run.close()
             val place = run.store.state.value.placeOf(book)
-            assertTrue("crossfade $crossfade, read: ${read != null}, kept $place", place.partIndex == 1 && place.positionMs in positions)
+            assertTrue("crossfade $crossfade, read: ${read != null}, music tapped: $tapped, kept $place", place.partIndex == 1 && place.positionMs in positions)
         }
     }
 

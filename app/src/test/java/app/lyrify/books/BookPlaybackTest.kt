@@ -2768,7 +2768,7 @@ class BookPlaybackTest {
     }
 
     @Test
-    fun `a part taken out of the queue leaves the book at the part after it, also for music from another app or once KJB is killed`() = runTest {
+    fun `a part taken out as it plays leaves the book at the part after it, one taken out while paused where it was heard to, for music or once KJB is killed`() = runTest {
         for (plays in listOf(false, true)) {
             val run = Late(this, keptAt(1, 300_000), fails = false)
             run.goOn()
