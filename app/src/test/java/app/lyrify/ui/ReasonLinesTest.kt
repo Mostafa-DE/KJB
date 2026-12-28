@@ -218,8 +218,8 @@ class ReasonLinesTest {
         assertEquals(what, expected, now())
     }
 
-    /** A second for whatever still runs. */
-    private fun settle() = repeat(50) {
+    /** A second for whatever still runs; three looks with the app stopped, as Compose then waits 2 seconds in each for a screen. */
+    private fun settle() = repeat(if (compose.activityRule.scenario.state == Lifecycle.State.CREATED) 3 else 50) {
         Thread.sleep(20)
         shadowOf(Looper.getMainLooper()).idle()
         compose.waitForIdle()
