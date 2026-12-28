@@ -305,8 +305,8 @@ fun bookSpeeds(core: PlayerCore, library: StateFlow<LibraryState>, store: BookSt
  * place, unless the person picked the part, the kept place's part was taken out of the queue or, till the queue's end, the
  * queue has the parts in another order ([playedOut]). A part the player skipped to by itself, or came to after a song, is
  * kept only once it is heard ([unheard]), and the part it left is kept where it was last heard; the part after one taken
- * out of the queue is kept at once. A folder marked as a book again, or no more, is followed as the [library] changes. A
- * place the player went to inside a part is the queue's too at once ([savePlace]). Main thread.
+ * out of the queue is kept at the next save, heard or not. A folder marked as a book again, or no more, is followed as
+ * the [library] changes. A place the player went to inside a part is the queue's too at once ([savePlace]). Main thread.
  */
 class BookDriver(
     private val port: ExtrasPort,
@@ -330,7 +330,7 @@ class BookDriver(
     /** Whether the book's own sound came since its place was last kept, also while its folder was marked "Not a book". */
     private var listenedTo = false
 
-    /** Whether the player came to the part by itself, not from the end of the one before, and it was not heard since: its place never replaces the kept one ([keep]). Never set for music once the library and `books.json` are read. */
+    /** Whether the player came to the part by itself, not from the end of the one before nor after a part taken out of the queue, and it was not heard since: its place never replaces the kept one ([keep]). Never set for music once the library and `books.json` are read. */
     private var unheard = false
 
     /** Whether the part playing started as music and its book was found later: left unheard, it replaces no kept place. */
@@ -383,9 +383,9 @@ class BookDriver(
      * A song started. Music or another book after a book keeps that book where it was last seen, or at its next part
      * when its part played to its end. A part that followed the one before by itself is kept at once, one the player
      * skipped to only once it is heard, the one before it where it was last heard, but the one after a part taken out of
-     * the queue at once. Music counts as heard once the library and `books.json` are read. A jump in the book (Continue, a
-     * chapter) is kept at the next save, never at once, as the player may not stand at its place yet. After a song of its
-     * own queue the book goes on from its kept place, or with the part after the song, when the kept place's part was taken
+     * the queue at the next save. Music counts as heard once the library and `books.json` are read. A jump in the book
+     * (Continue, a chapter) is kept at the next save, never at once, as the player may not stand at its place yet. After a
+     * song of its own queue the book goes on from its kept place, or with the part after the song, when the kept place's part was taken
      * out of the queue, or the part before the song played to its end and the queue has another order ([playedOut]).
      */
     fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
@@ -419,16 +419,16 @@ class BookDriver(
         val kept = now?.let { store.state.value.placeOf(it.book).partIndex } ?: 0
         // Asked of the queue, as the player still holds a part taken out of it here.
         val queued = start?.queue?.items.orEmpty()
-        val keptOut = afterSong && !unread && queued.none { it.song.path == now.book.parts[kept].path }
+        val keptOut = afterSong && queued.none { it.song.path == now.book.parts[kept].path }
         // A part before the song is where the player waits when the queue's last song was taken out, which is still loaded here.
         val playsOn = keptOut || afterSong && playedOut?.let { it.place == entry?.place && it.finished == entry.finished } == true &&
             port.loaded.indexOf(before) < port.index && kept != now.partIndex
         // The part the book was in was taken out, just now or before the song: the book is at this one after it.
         val takenOut = keptOut && now.partIndex > kept ||
-            !natural && left != null && left.book.id == now?.book?.id && start?.picked == false && queued.none { it.uid == before }
+            !natural && left != null && left.book.id == now?.book?.id && queued.none { it.uid == before }
         unheard = (now != null || library.value !is LibraryState.Ready || !store.readable) && !takenOut &&
             (wentOn || left != null && start?.picked != true && !(natural && left.book.id == now?.book?.id))
-        if (unheard || takenOut || now == null || left?.book?.id != now.book.id) listenedTo = false
+        if (unheard || now == null || left?.book?.id != now.book.id) listenedTo = false
         foundLate = false
         if (afterSong && !playsOn && returnedTo != store.state.value.placeOf(now.book)) {
             waiting = unread
@@ -437,7 +437,7 @@ class BookDriver(
             if (atKept(now)) return
             toKept(now.book)
             returnedTo = store.state.value.placeOf(now.book)
-        } else if (takenOut || natural && !lap) {
+        } else if (natural && !lap) {
             keep()
         }
     }
