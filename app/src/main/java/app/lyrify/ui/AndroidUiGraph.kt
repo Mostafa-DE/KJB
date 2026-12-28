@@ -55,7 +55,7 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
-import app.lyrify.player.Suggested
+import app.lyrify.player.QueueItem
 import app.lyrify.player.Undo
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
@@ -175,7 +175,7 @@ class AndroidUiGraph(
         }
 
         @Composable
-        override fun WhySheet(song: Song, after: Song?, by: Suggested?, onDismiss: () -> Unit, onHold: (never: Boolean) -> Unit) = app.lyrify.ui.WhySheet(song, after, by, onDismiss, onHold = onHold)
+        override fun WhySheet(song: Song, why: String?, queue: Queue?, item: QueueItem?, onDismiss: () -> Unit, onHold: (never: Boolean) -> Unit) = app.lyrify.ui.WhySheet(song, why, queue, item, onDismiss, onHold = onHold)
 
         override suspend fun hold(toasts: ToastState, song: SongRef, never: Boolean, taken: Undo?) = toasts.hold(context, SuggestionsGraph.suggestions(context), song, never, taken)
 
@@ -241,7 +241,7 @@ class AndroidUiGraph(
     override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = app.lyrify.ui.QuoteSheet(quote, onDismiss)
 
     @Composable
-    override fun rememberReason(song: Song, after: Song?): String? = app.lyrify.ui.rememberReason(song, after)
+    override fun rememberReason(queue: Queue, item: QueueItem): String? = app.lyrify.ui.rememberReason(queue, item)
 
     @Composable
     override fun SmartShuffleCard() = app.lyrify.ui.SmartShuffleCard()

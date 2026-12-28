@@ -280,6 +280,18 @@ class MoodTest {
     }
 
     @Test
+    fun `a pick is like the songs kept when they brought it together and none alone, and says nothing when no song did`() {
+        val ctx = context()
+        // Three songs kept as much as each other, the first song long left behind.
+        val kept = MoodSession.start(seed.path).copy(exemplars = arabic.take(3).associate { it.path to 1.0 }, anchor = 0.0)
+        assertEquals(MoodReason(ReasonKind.KEPT_SONGS, null), moodPicks(kept, ctx, listOf(seed), 1, Random(1), firstSlot = 0)[0].reason)
+        // Like nothing the session knows: the time of day and a little liking brought it.
+        val lost = MoodSession.start(seed.path).copy(anchor = 0.0, exemplars = mapOf(seed.path to 1.0))
+        val unlike = MoodContext(library, ctx.likeness, ctx.taste, emptySet(), now, amman, sound = Similarity { _, _ -> 0.0 })
+        assertEquals(MoodReason(ReasonKind.NONE, null), moodPicks(lost.copy(soundFirst = true), unlike, listOf(seed), 1, Random(1), firstSlot = 0)[0].reason)
+    }
+
+    @Test
     fun `Change it up starts again from a song unlike the one it left`() {
         val ctx = context()
         val stuck = listOf(folk[4], folk[8], folk[12]).fold(MoodSession.start(seed.path)) { s, song -> s.after(MoodEvent.Played(song.path, Heard.EARLY_SKIP)) }

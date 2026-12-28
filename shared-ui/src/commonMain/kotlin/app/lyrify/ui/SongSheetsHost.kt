@@ -186,15 +186,15 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onLeft: () -> Unit = {}, o
                     }
                 }
             }
-            // A queue's suggestion is asked after the song before it, as its row's reason is.
             is OpenSheet.Why -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 val book by connection.book.collectAsStateWithLifecycle()
                 val inQueue = queued(step.place, book)
                 tools?.WhySheet(
                     song,
-                    after = inQueue?.let { (queue, index) -> queue.items.getOrNull(index - 1) }?.let { songOf(it.song) },
-                    by = inQueue?.let { (queue, index) -> queue.items[index].suggested },
+                    why = (step.place as? SheetPlace.Suggestion)?.why,
+                    queue = inQueue?.first,
+                    item = inQueue?.let { (queue, index) -> queue.items[index] },
                     onDismiss = sheets::close,
                 ) { never ->
                     hold(step.song, never, step.place)

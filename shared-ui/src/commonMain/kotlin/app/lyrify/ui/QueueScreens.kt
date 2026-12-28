@@ -821,9 +821,7 @@ private fun QueueSongRow(
 ) {
     val graph = LocalUiGraph.current
     val song = library?.resolver?.find(item.song)
-    // A suggestion's reason, after the song before it (Often follows ...).
-    val before = queue.items.getOrNull(index - 1)?.let { library?.resolver?.find(it.song) }
-    val found = song?.takeIf { item.suggested != null && graph.features.suggestions }?.let { graph.rememberReason(it, before) }
+    val found = if (song != null && item.suggested != null && graph.features.suggestions) graph.rememberReason(queue, item) else null
     // A row keeps its height while a song is held: grown as its reason comes, it would move the held one off the finger.
     var kept by remember { mutableStateOf(found) }
     if (!reorder.holding) kept = found

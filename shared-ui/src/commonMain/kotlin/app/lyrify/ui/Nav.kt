@@ -411,9 +411,13 @@ sealed interface SheetPlace {
     @Serializable @SerialName("queue")
     data class Queue(val id: String, val uid: Long) : SheetPlace
 
-    /** A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons. */
+    /**
+     * A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons.
+     * [why]: the reason its row had, as the suggestions keep it, so the row and Why this? say the same; null when nothing
+     * stood out.
+     */
     @Serializable @SerialName("suggestion")
-    data object Suggestion : SheetPlace
+    data class Suggestion(val why: String? = null) : SheetPlace
 }
 
 // The sheets a page opens
@@ -425,9 +429,9 @@ sealed interface OpenSheet {
     @Serializable @SerialName("song")
     data class Menu(val song: SongRef, val place: SheetPlace = SheetPlace.List) : OpenSheet
 
-    /** Why this? for a suggested song (SG1), from the song sheet at [place]: a queue's song is asked after the song before it. */
+    /** Why this? for a suggested song (SG1), from the song sheet at [place]. */
     @Serializable @SerialName("why")
-    data class Why(val song: SongRef, val place: SheetPlace = SheetPlace.Suggestion) : OpenSheet
+    data class Why(val song: SongRef, val place: SheetPlace = SheetPlace.Suggestion()) : OpenSheet
 
     /** Add to, for [songs] from [source]; [name] is where a new queue's name starts. */
     @Serializable @SerialName("addTo")

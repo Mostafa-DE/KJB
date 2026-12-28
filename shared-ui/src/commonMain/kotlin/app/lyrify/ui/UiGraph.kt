@@ -40,7 +40,7 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
-import app.lyrify.player.Suggested
+import app.lyrify.player.QueueItem
 import app.lyrify.player.Undo
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
@@ -227,12 +227,12 @@ interface UiGraph {
     fun QuoteSheet(quote: Quote, onDismiss: () -> Unit)
 
     /**
-     * A queue's suggestions (QueueScreens.kt), asked only while [UiFeatures.suggestions] is on: why [song] is suggested
-     * [after] another, null while it is worked out or with reasons off, and the cards of Smart shuffle and Autoplay.
+     * A queue's suggestions (QueueScreens.kt), asked only while [UiFeatures.suggestions] is on: why [item] came into
+     * [queue], null while it is read, when nothing stood out or with reasons off, and the cards of Smart shuffle and Autoplay.
      * Slots (u-plan.md 8.1's Slots rule): Android's are SuggestionSheets.kt's, which stays in :app with the suggestions.
      */
     @Composable
-    fun rememberReason(song: Song, after: Song?): String?
+    fun rememberReason(queue: Queue, item: QueueItem): String?
 
     @Composable
     fun SmartShuffleCard()
@@ -510,9 +510,9 @@ interface SongTools {
     @Composable
     fun CutEditorFor(song: Song, onSaved: (Toast) -> Unit, onClose: () -> Unit)
 
-    /** Why this? for [song], [after] another and put in its queue [by]; [onHold] with Not now or Never. */
+    /** Why this? for [song], from a list of suggestions ([why]: [SheetPlace.Suggestion.why]) or as [item] of [queue]; [onHold] with Not now or Never. */
     @Composable
-    fun WhySheet(song: Song, after: Song?, by: Suggested?, onDismiss: () -> Unit, onHold: (never: Boolean) -> Unit)
+    fun WhySheet(song: Song, why: String?, queue: Queue?, item: QueueItem?, onDismiss: () -> Unit, onHold: (never: Boolean) -> Unit)
 
     /** Not now or [never] on [song], said in [toasts] with an Undo that takes back [taken] too (the song taken out of its queue). */
     suspend fun hold(toasts: ToastState, song: SongRef, never: Boolean, taken: Undo?)

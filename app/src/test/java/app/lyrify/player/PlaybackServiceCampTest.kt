@@ -9,6 +9,7 @@ import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampLink
 import app.lyrify.huddle.CampMember
@@ -35,8 +36,17 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
+import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlayEnd
+import app.lyrify.stats.PlayEnded
 import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayEvents
+import app.lyrify.stats.StartedBy
+import app.lyrify.suggestions.Bucket
+import app.lyrify.suggestions.Reason
+import app.lyrify.suggestions.Taste
+import app.lyrify.suggestions.playValue
+import app.lyrify.suggestions.reasonNow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -69,6 +79,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.time.Duration
+import java.time.ZoneId
+import java.util.Collections
 import kotlin.math.sin
 
 /**
@@ -86,6 +98,9 @@ class PlaybackServiceCampTest {
     private val putBack = mutableListOf<() -> Unit>()
     private var movedAt = System.nanoTime()
     private val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.CAMP_LEVEL)
+
+    /** What the Camp posts, as it is sent, once a test asks for it. */
+    private var sent: MutableList<String>? = null
 
     private lateinit var ferry: Song
     private lateinit var tin: Song
@@ -113,7 +128,10 @@ class PlaybackServiceCampTest {
         val real = link.get(camp) as CampLink
         val ahead = System.currentTimeMillis() - SystemClock.elapsedRealtime()
         link.set(camp, object : CampLink by real {
-            override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer = PostAnswer.POSTED
+            override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer {
+                sent?.add(Messages.encode(make("m-${System.nanoTime()}", System.currentTimeMillis())).decodeToString())
+                return PostAnswer.POSTED
+            }
 
             override fun hold(): Job = Job()
 
@@ -258,6 +276,20 @@ class PlaybackServiceCampTest {
     }
 
     @Test
+    fun `a suggestion the person placed goes on in their Camp as any song, and its mark is in no message`() {
+        plays(ferry, at = 0)
+        core.change { book -> book.suggest(book.currentId!!, listOf(book.current!!.items.single().uid to tin.ref), Suggested.SMART_SHUFFLE).let { it.addTo(it.currentId!!, listOf(tin.ref))!!.book } }
+        assertTrue(core.book.value.current!!.items.last().placed)
+        val messages = Collections.synchronizedList(mutableListOf<String>()).also { sent = it }
+        hosts()
+        waitUntil("the song is the Camp's next") { camp.view.value.state?.next?.any { it.song.title == tin.title } == true }
+        waitUntil("Kit is asked") { messages.isNotEmpty() }
+        val state = Messages.encode(camp.view.value.state!!).decodeToString()
+        assertTrue(state, tin.title in state)
+        assertEquals(emptyList<String>(), (messages + state).filter { "placed" in it || Suggested.SMART_SHUFFLE.name in it })
+    }
+
+    @Test
     fun `a song the Camp played before is heard here when its host adds it again once the Camp ran out`() {
         hosts()
         waitUntil("the Camp ran out") { camp.ranOutAt() }
@@ -336,6 +368,80 @@ class PlaybackServiceCampTest {
         assertEquals("none over yet: $told", 0, told.count { it is PlayEvent.Ended })
         assertTrue("heard as one play: $told", told.any { it is PlayEvent.Position && it.playId == (started.lastOrNull() ?: play).playId && it.playing })
         return started
+    }
+
+    /** The plays the player begins from here on, as the log hears them. */
+    private fun starts(): List<PlayEvent.Started> {
+        val started = mutableListOf<PlayEvent.Started>()
+        val tracker = PlaybackService::class.java.getDeclaredField("tracker").apply { isAccessible = true }.get(service.get())
+        PlayTracker::class.java.getDeclaredField("events").apply { isAccessible = true }.let { events ->
+            val counter = events.get(tracker) as PlayEvents
+            events.set(tracker, PlayEvents { event -> (event as? PlayEvent.Started)?.let(started::add); counter.onEvent(event) })
+        }
+        return started
+    }
+
+    /** The last of [started] once it is [song] in a queue of [source], heard to its end on nine days: what one says of the song, and what Why this? says of the nine. */
+    private fun nine(started: List<PlayEvent.Started>, song: Song, source: SourceKind): Pair<Double, Reason?> {
+        waitUntil("${song.title} plays from $source") { started.lastOrNull()?.let { it.song.path == song.path && it.start?.source == source } == true }
+        val start = started.last().start
+        assertEquals("as the log keeps it", StartedBy.PICKED, start?.by)
+        val now = 1_795_338_000_000 // 22 November 2026
+        val plays = List(9) { LoggedPlay(song.ref, now - (12 - it) * 86_400_000L, song.durationMs, true, start, 180, PlayEnded(PlayEnd.FINISHED, song.durationMs)) }
+        val library = (LibraryGraph.repository(app).state.value as LibraryState.Ready).library
+        val zone = ZoneId.of("Asia/Amman")
+        return playValue(plays.first(), song.durationMs) to reasonNow(library.song(song.path)!!, Bucket.FAMILIAR, Taste.of(plays, library, emptyMap(), now, zone), library, zone)
+    }
+
+    private fun assertPicked(of: Pair<Double, Reason?>) {
+        assertEquals(2.0, of.first, 1e-9)
+        assertTrue("${of.second}", (of.second as? Reason.Picked)?.times == 9)
+    }
+
+    private fun assertHeard(of: Pair<Double, Reason?>) {
+        assertEquals(1.0, of.first, 1e-9)
+        assertTrue("${of.second}", (of.second as? Reason.Played)?.times == 9)
+    }
+
+    @Test
+    fun `a tap outside the Camp's queue is a pick, in a friend's list and on this phone's own`() {
+        val started = starts()
+        core.switch { it.play(listOf(ferry.ref, tin.ref), 1, QueueSource(SourceKind.SONGS, "songs", ""), core.now()) }
+        assertPicked(nine(started, tin, SourceKind.SONGS))
+        core.switch { it.playAlong(ferry.ref, 0, QueueSource(SourceKind.HUDDLE, "friend:f-kit", "Kit"), core.now()) }
+        assertPicked(nine(started, ferry, SourceKind.HUDDLE))
+    }
+
+    @Test
+    fun `a host's own tap in the Camp's queue counts as a song heard`() {
+        plays(ferry, tin, at = 0)
+        waitUntil("the ferry plays") { engine.loaded.size == 2 && playing() == ferry.path && engine.isPlaying }
+        val started = starts()
+        hosts()
+        val row = camp.queue().single { (entry) -> entry.card.title == tin.title }.first
+        assertTrue(asked("the tap goes") { camp.pick(row.id) })
+        assertHeard(nine(started, tin, SourceKind.CAMP))
+    }
+
+    @Test
+    fun `the songs a phone puts on by following a friend's Camp count as heard`() {
+        hosts()
+        asked("the Camp's next song") { camp.control(CampAction.NEXT) }
+        waitUntil("the tin roof is the Camp's song") { camp.view.value.state?.song?.title == tin.title }
+        val (card, hash) = camp.view.value.state!!.let { it.song to it.hash }
+        asked("the own Camp is over") { camp.leave() }
+        waitUntil("it lets the player go") { !CampPart.following.value }
+        plays(ferry, at = 0)
+        engine.setPlayWhenReady(true)
+        waitUntil("the ferry plays") { engine.loaded.size == 1 && playing() == ferry.path && engine.isPlaying }
+        val started = starts()
+        allClockReads()
+        val began = System.currentTimeMillis()
+        asked("Kit's invite comes") { camp.received(kit, Message.CampSignal("i-follow", began, "c-follow", CampSignalType.INVITE, song = card, startedAt = began, join = CampJoin.FREE)) }
+        assertTrue(asked("joined") { camp.join("c-follow") })
+        asked("Kit's state comes") { camp.received(kit, Message.CampState("s-follow", began, "c-follow", 1, began, 0, true, card, hash, autoSend = false, members = listOf(CampMember("Wren", CampMemberState.LISTENING, "s-wren")))) }
+        assertHeard(nine(started, tin, SourceKind.CAMP))
+        assertEquals(CampPhase.LISTENING, camp.view.value.phase)
     }
 
     @Test

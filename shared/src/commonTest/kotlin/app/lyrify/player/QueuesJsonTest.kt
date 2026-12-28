@@ -119,6 +119,19 @@ class QueuesJsonTest {
     }
 
     @Test
+    fun `a suggestion the user placed is stored with a mark only it has and a KJB that does not know the mark keeps its song`() {
+        val book = book().let { it.suggest(it.currentId!!, listOf(it.current!!.items.last().uid to song("Glass Steps"), it.current!!.items.last().uid to song("Copper Moon")), Suggested.AUTOPLAY) }
+        val placed = book.addTo(book.currentId!!, listOf(song("Copper Moon")))!!.book
+        val before = QueuesJson.encode(book)
+        val text = QueuesJson.encode(placed)
+        assertFalse("placed" in before)
+        val item = "\"path\":\"/storage/emulated/0/Music/Copper Moon.flac\",\"suggested\":\"AUTOPLAY\""
+        assertEquals(before.replace(item, "$item,\"placed\":true"), text)
+        assertEquals(placed.copy(jumps = 0), QueuesJson.decode(text))
+        assertEquals(book.copy(jumps = 0), QueuesJson.decode(text.replace("\"placed\"", "\"a later KJB's\"")))
+    }
+
+    @Test
     fun `a queue keeping a mood reads back with its seed and its mood's songs`() {
         val book = book().moodOn()
         val queue = book.current!!

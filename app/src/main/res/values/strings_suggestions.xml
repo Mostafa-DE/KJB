@@ -14,33 +14,23 @@
     <string name="suggest_reason_not_since">Not played since %1$s</string>
     <string name="suggest_reason_follows">Often follows %1$s</string>
     <string name="suggest_reason_together">You often play the two together</string>
+    <string name="suggest_reason_played_together">You played the two together</string>
     <string name="suggest_reason_new_from">New from %1$s, who you play a lot</string>
+    <string name="suggest_reason_more_from">More from %1$s, who you play a lot</string>
+    <string name="suggest_reason_genre">%1$s, which you play a lot</string>
+    <string name="suggest_reason_queue">More %1$s, like your queue</string>
+    <string name="suggest_reason_led">More %1$s, like %2$s</string>
     <string name="suggest_reason_like_artist">Like %1$s, who you play a lot</string>
     <plurals name="suggest_reason_friends">
         <item quantity="one">A friend loves this</item>
         <item quantity="other">%d friends love this</item>
     </plurals>
-    <string name="suggest_reason_friends_week">Popular with your friends this week</string>
     <string name="suggest_reason_heard_to_end">You hear it to the end every time</string>
     <string name="suggest_reason_favourite">One of your favourites</string>
-    <string name="suggest_reason_added_new">Added in %1$s, not played yet</string>
-    <plurals name="suggest_reason_added">
-        <item quantity="one">Added in %2$s, played once</item>
-        <item quantity="other">Added in %2$s, played %1$d times</item>
-    </plurals>
-    <string name="suggest_reason_not_played">Not played yet</string>
-    <plurals name="suggest_reason_played_times">
-        <item quantity="one">Played once</item>
-        <item quantity="other">Played %d times</item>
-    </plurals>
     <string name="suggest_reason_same_artist">Same artist</string>
     <string name="suggest_reason_same_album">Same artist, same album</string>
     <string name="suggest_reason_genre_years">%1$s, from the same years</string>
     <string name="suggest_reason_same_years">From the same years</string>
-    <plurals name="suggest_reason_skipped">
-        <item quantity="one">You skipped it once, on %2$s</item>
-        <item quantity="other">You skipped it %1$d times, last on %2$s</item>
-    </plurals>
 
     <!-- The player and Up next. -->
     <string name="suggest_autoplay">Autoplay</string>
@@ -60,6 +50,7 @@
     <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
     <string name="suggest_mood_kept">Because you kept %1$s</string>
     <string name="suggest_mood_started">Because you started with %1$s</string>
+    <string name="suggest_mood_kept_songs">Like the songs you kept</string>
     <string name="suggest_mood_explore">Something a little different</string>
     <string name="suggest_mood_changed">Trying a different feel</string>
     <string name="suggest_mood_first">More like the first song</string>
@@ -71,8 +62,10 @@
 
     <!-- Why this? -->
     <string name="suggest_why_from">%1$s, from %2$s</string>
-    <string name="suggest_why_counted">What counted</string>
-    <string name="suggest_why_nothing">Nothing to say about this song yet.</string>
+    <string name="suggest_why_counted">What counted most</string>
+    <string name="suggest_why_nothing">KJB has no clear reason to show for this one.</string>
+    <string name="suggest_why_rests">You skipped it, so it rests until %1$s.</string>
+    <string name="suggest_why_left_out">You skipped it on a few days, so it is left out until you play it through.</string>
     <string name="suggest_mix_now">Your mix right now</string>
     <string name="suggest_mix_familiar">Mostly songs you love, a few rediscoveries, rarely a new one.</string>
     <string name="suggest_mix_mix">Mostly songs you love, some rediscoveries, a few new ones.</string>
@@ -161,7 +154,7 @@
     <string name="set_smart_shuffle">Smart shuffle</string>
     <string name="set_smart_shuffle_detail">Tap Shuffle twice in the player</string>
     <string name="set_adventure_detail">Where your mix starts</string>
-    <string name="set_reasons_detail">A line under each suggestion</string>
+    <string name="set_reasons_detail">Shown when one thing stood out</string>
     <string name="set_weekly_detail">A new mix of 30 songs each week</string>
     <string name="set_weekly_notify_detail">One quiet notification on the mix day</string>
     <plurals name="set_sound_progress">

@@ -80,10 +80,13 @@ sealed interface MoodEvent {
     data class Never(val path: String) : MoodEvent
 }
 
-/** Why the mood picked a song: like a song kept, like the song it started from, a little different, or a new start. */
-enum class ReasonKind { KEPT, STARTED, EXPLORE, CHANGED }
+/**
+ * Why the mood picked a song: like a song kept, like the song it started from, like the songs kept together, a little
+ * different, or a new start; [NONE] when nothing stood out.
+ */
+enum class ReasonKind { KEPT, STARTED, KEPT_SONGS, EXPLORE, CHANGED, NONE }
 
-/** Why a song came: [kind], and the song it is like ([path]; none for an exploration). */
+/** Why a song came: [kind], and the song it is like ([path]; only for one it names). */
 data class MoodReason(val kind: ReasonKind, val path: String?)
 
 /** A song the mood offers, the [chance] it had in its draw, whether it explores, [reason], and the similarity it came from ([sim]). */
@@ -253,10 +256,10 @@ class MoodContext(val library: Library, val likeness: Likeness, val taste: Taste
     }
 }
 
-/** The songs a session may offer: the library's music, none banned, played, to avoid, the seed or skipped a lot. */
+/** The songs a session may offer: the library's music, none banned, played, to avoid, the seed or [heldBySkips]. */
 private fun candidates(session: MoodSession, context: MoodContext): List<Song> = context.library.songs.filter { song ->
     song.path != session.seed && song.path !in session.banned && song.path !in context.avoid && song.path !in session.played &&
-        music(context.library, song) && !skippedALot(context.taste.songs[song.path])
+        music(context.library, song) && !heldBySkips(context.taste.songs[song.path], context.taste.now)
 }
 
 /**
@@ -266,23 +269,37 @@ private fun candidates(session: MoodSession, context: MoodContext): List<Song> =
  * songs and the session has not lost its way, a song of another known family is left out (an unknown genre stays in),
  * for either side.
  */
-fun moodScores(session: MoodSession, context: MoodContext, side: SimKind = SimKind.METADATA): List<Pair<Song, Double>> {
+fun moodScores(session: MoodSession, context: MoodContext, side: SimKind = SimKind.METADATA): List<Pair<Song, Double>> =
+    moodRanked(session, context, side).songs.map { it.song to it.score }
+
+/** The songs a session may offer, the best first, and the songs it knows ([known], by path) that each is like. */
+private class MoodRanking(val known: List<String>, val songs: List<MoodScored>)
+
+/** A song's [score]: what being like each of the songs known gave ([alike], in their order), and all that spoke for it ([pluses]). */
+private class MoodScored(val song: Song, val score: Double, val alike: DoubleArray, val pluses: Double)
+
+/** [moodScores] with what gave each song its score, for its reason. */
+private fun moodRanked(session: MoodSession, context: MoodContext, side: SimKind): MoodRanking {
     val library = context.library
     val alike = context.similarity(side)
     val seed = library.song(session.seed)
     val holds = seed != null && !session.chips && !session.changed && context.likeness.familySongs(seed) >= GENRE_POOL
     val exemplars = session.exemplars.mapNotNull { (path, weight) -> library.song(path)?.let { it to weight } }
     val total = exemplars.sumOf { it.second }
+    // The seed counts by its anchor too, also once it is no longer among the songs learned from.
+    val known = (exemplars.map { it.first } + listOfNotNull(seed)).distinctBy { it.path }
+    val shares = known.map { song -> (if (total > 0) FIT * (session.exemplars[song.path] ?: 0.0) / total else 0.0) + if (song.path == session.seed) session.anchor else 0.0 }
     val rejected = session.rejected.mapNotNull { (path, weight) -> library.song(path)?.let { it to weight } }
-    return candidates(session, context).mapNotNull { song ->
+    val songs = candidates(session, context).mapNotNull { song ->
         if (holds && context.likeness.genre(seed, song) == 0.0) return@mapNotNull null
         // Each from the song the session knows, so the graph walks from a dozen songs, never from every candidate.
-        val fit = if (total > 0) exemplars.sumOf { (other, weight) -> weight * alike.sim(other, song) } / total else 0.0
-        val anchor = seed?.let { session.anchor * alike.sim(it, song) } ?: 0.0
+        val gave = DoubleArray(known.size) { shares[it] * alike.sim(known[it], song) }
         val against = rejected.maxOfOrNull { (other, weight) -> weight * alike.sim(other, song) } ?: 0.0
         val lately = if (song.path in context.taste.recentPaths) LATELY else 0.0
-        song to FIT * fit + anchor + TASTE * context.liking(song) + HOUR * context.hour(song) - AGAINST * against - lately
-    }.sortedWith(compareByDescending<Pair<Song, Double>> { it.second }.thenBy { it.first.path })
+        val pluses = gave.sum() + TASTE * context.liking(song) + HOUR * context.hour(song)
+        MoodScored(song, pluses - AGAINST * against - lately, gave, pluses)
+    }
+    return MoodRanking(known.map { it.path }, songs.sortedWith(compareByDescending<MoodScored> { it.score }.thenBy { it.song.path }))
 }
 
 /**
@@ -294,26 +311,26 @@ fun moodScores(session: MoodSession, context: MoodContext, side: SimKind = SimKi
  */
 @Suppress("LongParameterList")
 fun moodPicks(session: MoodSession, context: MoodContext, before: List<Song>, count: Int, random: Random, firstSlot: Int): List<MoodPick> {
-    val rankings = SimKind.entries.associateWith { side -> lazy { moodScores(session, context, side) } }
+    val rankings = SimKind.entries.associateWith { side -> lazy { moodRanked(session, context, side) } }
     val songs = before.toMutableList()
     val used = HashSet<String>()
     val picks = ArrayList<MoodPick>()
     val sure = 1 + min(MAX_SURE, session.keeps * SURE_STEP)
     for (i in 0 until count) {
         val side = session.sideAt(firstSlot + i, context)
-        val ranked = rankings.getValue(side).value
+        val ranking = rankings.getValue(side).value
         val open = { song: Song -> song.path !in used && fits(song, songs, null, context.library) }
-        val band = ranked.drop(EXPLORE_FROM).take(EXPLORE_BAND).map { it.first }.filter(open)
+        val band = ranking.songs.drop(EXPLORE_FROM).take(EXPLORE_BAND).map { it.song }.filter(open)
         val pick = if (session.explores(firstSlot + i) && band.isNotEmpty()) {
             val weights = band.map { 1.0 / (1 + (context.taste.songs[it.path]?.counted ?: 0)) }
             val at = drawn(weights, random)
             MoodPick(band[at], weights[at] / weights.sum(), explore = true, MoodReason(ReasonKind.EXPLORE, null), side)
         } else {
-            val top = ranked.filter { open(it.first) }.take(DRAW_FROM).ifEmpty { break }
-            val best = top.first().second
-            val weights = top.map { exp(sure * SHARP * (it.second - best)) }
+            val top = ranking.songs.filter { open(it.song) }.take(DRAW_FROM).ifEmpty { break }
+            val best = top.first().score
+            val weights = top.map { exp(sure * SHARP * (it.score - best)) }
             val at = drawn(weights, random)
-            MoodPick(top[at].first, weights[at] / weights.sum(), explore = false, reasonOf(session, context, top[at].first, side), side)
+            MoodPick(top[at].song, weights[at] / weights.sum(), explore = false, reasonOf(session, ranking.known, top[at]), side)
         }
         picks += pick
         songs += pick.song
@@ -332,12 +349,20 @@ private fun drawn(weights: List<Double>, random: Random): Int {
     return weights.lastIndex
 }
 
-/** Why [song] fits [session]: a new start after Change it up, else the song it learns from that it is most like by weight, by [side]'s similarity. */
-private fun reasonOf(session: MoodSession, context: MoodContext, song: Song, side: SimKind): MoodReason {
+/**
+ * Why [picked] fits [session]: a new start after Change it up, else the one song [known] that gave it [CLEARLY] of its
+ * score, else the songs kept when they did together.
+ */
+private fun reasonOf(session: MoodSession, known: List<String>, picked: MoodScored): MoodReason {
     if (session.changed) return MoodReason(ReasonKind.CHANGED, session.seed)
-    val alike = context.similarity(side)
-    val best = session.exemplars.maxByOrNull { (path, weight) -> context.library.song(path)?.let { weight * alike.sim(it, song) } ?: 0.0 }?.key
-    return if (best == null || best == session.seed) MoodReason(ReasonKind.STARTED, session.seed) else MoodReason(ReasonKind.KEPT, best)
+    val half = picked.pluses * CLEARLY
+    val most = picked.alike.indices.maxByOrNull { picked.alike[it] }
+    return when {
+        most == null || picked.pluses <= 0 -> MoodReason(ReasonKind.NONE, null)
+        picked.alike[most] >= half -> MoodReason(if (known[most] == session.seed) ReasonKind.STARTED else ReasonKind.KEPT, known[most])
+        picked.alike.indices.sumOf { if (known[it] == session.seed) 0.0 else picked.alike[it] } >= half -> MoodReason(ReasonKind.KEPT_SONGS, null)
+        else -> MoodReason(ReasonKind.NONE, null)
+    }
 }
 
 /** The part of the day [hour] is in: 8 parts of 3 hours, from midnight. */

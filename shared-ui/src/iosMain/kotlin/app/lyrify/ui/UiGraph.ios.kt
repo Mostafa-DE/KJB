@@ -64,6 +64,7 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
+import app.lyrify.player.QueueItem
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
@@ -286,7 +287,7 @@ internal object IosUiGraph : UiGraph {
 
     /** Never asked, as [rememberWhyThis]. */
     @Composable
-    override fun rememberReason(song: Song, after: Song?): String? = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+    override fun rememberReason(queue: Queue, item: QueueItem): String? = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
 
     @Composable
     override fun SmartShuffleCard() = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")

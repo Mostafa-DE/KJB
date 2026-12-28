@@ -6,10 +6,13 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
+import app.lyrify.player.QueuesJson
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import app.lyrify.settings.Adventure
 import app.lyrify.settings.HeldSong
 import app.lyrify.settings.Settings
 import app.lyrify.sound.SoundPoint
@@ -26,6 +29,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -35,7 +43,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.random.Random
@@ -235,6 +246,153 @@ class SuggestionsTest {
         assertEquals(LocalDate.of(2026, 11, 22), weekly(other).weeklyNews { }?.made)
     }
 
+    // Why each song came, kept with its list
+
+    /** 4.7.0's own shape of a list's file. */
+    @Serializable
+    private data class OldMix(val day: String, val songs: List<OldPick>, val quiet: Boolean = false, val told: Boolean = false)
+
+    @Serializable
+    private data class OldPick(val path: String, val id: Long? = null, val bucket: Bucket)
+
+    private val oldJson = Json { ignoreUnknownKeys = true }
+
+    /** Every song but [these] played some more: what the taste would say of any song changes. */
+    private fun hearAllBut(these: Collection<Song>) {
+        log.plays += songs.indices.filter { songs[it] !in these }.flatMap { n -> List(3) { play(n, now - 3_600_000 + n * 1_000L + it) } }
+        now += 7_200_000
+    }
+
+    @Test
+    fun `For you and the weekly mix keep each song's reason as it was when the list was made, whatever else is played since`() = runBlocking {
+        val today = suggestions().forYou()
+        val week = weekly().weekly().made().picks
+        assertTrue(today.any { it.reason != null } && week.any { it.reason != null })
+        hearAllBut((today + week).map { it.song })
+        assertEquals(today.map { it.song.path to it.reason }, suggestions().forYou().map { it.song.path to it.reason })
+        assertEquals(week.map { it.song.path to it.reason }, weekly().weekly().made().picks.map { it.song.path to it.reason })
+    }
+
+    @Test
+    fun `a kept line stays as it was said, and goes the moment a play made it untrue, wherever it is read`() = runBlocking {
+        val then = now - 90 * day
+        log.plays += (41..42).flatMap { n -> List(3) { play(n, then - it * day) } } + listOf(43 to 3, 46 to 3, 47 to 12).flatMap { (n, times) -> List(times) { play(n, now - (it + 5) * day, by = StartedBy.AUTO) } }
+        log.plays.sortBy { it.startedAt }
+        val november = YearMonth.of(2026, 11).atDay(15).atStartOfDay(amman).toInstant().toEpochMilli()
+        val kept = mapOf(
+            1 to Reason.Picked(2, november), 2 to Reason.Played(2, november), 3 to Reason.Picked(2, november),
+            41 to Reason.NotSince(then), 42 to Reason.NotSince(then), 43 to Reason.HeardToEnd, 44 to Reason.NewFrom("Artist 8"), 45 to Reason.LikedGenre("Genre 0"),
+            46 to Reason.HeardToEnd, 47 to Reason.HeardToEnd,
+        )
+        val list = kept.entries.joinToString(",") { (n, why) -> """{"path":"${songs[n].path}","bucket":"FAMILIAR","why":${why.kept()}}""" }
+        File(folder.root, "for-you.json").writeText("""{"day":"2026-11-22","said":true,"songs":[$list]}""")
+        File(folder.root, "weekly-mix.json").writeText("""{"day":"2026-11-16","said":true,"songs":[$list]}""")
+        reasonsFile.writeText("""{"queues":[{"id":"a queue","songs":[${kept.entries.joinToString(",") { (n, why) -> """{"path":"${songs[n].path}","why":${why.kept()}}""" }}]}]}""")
+        val lists = listOf(suggestions(), weekly(), feeding())
+        suspend fun assertSaid(moment: String, said: Map<Int, Reason?>) {
+            val all = kept.keys.map { it to (if (it in said) said[it] else kept[it]) }
+            assertEquals("$moment, For you", all, lists[0].forYou().map { songs.indexOf(it.song) to it.reason })
+            assertEquals("$moment, the weekly mix", all, lists[1].weekly().made().picks.map { songs.indexOf(it.song) to it.reason })
+            assertEquals("$moment, the player of For you", all, kept.keys.map { it to lists[0].keptReason(weekly = false, songs[it].path) })
+            assertEquals("$moment, the player of the weekly mix", all, kept.keys.map { it to lists[1].keptReason(weekly = true, songs[it].path) })
+            assertEquals("$moment, Up next", all, kept.keys.map { it to lists[2].queueReason("a queue", songs[it].path) })
+        }
+        assertSaid("before", emptyMap())
+
+        // While it plays, the line still tells why it came on.
+        val going = play(41, now, by = StartedBy.SUGGESTED, end = null)
+        log.plays += going
+        now += 120_000
+        assertSaid("while song 41 plays", emptyMap())
+
+        val next = play(44, now, by = StartedBy.SUGGESTED, end = null)
+        log.plays += next
+        now += 5_000
+        assertSaid("while song 41 fades into song 44", emptyMap())
+        now += 120_000
+        assertSaid("while song 41 fades into song 44, the taste new", emptyMap())
+
+        log.plays -= setOf(going, next)
+        log.plays += listOf(going.copy(end = PlayEnded(PlayEnd.NEXT, 40_000)), next.copy(end = PlayEnded(PlayEnd.FINISHED, songs[44].durationMs)))
+        fun skip(n: Int) = play(n, now + n * 1_000L, end = PlayEnded(PlayEnd.NEXT, 3_000)).copy(counted = false, heardMs = 3_000)
+        log.plays += listOf(play(1, now), play(2, now + 1, by = StartedBy.SUGGESTED), play(3, now + 2, by = StartedBy.SUGGESTED), play(45, now + 4), skip(42), skip(43))
+        // Left after 40 s: no early skip, and one of 4 plays is not "every time", where one of 13 is.
+        log.plays += listOf(46, 47).map { play(it, now + it * 1_000L, end = PlayEnded(PlayEnd.NEXT, 40_000)) }
+        now += 50_000
+        val since = mapOf(41 to null, 43 to null, 46 to null)
+        assertSaid("once heard, the taste as before", since)
+        now += 120_000
+        assertSaid("once heard, the taste new", since)
+
+        log.plays += play(42, now, by = StartedBy.SUGGESTED, end = null)
+        now += 120_000
+        assertSaid("while song 42 plays, only skipped before", since)
+    }
+
+    @Test
+    fun `a song played once right after the date its line tells of is no longer said to be unplayed since, however much came later`() = runBlocking {
+        val then = now - 90 * day
+        // The newest of all from another app: such a play has no end, and none goes on.
+        val imported = LoggedPlay(songs[43].ref, now - 1, 0, true, imported = true)
+        log.plays += listOf(play(41, then), play(41, then + 1), play(42, then + 2), imported)
+        log.plays.sortBy { it.startedAt }
+        val list = mapOf(41 to then, 42 to then + 2, 43 to then).map { (n, at) -> """{"path":"${songs[n].path}","bucket":"REDISCOVER","why":${Reason.NotSince(at).kept()}}""" }
+        File(folder.root, "for-you.json").writeText("""{"day":"2026-11-22","said":true,"songs":$list}""")
+        assertEquals(listOf(null, Reason.NotSince(then + 2), null), suggestions().forYou().map { it.reason })
+    }
+
+    @Test
+    fun `a list 4_7_0 made gets its lines once and keeps them, and 4_7_0 opens a list made here`() = runBlocking {
+        val file = File(folder.root, "for-you.json")
+        file.writeText(oldJson.encodeToString(OldMix("2026-11-22", songs.take(20).map { OldPick(it.path, it.ref.mediaStoreId, Bucket.FAMILIAR) })))
+        val first = suggestions().forYou()
+        assertEquals(songs.take(20), first.map { it.song })
+        assertTrue(first.toString(), first.count { it.reason is Reason.Played || it.reason is Reason.Picked } == 20)
+        hearAllBut(songs.take(20))
+        assertEquals(first, suggestions().forYou())
+
+        val back = oldJson.decodeFromString<OldMix>(file.readText())
+        assertEquals("2026-11-22" to songs.take(20).map { OldPick(it.path, it.ref.mediaStoreId, Bucket.FAMILIAR) }, back.day to back.songs)
+        // The weekly mix the same way: up to six days of it are left after an update.
+        val week = File(folder.root, "weekly-mix.json")
+        week.writeText(oldJson.encodeToString(OldMix("2026-11-16", songs.take(20).map { OldPick(it.path, it.ref.mediaStoreId, Bucket.FAMILIAR) }, told = true)))
+        assertEquals(20, weekly().weekly().made().picks.count { it.reason != null })
+        assertNull("told already", weekly().weeklyNews { })
+    }
+
+    @Test
+    fun `a reason this KJB does not know costs its line, never the list`() = runBlocking {
+        val file = File(folder.root, "for-you.json")
+        file.writeText(
+            """{"day":"2026-11-22","said":true,"songs":[{"path":"${songs[1].path}","bucket":"FAMILIAR","why":{"type":"moon","phase":3}},""" +
+                """{"path":"${songs[2].path}","bucket":"FAMILIAR","why":{"type":"favourite"}},{"path":"${songs[3].path}","bucket":"FAMILIAR"}]}""",
+        )
+        assertEquals(listOf(Pick(songs[1], Bucket.FAMILIAR, null), Pick(songs[2], Bucket.FAMILIAR, Reason.Favourite), Pick(songs[3], Bucket.FAMILIAR, null)), suggestions().forYou())
+    }
+
+    @Test
+    fun `the reason kept for a song moved to another folder since is found by its id`() = runBlocking {
+        File(folder.root, "for-you.json").writeText(
+            """{"day":"2026-11-21","said":true,"songs":[{"path":"${VOLUME}Old/Song 3.mp3","id":${songs[3].ref.mediaStoreId},"bucket":"FAMILIAR","why":{"type":"favourite"}}]}""",
+        )
+        assertEquals(Reason.Favourite, suggestions().keptReason(weekly = false, songs[3].path))
+    }
+
+    @Test
+    fun `Why this tells of the user's skips only while they hold the song back`() = runBlocking {
+        fun skip(n: Int, at: Long) = play(n, at, end = PlayEnded(PlayEnd.NEXT, 3_000)).copy(counted = false, heardMs = 3_000)
+        log.plays += listOf(skip(41, now - day / 2), skip(42, now - 9 * day), skip(43, now - 40 * day), skip(43, now - 39 * day), skip(43, now - 38 * day))
+        val service = suggestions(file = null)
+        val rests = service.why(songs[41])!!
+        assertEquals(false to now - day / 2 + Weights().skipRestMs, rests.leftOut to rests.restsUntil)
+        assertEquals("rested long enough", false to null, service.why(songs[42])!!.let { it.leftOut to it.restsUntil })
+        assertTrue(service.why(songs[43])!!.leftOut)
+        assertEquals(false to null, service.why(songs[1])!!.let { it.leftOut to it.restsUntil })
+        // Its rest over while the taste is still the one before.
+        now += 30_000
+        assertEquals(rests.restsUntil, service.why(songs[41])!!.restsUntil)
+    }
+
     // The cache
 
     @Test
@@ -389,6 +547,257 @@ class SuggestionsTest {
         assertTrue(smart.songs.none { (_, song) -> queue.items.any { it.song.path == song.path } })
         val fed = book.suggest(smart.queueId, smart.songs, smart.by)
         assertEquals(smart.songs.size, fed.current!!.items.count { it.suggested == Suggested.SMART_SHUFFLE })
+    }
+
+    // The song that leads
+
+    /** 45 artists of 4 songs, the genre by artist. */
+    private val wide = Library.of(
+        (0 until 45).flatMap { a -> (0 until 4).map { n -> song("Music/Wide $a/Song $n.mp3", title = "Wide $a $n", artist = "Wide $a", album = "Wide $a", genre = "Genre ${a % 3}", id = 1_000L + a * 4 + n) } },
+        Settings(),
+    )
+
+    /** Song [n] of genre [genre], each by an artist of its own. */
+    private fun wideSong(genre: Int, n: Int): Song = wide.songs[(genre + 3 * n) * 4]
+
+    /** How a play of this evening went: [song], left after [seconds] (null: heard to its end), then a pause of [thenMinutes]. */
+    private class Evening(val song: Song, val seconds: Int? = null, val thenMinutes: Int = 0, val source: SourceKind = SourceKind.ALBUM, val playing: Boolean = false)
+
+    private fun skipped(genre: Int, vararg n: Int, source: SourceKind = SourceKind.ALBUM) = n.map { Evening(wideSong(genre, it), 5, source = source) }
+
+    /** The plays of [evening], one after the other, the last ending now. */
+    private fun played(evening: List<Evening>): List<LoggedPlay> {
+        var until = now
+        return evening.asReversed().map { one ->
+            val heard = one.seconds?.times(1_000L) ?: one.song.durationMs
+            until -= one.thenMinutes * 60_000L + heard
+            val end = if (one.playing) null else PlayEnded(if (one.seconds == null) PlayEnd.FINISHED else PlayEnd.NEXT, heard)
+            LoggedPlay(one.song.ref, until, heard, heard >= one.song.durationMs / 2, PlayStart(StartedBy.NEXT, one.source, false, null), 180, end)
+        }.asReversed()
+    }
+
+    private fun wideService(log: PlayLogStore, seed: Int = 7) =
+        Suggestions(log, { wide }, { emptyMap() }, settings, null, clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(seed))
+
+    /** The genre most of Autoplay's songs have after [service] is asked at the end of a queue of [queued]'s songs. */
+    private suspend fun leadingGenre(service: Suggestions, queued: Int = 2): String? {
+        val queue = QueueBook().play((10..12).map { wideSong(queued, it).ref }, 2, source, now).book.current!!
+        val songs = service.feed(queue, Repeat.OFF, autoplay = true).single().songs.map { wide.song(it.second.path)!! }
+        assertEquals(AUTOPLAY_SONGS, songs.size)
+        return songs.groupingBy { it.genre }.eachCount().filterValues { it >= 15 }.keys.singleOrNull()
+    }
+
+    private suspend fun after(vararg evening: List<Evening>) = leadingGenre(wideService(FakePlayLog(played(evening.toList().flatten()))))
+
+    private fun kept(genre: Int, n: Int = 0) = listOf(Evening(wideSong(genre, n)))
+
+    @Test
+    fun `Autoplay after three quick skips goes on with songs like the one then kept, not like those skipped`() = runBlocking {
+        assertEquals("Genre 1", after(kept(0), skipped(2, 1, 2, 3), kept(1)))
+    }
+
+    @Test
+    fun `two quick skips are no search, and the songs kept before still lead`() = runBlocking {
+        assertEquals("Genre 1", after(kept(1), skipped(2, 1, 2)))
+        // Three are, so what was kept before leads no more: the queue does.
+        assertEquals("Genre 2", after(kept(1), skipped(0, 1, 2, 3)))
+    }
+
+    @Test
+    fun `a song left after 40 seconds neither ends a search nor leads`() = runBlocking {
+        val left = listOf(Evening(wideSong(1, 4), 40))
+        assertEquals("Genre 2", after(kept(0), skipped(0, 1, 2, 3), left))
+        assertEquals("Genre 1", after(kept(0), skipped(0, 1, 2, 3), listOf(Evening(wideSong(0, 4), 40)), kept(1)))
+    }
+
+    @Test
+    fun `a song still playing leads from 30 seconds on`() = runBlocking {
+        assertEquals("Genre 2", after(listOf(Evening(wideSong(1, 0), 29, playing = true))))
+        assertEquals("Genre 1", after(listOf(Evening(wideSong(1, 0), 30, playing = true))))
+        assertEquals("Genre 1", after(kept(0), skipped(0, 1, 2, 3), listOf(Evening(wideSong(1, 0), 30, playing = true))))
+    }
+
+    @Test
+    fun `a pause of more than half an hour ends the lead, and the queue leads again`() = runBlocking {
+        assertEquals("Genre 1", after(listOf(Evening(wideSong(1, 0), thenMinutes = 29))))
+        assertEquals("Genre 2", after(listOf(Evening(wideSong(1, 0), thenMinutes = 31))))
+        // Also between two plays: the song after it leads alone.
+        assertEquals("Genre 0", after(listOf(Evening(wideSong(1, 0), thenMinutes = 31)), kept(0)))
+    }
+
+    @Test
+    fun `songs of a Camp or the Huddle never lead and never make a search`() = runBlocking {
+        listOf(SourceKind.CAMP, SourceKind.HUDDLE).forEach { others ->
+            assertEquals("Genre 2", after(listOf(Evening(wideSong(1, 0), source = others))))
+            val service = wideService(FakePlayLog(played(kept(1) + skipped(0, 1, 2, 3, source = others))))
+            assertEquals("$others", false to emptyList<Song>(), service.lead()!!.let { it.searching to it.songs })
+        }
+        assertEquals(true, wideService(FakePlayLog(played(kept(1) + skipped(0, 1, 2, 3)))).lead()!!.searching)
+    }
+
+    @Test
+    fun `a play logged while the clock was ahead neither leads nor makes a search, and the song playing leads`() = runBlocking {
+        fun ahead(evening: List<Evening>) = played(evening).map { it.copy(startedAt = it.startedAt + day) }
+        val playing = listOf(Evening(wideSong(1, 0), 30, playing = true))
+        assertEquals("Genre 1", leadingGenre(wideService(FakePlayLog(played(playing) + ahead(kept(0))))))
+        val skips = wideService(FakePlayLog(played(playing) + ahead(skipped(0, 1, 2, 3)))).lead()!!
+        assertEquals(false to listOf(wideSong(1, 0)), skips.searching to skips.songs)
+    }
+
+    @Test
+    fun `at most four songs lead, the last kept first, each once`() = runBlocking {
+        val evening = kept(0, 1) + kept(1, 2) + kept(2, 3) + kept(0, 4) + kept(1, 5) + kept(1, 5)
+        assertEquals(listOf(wideSong(1, 5), wideSong(0, 4), wideSong(2, 3), wideSong(1, 2)), wideService(FakePlayLog(played(evening))).lead()!!.songs)
+    }
+
+    @Test
+    fun `a new lead is followed even while the taste is not built again yet`() = runBlocking {
+        val log = FakePlayLog(played(kept(0)))
+        val service = wideService(log)
+        assertEquals("Genre 0", leadingGenre(service))
+        val before = service.taste()
+        now += 45_000
+        log.plays += played(skipped(2, 1, 2, 3) + Evening(wideSong(1, 0), 30, playing = true))
+        assertEquals("Genre 1", leadingGenre(service))
+        assertTrue("the taste of before", before === service.taste())
+    }
+
+    @Test
+    fun `the setting says how many are close, and Smart shuffle follows the lead too`() = runBlocking {
+        val log = FakePlayLog(played(kept(1)))
+        val shuffled = QueueBook().play((9..14).map { wideSong(2, it).ref }, 0, source, now).book.cycleShuffle(Random(1)).cycleShuffle(Random(1)).current!!
+        val ended = QueueBook().play(listOf(wideSong(2, 9).ref), 0, source, now).book.current!!
+        listOf(Adventure.FAMILIAR to 0.9, Adventure.MIX to 0.75, Adventure.DISCOVER to 0.5).forEach { (adventure, share) ->
+            settings.now.value = Settings(suggestions = SuggestionSettings(adventure = adventure))
+            val mixedIn = (1..100).flatMap { seed -> wideService(log, seed).feed(shuffled, Repeat.OFF, autoplay = false).flatMap { it.songs } }
+            assertEquals("Smart shuffle, $adventure", share, mixedIn.count { wide.song(it.second.path)!!.genre == "Genre 1" } / mixedIn.size.toDouble(), 0.1)
+            // Nothing here has gone quiet, so those places are close ones too.
+            val batch = wideService(log).feed(ended, Repeat.OFF, autoplay = true).single().songs
+            val new = mapOf(Adventure.FAMILIAR to 1, Adventure.MIX to 3, Adventure.DISCOVER to 6).getValue(adventure)
+            assertEquals("Autoplay, $adventure", AUTOPLAY_SONGS - new, batch.count { wide.song(it.second.path)!!.genre == "Genre 1" })
+        }
+    }
+
+    // Why each song came into a queue
+
+    private val reasonsFile get() = File(folder.root, "queue-reasons.json")
+
+    private fun feeding(library: Library = this.library) = Suggestions(log, { library }, { emptyMap() }, settings, null, clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(7), queueReasonsFile = reasonsFile)
+
+    @Test
+    fun `why each song came into a queue is known at once and after KJB was closed, for Autoplay and Smart shuffle`() = runBlocking {
+        val service = feeding()
+        val auto = queueOf(1, 2, 3, start = 2).current!!
+        val batch = service.feed(auto, Repeat.OFF, autoplay = true).single().songs.map { it.second.path }
+        // An id of its own: each new book counts from the same first one.
+        val shuffled = queueOf(*IntArray(12) { it }).cycleShuffle(Random(1)).cycleShuffle(Random(1)).current!!.copy(id = "shuffled")
+        val mixed = service.feed(shuffled, Repeat.OFF, autoplay = true).single { it.by == Suggested.SMART_SHUFFLE }.songs.map { it.second.path }
+
+        suspend fun Suggestions.says() = batch.map { queueReason(auto.id, it) } to mixed.map { queueReason(shuffled.id, it) }
+        val said = service.says()
+        assertTrue(said.toString(), said.first.any { it is Reason.LikeQueue } && said.second.any { it != null })
+        assertEquals(said, feeding().says())
+        // Asked by its own queue only.
+        assertNull(service.queueReason("another queue", batch[said.first.indexOfFirst { it != null }]))
+        // A file that cannot be read costs the lines, nothing else.
+        reasonsFile.writeText("not json")
+        assertEquals(batch.map { null }, feeding().says().first)
+        assertEquals(AUTOPLAY_SONGS, feeding().feed(auto, Repeat.OFF, autoplay = true).single().songs.size)
+    }
+
+    @Test
+    fun `why a song came into a queue is still known once its file moved, as for the lists`() = runBlocking {
+        val auto = queueOf(1, 2, 3, start = 2).current!!
+        val service = feeding()
+        val batch = service.feed(auto, Repeat.OFF, autoplay = true).single().songs.map { fed -> songs.first { it.ref == fed.second } }
+        val said = batch.map { service.queueReason(auto.id, it.path) }
+        assertTrue(said.toString(), said.any { it != null })
+        fun moved(song: Song) = song("Music/Moved/${song.title}.mp3", title = song.title, artist = song.artist, album = song.album, genre = song.genre, id = song.ref.mediaStoreId, addedAt = 1L)
+        val after = feeding(Library.of(songs.map { if (it in batch) moved(it) else it }, Settings()))
+        assertEquals(said, batch.map { after.queueReason(auto.id, moved(it).path) })
+    }
+
+    @Test
+    fun `a song that comes into a queue again for no clear reason has none, not the one it came for before its file moved`() = runBlocking {
+        val auto = queueOf(1, 2, 3, start = 2).current!!
+        val batch = feeding().feed(auto, Repeat.OFF, autoplay = true).single().songs.map { fed -> songs.first { it.ref == fed.second } }
+        val lone = song("Music/Lone.mp3", artist = null, id = 900L)
+        val moved = batch.map { song("Music/Moved/${it.title}.mp3", title = it.title, artist = it.artist, album = it.album, genre = it.genre, id = it.ref.mediaStoreId, addedAt = 1L) }
+        val after = feeding(Library.of(moved + lone, Settings()))
+        assertTrue(moved.any { after.queueReason(auto.id, it.path) is Reason.LikeQueue })
+        val again = after.feed(QueueBook().play(listOf(lone.ref), 0, source, now).book.current!!.copy(id = auto.id), Repeat.OFF, autoplay = true).single().songs.map { it.second.path }
+        assertTrue("${again.size}", again.size > AUTOPLAY_SONGS / 2)
+        assertEquals(emptyList<Reason>(), again.mapNotNull { after.queueReason(auto.id, it) }.filterIsInstance<Reason.LikeQueue>())
+    }
+
+    @Test
+    fun `a suggestion the user placed keeps its reason however often the others are picked again`() = runBlocking {
+        val many = (0 until 300).map { n -> song("Music/Artist ${n % 60}/Song $n.mp3", title = "Song $n", artist = "Artist ${n % 60}", album = "Album ${n % 60}", genre = "Genre ${n % 3}", id = n + 1L, addedAt = 1L) }
+        val service = feeding(Library.of(many, Settings()))
+        val queue = QueueBook().play(many.take(3).map { it.ref }, 2, source, now).book.current!!
+        val placed = service.feed(queue, Repeat.OFF, autoplay = true).single().songs.map { it.second }.first { service.queueReason(queue.id, it.path) != null }
+        val own = service.queueReason(queue.id, placed.path)
+        val moved = queue.copy(items = queue.items + QueueItem(99, placed, suggested = Suggested.AUTOPLAY, placed = true))
+        repeat(6) { service.feed(moved, Repeat.OFF, autoplay = true, ended = true) }
+        val kept = Json.parseToJsonElement(reasonsFile.readText()).jsonObject.getValue("queues").jsonArray.single().jsonObject.getValue("songs").jsonArray
+        assertEquals("set-up: no room for all", 60, kept.size)
+        assertEquals(own, service.queueReason(queue.id, placed.path))
+    }
+
+    @Test
+    fun `the reasons of the last 5 queues are kept, 60 songs each, and a queue of 100 songs writes them once a batch`() = runBlocking {
+        // Room for suggestions beside a queue of 100.
+        val many = (0 until 300).map { n -> song("Music/Artist ${n % 60}/Song $n.mp3", title = "Song $n", artist = "Artist ${n % 60}", album = "Album ${n % 60}", genre = "Genre ${n % 3}", id = n + 1L, addedAt = 1L) }
+        val service = feeding(Library.of(many, Settings()))
+        var book = QueueBook().play(many.take(100).map { it.ref }, 0, source, now).book.cycleShuffle(Random(1)).cycleShuffle(Random(1))
+        var batches = 0
+        var writes = 0
+        // Through its own songs, then a few batches of Autoplay's.
+        repeat(200) {
+            repeat(2) {
+                val before = reasonsFile.takeIf { it.isFile }?.let { Files.readAttributes(it.toPath(), BasicFileAttributes::class.java).fileKey() }
+                val feeds = service.feed(book.current!!, Repeat.OFF, autoplay = true)
+                val after = reasonsFile.takeIf { it.isFile }?.let { Files.readAttributes(it.toPath(), BasicFileAttributes::class.java).fileKey() }
+                if (feeds.isNotEmpty()) batches++
+                if (after != before) writes++
+                assertTrue("a write without a song", feeds.isNotEmpty() || after == before)
+                feeds.forEach { book = book.suggest(it.queueId, it.songs, it.by) }
+            }
+            if (book.current!!.index < book.current!!.items.lastIndex) book = book.jump(book.current!!.id, book.current!!.index + 1, now).book
+        }
+        assertTrue("$writes writes for $batches batches", batches > 1 && writes in 1..batches)
+        fun kept() = Json.parseToJsonElement(reasonsFile.readText()).jsonObject.getValue("queues").jsonArray.map { it.jsonObject }
+        val put = book.current!!.items.filter { it.suggested != null }.map { it.song.path }
+        assertTrue("${put.size}", put.size > 60)
+        val latest = kept().single().getValue("songs").jsonArray.map { it.jsonObject.getValue("path").jsonPrimitive.content }
+        assertEquals(60, latest.size)
+        assertTrue(latest.toString(), put.containsAll(latest) && latest.containsAll(put.takeLast(AUTOPLAY_SONGS)))
+
+        val queues = (1..7).map { queueOf(it, it + 1, start = 1).current!!.copy(id = "queue $it") }
+        queues.forEach { service.feed(it, Repeat.OFF, autoplay = true) }
+        assertEquals((3..7).map { "queue $it" }, kept().map { it.getValue("id").jsonPrimitive.content })
+        // The same queue fed again (its songs were taken out, say): each song once.
+        service.feed(queues.last(), Repeat.OFF, autoplay = true)
+        kept().forEach { queue -> queue.getValue("songs").jsonArray.map { it.jsonObject.getValue("path").jsonPrimitive.content }.let { assertEquals(it.distinct(), it) } }
+    }
+
+    @Test
+    fun `what friends love is said in Up next and never put into the queues, which go into a backup`() = runBlocking {
+        val lone = (0 until 30).map { song("Music/Lone $it.mp3", title = "Lone $it", artist = "Lone Artist $it", id = 500L + it) }
+        val friends = object : FriendsSource {
+            override suspend fun since(from: Long) = lone.drop(5).flatMap { song -> listOf("Wren", "Auk").map { FriendPlay(it, song.title, song.artist, null, null, now - day, favourite = true) } }
+        }
+        val service = Suggestions(FakePlayLog(), { Library.of(lone, Settings()) }, { emptyMap() }, settings, null, clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(7), friends = friends, queueReasonsFile = reasonsFile)
+        val book = QueueBook().play(listOf(lone[0].ref), 0, source, now).book
+        val feed = service.feed(book.current!!, Repeat.OFF, autoplay = true).single()
+        val fed = book.suggest(feed.queueId, feed.songs, feed.by)
+        val loved = feed.songs.map { it.second.path }.filter { path -> lone.drop(5).any { it.path == path } }
+        assertTrue(loved.isNotEmpty())
+        assertEquals(loved.map { Reason.Friends(2) }, loved.map { service.queueReason(book.current!!.id, it) })
+        val backup = QueuesJson.encode(fed)
+        listOf("friend", "why", "reason", "Wren", "Auk").forEach { assertFalse(it, it in backup) }
+        // Nor does the reasons' own file name anybody.
+        listOf("Wren", "Auk").forEach { assertFalse(it, it in reasonsFile.readText()) }
     }
 
     // Keep this mood (KJB 4.2)

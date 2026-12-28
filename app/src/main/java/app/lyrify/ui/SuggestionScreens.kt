@@ -70,13 +70,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.player.OWN_QUEUE_KEY
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
@@ -90,11 +93,13 @@ import app.lyrify.suggestions.Basis
 import app.lyrify.suggestions.HealthNow
 import app.lyrify.suggestions.MoreLike
 import app.lyrify.suggestions.Pick
+import app.lyrify.suggestions.Reason
 import app.lyrify.suggestions.Seed
 import app.lyrify.suggestions.Suggestions
 import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.suggestions.WEEKLY_FIRST_PLAYS
 import app.lyrify.suggestions.WeeklyMix
+import app.lyrify.suggestions.kept
 import java.text.NumberFormat
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -128,12 +133,25 @@ private fun forYouSource(): QueueSource = QueueSource(SourceKind.SUGGESTIONS, FO
 
 private const val FOR_YOU_KEY = "for-you"
 
-/** Today's For you; null while it is worked out. */
+/**
+ * Today's For you; null while it is worked out. While the app is on screen it is read again on each play logged, for its
+ * songs' lines only: a new day's list is made as this comes into the page, card or row, or as the library, the songs held
+ * out or the mix change.
+ */
 @Composable
 private fun rememberForYou(library: Library?, settings: SuggestionSettings?): List<Pick>? {
     val suggestions = rememberSuggestions()
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     return produceState<List<Pick>?>(null, library, settings?.never, settings?.notNow, settings?.adventure) {
-        if (library != null) value = suggestions.forYou()
+        if (library == null) return@produceState
+        var stays = false
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            StatsGraph.counter(context).written.collect {
+                value = suggestions.forYou(stays)
+                stays = true
+            }
+        }
     }.value
 }
 
@@ -142,6 +160,24 @@ private fun rememberForYou(library: Library?, settings: SuggestionSettings?): Li
 private fun weeklySource(): QueueSource = QueueSource(SourceKind.SUGGESTIONS, WEEKLY_KEY, stringResource(R.string.suggest_weekly))
 
 private const val WEEKLY_KEY = "weekly-mix"
+
+private const val MORE_LIKE_KEY = "more-like"
+
+/**
+ * Why the song at [path] is in the list of suggestions [source] plays, or its New queue was made from, as the list's page
+ * has it; null when nothing stood out, it is there no more, or its reason is not known (More like this from a KJB before
+ * 4.7.1, which did not keep its parts).
+ */
+internal suspend fun Suggestions.listReason(source: QueueSource, library: Library, path: String): Reason? = when (val list = source.key.replace(OWN_QUEUE_KEY, "")) {
+    FOR_YOU_KEY -> keptReason(weekly = false, path)
+    WEEKLY_KEY -> keptReason(weekly = true, path)
+    else -> {
+        val (kind, parts, key) = list.removePrefix("$MORE_LIKE_KEY ").split(' ', limit = 3).takeIf { it.size == 3 } ?: return null
+        val bases = parts.split(',').map { name -> Basis.entries.firstOrNull { it.name == name } ?: return null }.toSet()
+        val seed = SeedKind.entries.firstOrNull { it.name == kind }?.let { seedOf(it, key, library) }
+        seed?.let { moreLike(it, bases).picks.firstOrNull { pick -> pick.song.path == path }?.reason }
+    }
+}
 
 /** On Repeat plays as a list of its own, as Insights' top songs do: the user's own plays, not a suggestion. */
 @Composable
@@ -521,9 +557,12 @@ fun SuggestionPage(page: Page.SuggestionPages) {
     }
 }
 
-/** Each pick's reason in words, by its song's path; none with Show reasons off. */
+/** The line under each of [picks] that has a reason, by its song's path; none with Show reasons off. */
 private fun reasonsOf(context: Context, picks: List<Pick>, ui: LibraryUi): Map<String, String> =
-    if (ui.settings.suggestions.showReasons) picks.associate { it.song.path to reasonWords(context, it.reason, ui::title) } else emptyMap()
+    if (!ui.settings.suggestions.showReasons) emptyMap() else picks.mapNotNull { pick -> pick.reason?.let { reasonWords(context, it, ui) }?.let { pick.song.path to it } }.toMap()
+
+/** Where the song sheet opens for the pick at [at]: with its reason, also with Show reasons off. */
+private fun placeOf(picks: List<Pick>, at: Int): SheetPlace = SheetPlace.Suggestion(picks.getOrNull(at)?.reason?.kept()?.toString())
 
 /**
  * The For you page: today's date, its size and length, Play, Shuffle and Add all, then its songs each with its reason; ⋯
@@ -573,7 +612,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
         if (listed != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), title, text = stringResource(R.string.suggest_for_you_empty)) }
         }
-        songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+        songRows(list, place = { placeOf(picks, it) }, reason = { reasons[it.path] })
     }
 }
 
@@ -634,7 +673,7 @@ private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
                         )
                     }
                 }
-                songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+                songRows(list, place = { placeOf(picks, it) }, reason = { reasons[it.path] })
             }
             is WeeklyMix.Waiting -> item(key = "empty", contentType = "empty") {
                 EmptyState(
@@ -709,11 +748,11 @@ private fun OnRepeatPage(ui: LibraryUi, library: Library) {
 
 // More like this
 
-/** What [page] starts from in [library]; null when it is gone. */
-private fun seedOf(page: Page.MoreLike, library: Library): Seed? = when (page.seed) {
-    SeedKind.SONG -> library.resolver.find(SongRef(page.key))?.let(Seed::OfSong)
-    SeedKind.ALBUM -> library.album(page.key)?.let(Seed::OfAlbum)
-    SeedKind.ARTIST -> library.artist(page.key)?.let(Seed::OfArtist)
+/** What More like this starts from in [library], the [kind] of it at [key]; null when it is gone. */
+private fun seedOf(kind: SeedKind, key: String, library: Library): Seed? = when (kind) {
+    SeedKind.SONG -> library.resolver.find(SongRef(key))?.let(Seed::OfSong)
+    SeedKind.ALBUM -> library.album(key)?.let(Seed::OfAlbum)
+    SeedKind.ARTIST -> library.artist(key)?.let(Seed::OfArtist)
 }
 
 /**
@@ -726,7 +765,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val suggestions = rememberSuggestions()
-    val seed = remember(library, page) { seedOf(page, library) } ?: return MissingPage(ui)
+    val seed = remember(library, page) { seedOf(page.seed, page.key, library) } ?: return MissingPage(ui)
     // The parts turned off, by name, so a turn of the phone keeps them.
     var off by rememberSaveable { mutableStateOf("") }
     val bases = Basis.entries.filterNot { it.name in off.split(',') }.toSet()
@@ -740,7 +779,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
         is Seed.OfArtist -> seed.artist.name to pluralStringResource(R.plurals.lib_songs, seed.artist.songs.size, seed.artist.songs.size)
     }
     val title = stringResource(R.string.suggest_like_title, name)
-    val source = QueueSource(SourceKind.SUGGESTIONS, "more-like ${page.seed} ${page.key}", title)
+    val source = QueueSource(SourceKind.SUGGESTIONS, "$MORE_LIKE_KEY ${page.seed} ${bases.joinToString(",")} ${page.key}", title)
     SongListFrame(ui, songs, source, loaded = found != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop -> BackTopBar(stringResource(R.string.suggest_more_like), under, backdrop) { nav.back() } }) { list ->
         item(key = "seed", contentType = "seed") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) {
@@ -785,7 +824,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
         if (found != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), stringResource(R.string.suggest_more_like), text = stringResource(R.string.suggest_more_like_empty)) }
         }
-        songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+        songRows(list, place = { placeOf(picks, it) }, reason = { reasons[it.path] })
     }
 }
 
