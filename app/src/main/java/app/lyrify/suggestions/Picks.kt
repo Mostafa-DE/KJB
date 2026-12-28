@@ -30,7 +30,7 @@ private const val DISCOVER_MAX_PLAYS = 1
 /** A song not played for this long has gone quiet. */
 private const val QUIET_MS: Long = 60 * 86_400_000L
 
-/** The bucket of a song with [counted] plays before [at], the last of any kind at [lastPlayedAt]. */
+/** The bucket of a song with [counted] plays before [at], the last that was no early skip at [lastPlayedAt]. */
 fun bucketAt(counted: Int, lastPlayedAt: Long?, at: Long): Bucket = when {
     counted <= DISCOVER_MAX_PLAYS -> Bucket.DISCOVER
     lastPlayedAt == null || at - lastPlayedAt >= QUIET_MS -> Bucket.REDISCOVER
@@ -129,7 +129,7 @@ class Weighed(private val otherwise: () -> Reason? = { null }) {
     /** What [part] gave. KJB itself reads only [all] and [reason]; by this the tests check that the parts add up to [all]. */
     operator fun get(part: Part): Double = given().filter { it.part == part }.sumOf { it.amount }
 
-    /** Adds what [part] gave; a part with [words] is added once. */
+    /** Adds what [part] gave. Callers add a part with [words] once at most; nothing here checks it. */
     fun add(part: Part, amount: Double, words: ((ZoneId) -> Reason?)? = null): Weighed {
         all += amount
         if (amount > 0) last = Gave(part, amount, words, last)
@@ -358,31 +358,16 @@ private fun ownPlays(mine: SongTaste?, now: Long, zone: ZoneId): Reason? {
     return when {
         picked != null && picked.value >= MONTH_MIN -> Reason.Picked(picked.value, picked.month())
         played != null && played.value >= MONTH_MIN -> Reason.Played(played.value, played.month())
-        everyTime(mine) -> Reason.HeardToEnd
+        everyTime(mine.heardFully, mine.earlySkips, mine.ended) -> Reason.HeardToEnd
         else -> played?.let { Reason.Played(it.value, it.month()) }
     }
 }
 
-private fun everyTime(mine: SongTaste): Boolean = mine.heardFully >= MONTH_MIN && mine.earlySkips == 0 && mine.heardFully >= mine.ended * EVERY_TIME
+/** Whether a song with these plays ([SongTaste] has the same counts) is heard to the end every time. */
+internal fun everyTime(heardFully: Int, earlySkips: Int, ended: Int): Boolean = heardFully >= MONTH_MIN && earlySkips == 0 && heardFully >= ended * EVERY_TIME
 
 /** A month is kept as its middle, the same month wherever the phone travels. */
 private const val MID_MONTH = 15
-
-/**
- * This reason of a song, kept a while, as its plays are now ([mine]): the month's count goes on, a song heard since is no longer
- * new, and null once a play or a skip made it untrue. [heardSince]: whether the song was heard after a moment.
- */
-internal fun Reason.asOf(mine: SongTaste?, zone: ZoneId, heardSince: (Long) -> Boolean): Reason? {
-    fun Map<YearMonth, Int>?.times(month: Long) = this?.get(YearMonth.from(Instant.ofEpochMilli(month).atZone(zone)))
-    return when (this) {
-        is Reason.Picked -> mine?.picksByMonth.times(month)?.let { copy(times = it) }
-        is Reason.Played -> mine?.playsByMonth.times(month)?.let { copy(times = it) }
-        is Reason.NotSince -> takeUnless { heardSince(lastPlayedAt) }
-        is Reason.NewFrom -> if ((mine?.counted ?: 0) == 0) this else Reason.MoreFrom(artist)
-        Reason.HeardToEnd -> takeIf { mine != null && everyTime(mine) }
-        else -> this
-    }
-}
 
 // Freshness
 

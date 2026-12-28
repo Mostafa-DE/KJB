@@ -454,14 +454,15 @@ class SuggestionsTest {
     }
 
     @Test
-    fun `a kept line has its song's plays since, and goes once they made it untrue, wherever it is read`() = runBlocking {
+    fun `a kept line stays as it was said, and goes the moment a play made it untrue, wherever it is read`() = runBlocking {
         val then = now - 90 * day
-        log.plays += (41..42).flatMap { n -> List(3) { play(n, then - it * day) } } + List(3) { play(43, now - (it + 5) * day, by = StartedBy.AUTO) }
+        log.plays += (41..42).flatMap { n -> List(3) { play(n, then - it * day) } } + listOf(43 to 3, 46 to 3, 47 to 12).flatMap { (n, times) -> List(times) { play(n, now - (it + 5) * day, by = StartedBy.AUTO) } }
         log.plays.sortBy { it.startedAt }
         val november = YearMonth.of(2026, 11).atDay(15).atStartOfDay(amman).toInstant().toEpochMilli()
         val kept = mapOf(
             1 to Reason.Picked(2, november), 2 to Reason.Played(2, november), 3 to Reason.Picked(2, november),
             41 to Reason.NotSince(then), 42 to Reason.NotSince(then), 43 to Reason.HeardToEnd, 44 to Reason.NewFrom("Artist 8"), 45 to Reason.LikedGenre("Genre 0"),
+            46 to Reason.HeardToEnd, 47 to Reason.HeardToEnd,
         )
         val list = kept.entries.joinToString(",") { (n, why) -> """{"path":"${songs[n].path}","bucket":"FAMILIAR","why":${why.kept()}}""" }
         File(folder.root, "for-you.json").writeText("""{"day":"2026-11-22","said":true,"songs":[$list]}""")
@@ -484,17 +485,40 @@ class SuggestionsTest {
         now += 120_000
         assertSaid("while song 41 plays", emptyMap())
 
-        log.plays.remove(going)
-        log.plays += going.copy(end = PlayEnded(PlayEnd.FINISHED, songs[41].durationMs))
-        fun skip(n: Int) = play(n, now + n * 1_000L, end = PlayEnded(PlayEnd.NEXT, 3_000)).copy(counted = false, heardMs = 3_000)
-        log.plays += listOf(play(1, now), play(2, now + 1, by = StartedBy.SUGGESTED), play(3, now + 2, by = StartedBy.SUGGESTED), play(44, now + 3, by = StartedBy.SUGGESTED), play(45, now + 4), skip(42), skip(43))
+        val next = play(44, now, by = StartedBy.SUGGESTED, end = null)
+        log.plays += next
+        now += 5_000
+        assertSaid("while song 41 fades into song 44", emptyMap())
         now += 120_000
-        val since = mapOf(1 to Reason.Picked(3, november), 2 to Reason.Played(3, november), 41 to null, 43 to null, 44 to Reason.MoreFrom("Artist 8"))
-        assertSaid("once heard", since)
+        assertSaid("while song 41 fades into song 44, the taste new", emptyMap())
+
+        log.plays -= setOf(going, next)
+        log.plays += listOf(going.copy(end = PlayEnded(PlayEnd.NEXT, 40_000)), next.copy(end = PlayEnded(PlayEnd.FINISHED, songs[44].durationMs)))
+        fun skip(n: Int) = play(n, now + n * 1_000L, end = PlayEnded(PlayEnd.NEXT, 3_000)).copy(counted = false, heardMs = 3_000)
+        log.plays += listOf(play(1, now), play(2, now + 1, by = StartedBy.SUGGESTED), play(3, now + 2, by = StartedBy.SUGGESTED), play(45, now + 4), skip(42), skip(43))
+        // Left after 40 s: no early skip, and one of 4 plays is not "every time", where one of 13 is.
+        log.plays += listOf(46, 47).map { play(it, now + it * 1_000L, end = PlayEnded(PlayEnd.NEXT, 40_000)) }
+        now += 50_000
+        val since = mapOf(41 to null, 43 to null, 46 to null)
+        assertSaid("once heard, the taste as before", since)
+        now += 120_000
+        assertSaid("once heard, the taste new", since)
 
         log.plays += play(42, now, by = StartedBy.SUGGESTED, end = null)
         now += 120_000
         assertSaid("while song 42 plays, only skipped before", since)
+    }
+
+    @Test
+    fun `a song played once right after the date its line tells of is no longer said to be unplayed since, however much came later`() = runBlocking {
+        val then = now - 90 * day
+        // The newest of all from another app: such a play has no end, and none goes on.
+        val imported = LoggedPlay(songs[43].ref, now - 1, 0, true, imported = true)
+        log.plays += listOf(play(41, then), play(41, then + 1), play(42, then + 2), imported)
+        log.plays.sortBy { it.startedAt }
+        val list = mapOf(41 to then, 42 to then + 2, 43 to then).map { (n, at) -> """{"path":"${songs[n].path}","bucket":"REDISCOVER","why":${Reason.NotSince(at).kept()}}""" }
+        File(folder.root, "for-you.json").writeText("""{"day":"2026-11-22","said":true,"songs":$list}""")
+        assertEquals(listOf(null, Reason.NotSince(then + 2), null), suggestions().forYou().map { it.reason })
     }
 
     @Test
@@ -730,6 +754,18 @@ class SuggestionsTest {
         reasonsFile.writeText("not json")
         assertEquals(batch.map { null }, feeding().says().first)
         assertEquals(AUTOPLAY_SONGS, feeding().feed(auto, Repeat.OFF, autoplay = true).single().songs.size)
+    }
+
+    @Test
+    fun `why a song came into a queue is still known once its file moved, as for the lists`() = runBlocking {
+        val auto = queueOf(1, 2, 3, start = 2).current!!
+        val service = feeding()
+        val batch = service.feed(auto, Repeat.OFF, autoplay = true).single().songs.map { fed -> songs.first { it.ref == fed.second } }
+        val said = batch.map { service.queueReason(auto.id, it.path) }
+        assertTrue(said.toString(), said.any { it != null })
+        fun moved(song: Song) = song("Music/Moved/${song.title}.mp3", title = song.title, artist = song.artist, album = song.album, genre = song.genre, id = song.ref.mediaStoreId, addedAt = 1L)
+        val after = feeding(Library.of(songs.map { if (it in batch) moved(it) else it }, Settings()))
+        assertEquals(said, batch.map { after.queueReason(auto.id, moved(it).path) })
     }
 
     @Test

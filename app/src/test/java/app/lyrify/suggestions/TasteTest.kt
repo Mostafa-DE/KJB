@@ -189,7 +189,7 @@ class TasteTest {
     }
 
     @Test
-    fun `a song skipped a lot leaves its artist as it was`() {
+    fun `a song skipped on 10 days leaves its artist as it was`() {
         val skips = List(10) { play(ember, daysAgo(1.0 + it), how = PlayEnd.NEXT, leftAtMs = 3_000) }
         val heard = listOf(play(copper, daysAgo(12.0)), play(paper, daysAgo(11.0)))
         val taste = Taste.of(heard + skips.reversed(), library, emptyMap(), now, amman)

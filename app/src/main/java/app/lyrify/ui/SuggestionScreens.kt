@@ -70,9 +70,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Library
@@ -133,24 +135,34 @@ private fun forYouSource(at: Long?): QueueSource = QueueSource(SourceKind.SUGGES
 private const val FOR_YOU_KEY = "for-you"
 
 /**
- * For you; null while it is worked out. Played songs bring no new list while its page is on a tab's stack, but for that
- * [page]'s own opening, nor while it plays or waits at a song of its own that isn't its queue's end.
+ * For you; null while it is worked out. While the app is on screen it is read again on each play logged, for its songs'
+ * lines; those plays bring a new list only at the first read, as this comes on screen or the app comes back. Not then
+ * either while For you's page is on a tab's stack, but for that [page]'s own opening, nor while For you plays or waits at a
+ * song of its own that isn't its queue's end.
  */
 @Composable
 private fun rememberForYou(library: Library?, settings: SuggestionSettings?, page: Boolean = false): ForYou? {
     val suggestions = rememberSuggestions()
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val nav = LocalNavigator.current
     val player = LocalUiGraph.current.player
     val today = rememberToday()
     var opened by rememberSaveable { mutableStateOf(!page) }
     return produceState<ForYou?>(null, library, settings?.never, settings?.notNow, settings?.adventure, today) {
         if (library == null) return@produceState
-        val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
-        val plays = player.ui.value?.run {
-            queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var stays = false
+            StatsGraph.counter(context).written.collect {
+                val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
+                val plays = player.ui.value?.run {
+                    queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
+                }
+                value = suggestions.forYou(stays || open || plays == true)
+                opened = true
+                stays = true
+            }
         }
-        value = suggestions.forYou(stays = open || plays == true)
-        opened = true
     }.value
 }
 
@@ -599,7 +611,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
             val minutes = TimeUnit.MILLISECONDS.toMinutes(songs.sumOf { it.durationMs.coerceAtLeast(0) }).toInt()
             Text(
                 listOf(
-                    DateUtils.formatDateTime(context, System.currentTimeMillis(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
+                    DateUtils.formatDateTime(context, (listed?.day ?: LocalDate.now()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
                     pluralStringResource(R.plurals.lib_songs, songs.size, songs.size),
                     pluralStringResource(R.plurals.lib_minutes, minutes, minutes),
                 ).joinToString(" · "),

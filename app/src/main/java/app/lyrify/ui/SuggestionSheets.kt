@@ -133,13 +133,14 @@ private fun rememberQueueWhy(queue: Queue, item: QueueItem): WhyRead? {
     val suggestions = rememberSuggestions()
     val ui = rememberLibraryUi() ?: return null
     val library = ui.library ?: return null
-    val path = item.song.path
     if (item.suggested == Suggested.MOOD) {
         val mood by MoodGraph.keeper(context).now.collectAsStateWithLifecycle()
-        val reason = mood?.takeIf { it.queueId == queue.id }?.reasons?.get(path)
+        val reason = mood?.takeIf { it.queueId == queue.id }?.reasons?.get(item.song.path)
         return WhyRead(reason?.let { moodWords(context, it, ui) }?.let { WhyLine(it, R.drawable.ic_graphic_eq) })
     }
     return produceState<WhyRead?>(null, queue.id, item.uid, ui) {
+        // The library's path: the queue takes a moved song's new one after the library has it.
+        val path = library.resolver.find(item.song)?.path ?: item.song.path
         val reason = when {
             item.suggested != null -> suggestions.queueReason(queue.id, path)
             queue.suggests(item) -> suggestions.listReason(queue.source, library, path)
