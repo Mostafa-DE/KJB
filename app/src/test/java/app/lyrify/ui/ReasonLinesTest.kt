@@ -598,7 +598,7 @@ class ReasonLinesTest {
         val core = PlayerGraph.core(compose.activity)
         waitFor("the queues read") { core.ready.value }
         val items = listOf(QueueItem(1, seed.ref), QueueItem(2, said.ref, suggested = by), QueueItem(3, quiet.ref, suggested = by))
-        compose.runOnUiThread { core.change { QueueBook(queues = listOf(Queue(id, QueueSource(SourceKind.SONGS, "made-up", "Made up"), items)), currentId = id) } }
+        compose.runOnUiThread { core.change { QueueBook(queues = listOf(Queue(id, QueueSource(SourceKind.SONGS, "made-up", "Made up"), items)), currentId = id, nextUid = 4) } }
         compose.setContent { Shell { OneQueuePage(id) } }
         waitFor("the rows") { heard(quiet) != null }
     }
@@ -610,6 +610,21 @@ class ReasonLinesTest {
         upNext(Suggested.AUTOPLAY)
         assertLines(follows)
         assertSheetSays(follows, "queue_song_more")
+    }
+
+    @Test
+    fun aSongPickedAgainWhileUpNextIsOpenSaysItsNewReasonInItsRowAndItsSheet() {
+        upNext(Suggested.AUTOPLAY)
+        waitFor("the line it came with first") { heard(said)?.endsWith(", $follows") == true }
+        val core = PlayerGraph.core(compose.activity)
+        val queue = core.book.value.current!!
+        val feed = runBlocking { SuggestionsGraph.suggestions(compose.activity).feed(queue.copy(items = queue.items.take(1)), Repeat.OFF, autoplay = true).single() }
+        assertTrue("${feed.songs}", feed.songs.any { it.second.path == said.path })
+        compose.runOnUiThread { core.upkeep { it.unsuggest(queue.id, Suggested.AUTOPLAY).suggest(feed.queueId, feed.songs, feed.by) } }
+        val like = text(R.string.suggest_reason_queue, "Indie folk")
+        waitFor("its new line") { heard(said)?.endsWith(", $like") == true }
+        assertSheetSays(like, "queue_song_more")
+        nodes(follows).assertCountEquals(0)
     }
 
     // A file that moves: the library is read first, then the queue takes the new path (PlayerCore.followLibrary).

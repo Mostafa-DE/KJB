@@ -6,6 +6,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.QueuesJson
 import app.lyrify.player.Repeat
@@ -635,6 +636,15 @@ class SuggestionsTest {
     }
 
     @Test
+    fun `a play logged while the clock was ahead neither leads nor makes a search, and the song playing leads`() = runBlocking {
+        fun ahead(evening: List<Evening>) = played(evening).map { it.copy(startedAt = it.startedAt + day) }
+        val playing = listOf(Evening(wideSong(1, 0), 30, playing = true))
+        assertEquals("Genre 1", leadingGenre(wideService(FakePlayLog(played(playing) + ahead(kept(0))))))
+        val skips = wideService(FakePlayLog(played(playing) + ahead(skipped(0, 1, 2, 3)))).lead()!!
+        assertEquals(false to listOf(wideSong(1, 0)), skips.searching to skips.songs)
+    }
+
+    @Test
     fun `at most four songs lead, the last kept first, each once`() = runBlocking {
         val evening = kept(0, 1) + kept(1, 2) + kept(2, 3) + kept(0, 4) + kept(1, 5) + kept(1, 5)
         assertEquals(listOf(wideSong(1, 5), wideSong(0, 4), wideSong(2, 3), wideSong(1, 2)), wideService(FakePlayLog(played(evening))).lead()!!.songs)
@@ -705,6 +715,33 @@ class SuggestionsTest {
         fun moved(song: Song) = song("Music/Moved/${song.title}.mp3", title = song.title, artist = song.artist, album = song.album, genre = song.genre, id = song.ref.mediaStoreId, addedAt = 1L)
         val after = feeding(Library.of(songs.map { if (it in batch) moved(it) else it }, Settings()))
         assertEquals(said, batch.map { after.queueReason(auto.id, moved(it).path) })
+    }
+
+    @Test
+    fun `a song that comes into a queue again for no clear reason has none, not the one it came for before its file moved`() = runBlocking {
+        val auto = queueOf(1, 2, 3, start = 2).current!!
+        val batch = feeding().feed(auto, Repeat.OFF, autoplay = true).single().songs.map { fed -> songs.first { it.ref == fed.second } }
+        val lone = song("Music/Lone.mp3", artist = null, id = 900L)
+        val moved = batch.map { song("Music/Moved/${it.title}.mp3", title = it.title, artist = it.artist, album = it.album, genre = it.genre, id = it.ref.mediaStoreId, addedAt = 1L) }
+        val after = feeding(Library.of(moved + lone, Settings()))
+        assertTrue(moved.any { after.queueReason(auto.id, it.path) is Reason.LikeQueue })
+        val again = after.feed(QueueBook().play(listOf(lone.ref), 0, source, now).book.current!!.copy(id = auto.id), Repeat.OFF, autoplay = true).single().songs.map { it.second.path }
+        assertTrue("${again.size}", again.size > AUTOPLAY_SONGS / 2)
+        assertEquals(emptyList<Reason>(), again.mapNotNull { after.queueReason(auto.id, it) }.filterIsInstance<Reason.LikeQueue>())
+    }
+
+    @Test
+    fun `a suggestion the user placed keeps its reason however often the others are picked again`() = runBlocking {
+        val many = (0 until 300).map { n -> song("Music/Artist ${n % 60}/Song $n.mp3", title = "Song $n", artist = "Artist ${n % 60}", album = "Album ${n % 60}", genre = "Genre ${n % 3}", id = n + 1L, addedAt = 1L) }
+        val service = feeding(Library.of(many, Settings()))
+        val queue = QueueBook().play(many.take(3).map { it.ref }, 2, source, now).book.current!!
+        val placed = service.feed(queue, Repeat.OFF, autoplay = true).single().songs.map { it.second }.first { service.queueReason(queue.id, it.path) != null }
+        val own = service.queueReason(queue.id, placed.path)
+        val moved = queue.copy(items = queue.items + QueueItem(99, placed, suggested = Suggested.AUTOPLAY, placed = true))
+        repeat(6) { service.feed(moved, Repeat.OFF, autoplay = true, ended = true) }
+        val kept = Json.parseToJsonElement(reasonsFile.readText()).jsonObject.getValue("queues").jsonArray.single().jsonObject.getValue("songs").jsonArray
+        assertEquals("set-up: no room for all", 60, kept.size)
+        assertEquals(own, service.queueReason(queue.id, placed.path))
     }
 
     @Test

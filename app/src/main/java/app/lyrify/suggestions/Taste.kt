@@ -332,20 +332,22 @@ class Lead(val songs: List<Song>, val searching: Boolean)
 
 /**
  * The songs that lead at [now] after [plays] (the oldest first): kept since the last run of early skips, or still playing
- * for [LEADS_AFTER_MS]. A pause of more than [SESSION_GAP_MS] or a song others chose ends the session.
+ * for [LEADS_AFTER_MS]. A pause of more than [SESSION_GAP_MS] or a song others chose ends the session. A play after now was
+ * logged while the clock was ahead, and says nothing.
  */
 fun leading(plays: List<LoggedPlay>, library: Library, now: Long, weights: Weights = Weights()): Lead {
     val kept = ArrayList<Song>()
     var skips = 0
     var next = now
-    for (i in plays.indices.reversed()) {
+    val last = plays.indexOfLast { it.startedAt <= now }
+    for (i in last downTo 0) {
         val play = plays[i]
         if (kept.size == LEAD_SONGS || othersChose(play) || next - (play.startedAt + play.heardMs) > SESSION_GAP_MS) break
         next = play.startedAt
         skips = if (earlySkip(play, weights)) skips + 1 else 0
         if (skips >= weights.runSkips) return Lead(kept, searching = kept.isEmpty())
         val song = library.resolver.find(play.song)?.takeIf { music(library, it) && it !in kept } ?: continue
-        val playing = i == plays.lastIndex && play.start != null && play.end == null && play.heardMs >= LEADS_AFTER_MS
+        val playing = i == last && play.start != null && play.end == null && play.heardMs >= LEADS_AFTER_MS
         if (playing || (heardOf(play, song.durationMs, weights)?.weight ?: 0.0) > 0) kept += song
     }
     return Lead(kept, searching = false)

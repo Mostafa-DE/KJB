@@ -40,7 +40,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -50,6 +52,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -251,6 +254,77 @@ class SkipsAppTest {
             }
         }
         return pickings
+    }
+
+    // Why this? of the songs picked again
+
+    private val reasonsFile get() = File(app.filesDir, "queue-reasons.json")
+
+    /** Why each of [items] came into queue [id], as Up next asks. */
+    private fun said(items: List<QueueItem>, id: String = queue.id): List<Reason?> = items.map { item -> done { SuggestionsGraph.suggestions(app).queueReason(id, item.song.path) } }
+
+    /** [change] on the main thread as the next picking has its reasons in the file, before its songs go in. */
+    private fun asKept(change: () -> Unit) = put("queueReasonsFile") {
+        val first = AtomicBoolean(true)
+        object : File(reasonsFile.path) {
+            override fun getParentFile(): File? {
+                if (first.getAndSet(false)) runBlocking(Dispatchers.Main) { change() }
+                return super.getParentFile()
+            }
+        }
+    }
+
+    @Test
+    fun `a song picked again after a search says the song found, in the file before it comes in`() = withAutoplay {
+        search()
+        val found = unqueued(1)
+        core.change { it.playNext(listOf(found), queue.source, clock)!!.book }
+        val before = waiting
+        assertTrue("set-up: they say the queue", said(before).any { it is Reason.LikeQueue && it.song == null })
+        var asTheyCame = ""
+        scope.launch(Dispatchers.Unconfined) {
+            core.book.first { book -> book.current!!.run { items.drop(index + 1) }.let { now -> now.isNotEmpty() && now.none { it in before } } }
+            asTheyCame = reasonsFile.readText()
+        }
+        plays(queue.index + 1, 45, left = false)
+        until("picked again") { waiting.isNotEmpty() && waiting.none { it in before } }
+        val close = waiting.filter { item -> wide.single { it.path == item.song.path }.genre == "Genre 1" }
+        assertTrue("${close.size}", close.size >= 15)
+        assertEquals(waiting.map { if (it in close) found.path else null }, said(waiting).map { (it as Reason.LikeQueue?)?.song })
+        close.forEach { item ->
+            assertTrue(asTheyCame, Regex("\\{\"path\":\"${Regex.escape(item.song.path)}\",\"id\":\\d+,\"why\":\\{\"type\":\"queue\",\"name\":\"[^\"]+\",\"song\":\"${Regex.escape(found.path)}\"").containsMatchIn(asTheyCame))
+        }
+    }
+
+    @Test
+    fun `suggestions the user moves as they are picked again keep their own reasons`() = withAutoplay {
+        search()
+        // Like the queue, so the same songs are picked again, for another reason.
+        core.change { it.playNext(listOf(unqueued(2)), queue.source, clock)!!.book }
+        val old = waiting.drop(1)
+        val own = said(old)
+        assertTrue("$own", own.any { it != null })
+        asKept { old.forEach { item -> core.change { it.move(it.currentId!!, it.current!!.items.indexOfFirst { one -> one.uid == item.uid }, it.current!!.items.lastIndex) } } }
+        plays(queue.index + 1, 45, left = false)
+        until("picked again") { waiting.size == old.size + AUTOPLAY_SONGS }
+        assertEquals(old.map { it.uid }, waiting.filter { it.placed }.map { it.uid })
+        assertEquals(own, said(old))
+    }
+
+    @Test
+    fun `the suggestions of a queue left as they are picked again keep their own reasons`() = withAutoplay {
+        search()
+        core.change { it.playNext(listOf(unqueued(2)), queue.source, clock)!!.book }
+        val old = waiting.drop(1)
+        val own = said(old)
+        assertTrue("$own", own.any { it != null })
+        val (left, other) = queue.id to unqueued(0)
+        asKept { core.change { it.play(listOf(other), 0, QueueSource(SourceKind.PLAYLIST, "walk", "Long walk"), clock).book } }
+        plays(queue.index + 1, 45, left = false)
+        until("Autoplay's songs in the other queue") { queue.id != left && waiting.size == AUTOPLAY_SONGS }
+        assertEquals(old, core.book.value.queue(left)!!.run { items.drop(index + 1) })
+        assertEquals(own, said(old, left))
+        assertTrue(said(waiting).any { it != null })
     }
 
     @Test

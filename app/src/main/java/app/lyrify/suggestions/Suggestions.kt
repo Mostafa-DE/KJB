@@ -42,6 +42,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.BufferOverflow
@@ -403,13 +404,21 @@ class Suggestions(
         }
     }
 
-    /** Why each of [picks] came into queue [queueId], kept for Up next and Why this?; written only when it says something new. */
-    private suspend fun keep(queueId: String, picks: List<Pick>) = lock.withLock {
+    /**
+     * Why each of [picks] came into [queue], kept for Up next and Why this?; written only when it says something new. A song
+     * that left the queue keeps its reason for an Undo, but is the first to go once there are [REASONS_KEPT].
+     */
+    private suspend fun keep(queue: Queue, library: Library, picks: List<Pick>) = lock.withLock {
         val before = queueReasons()
-        val paths = picks.mapTo(HashSet()) { it.song.ref.path }
-        val others = before.queues.firstOrNull { it.id == queueId }?.songs.orEmpty().filter { it.path !in paths }
+        val paths = picks.mapTo(HashSet()) { it.song.path }
+        val inQueue = queue.items.mapTo(HashSet()) { it.song.path }
+        val others = before.queues.firstOrNull { it.id == queue.id }?.songs.orEmpty()
+            .map { it to (library.resolver.find(SongRef(it.path, it.id))?.path ?: it.path) }
+            .filter { (_, path) -> path !in paths }
+            .sortedBy { (_, path) -> path in inQueue }
+            .map { (kept) -> kept }
         val songs = (others + picks.mapNotNull { pick -> pick.reason?.let { QueueReason(pick.song.ref.path, pick.song.ref.mediaStoreId, it.kept()) } }).takeLast(REASONS_KEPT)
-        val after = KeptReasons((before.queues.filter { it.id != queueId } + QueueReasons(queueId, songs)).filter { it.songs.isNotEmpty() }.takeLast(QUEUES_KEPT))
+        val after = KeptReasons((before.queues.filter { it.id != queue.id } + QueueReasons(queue.id, songs)).filter { it.songs.isNotEmpty() }.takeLast(QUEUES_KEPT))
         if (after == before) return@withLock
         queueReasons = after
         save(queueReasonsFile, KeptReasons.serializer(), after)
@@ -546,8 +555,26 @@ class Suggestions(
             if (picks.isNotEmpty()) out += Feed(queue.id, Suggested.AUTOPLAY, picks.map { last to it.song.ref })
             put += picks
         }
-        if (put.isNotEmpty()) keep(queue.id, put)
+        if (put.isNotEmpty()) keep(queue, library, put)
         out
+    }
+
+    /** [feed], whose songs [put] puts in: when they don't go in after all, the reasons are again as they were. Whether they went in. */
+    suspend fun feed(queue: Queue, repeat: Repeat, autoplay: Boolean, ended: Boolean, without: Set<String>, put: (List<Feed>) -> Boolean): Boolean {
+        val before = withContext(compute) { lock.withLock { queueReasons() } }
+        var went = false
+        try {
+            went = put(feed(queue, repeat, autoplay, ended, without))
+        } finally {
+            if (!went) withContext(NonCancellable + compute) {
+                lock.withLock {
+                    if (queueReasons() == before) return@withLock
+                    queueReasons = before
+                    save(queueReasonsFile, KeptReasons.serializer(), before)
+                }
+            }
+        }
+        return went
     }
 
     private suspend fun smart(playing: Song?, upcoming: List<Upcoming>, inQueue: Set<String>, startedAlbum: String?): List<Insert> = withContext(compute) {
@@ -754,13 +781,15 @@ class SuggestionsPart : ServicePart {
             val gone = asked.items.map { it.song.path }.toSet() - queue.items.map { it.song.path }.toSet()
             val left = core.book.value.unsuggest(queue.id, Suggested.AUTOPLAY, evenPlaced = false).unsuggest(queue.id, Suggested.SMART_SHUFFLE, evenPlaced = false).queue(queue.id) ?: return
             val ended = left.index == left.items.lastIndex || queue.items.drop(queue.index + 1).any { it.suggested == Suggested.AUTOPLAY }
-            val feeds = suggestions.feed(left, repeat, autoplay, ended, without = gone)
-            var changed = false
-            core.upkeep { book ->
-                changed = book.current?.copy(positionMs = queue.positionMs, updatedAt = queue.updatedAt) != queue
-                if (changed) book else feeds.fold(book) { fed, feed -> fed.unsuggest(feed.queueId, feed.by, evenPlaced = false).suggest(feed.queueId, feed.songs, feed.by) }
+            val went = suggestions.feed(left, repeat, autoplay, ended, without = gone) { feeds ->
+                var same = false
+                core.upkeep { book ->
+                    same = book.current?.copy(positionMs = queue.positionMs, updatedAt = queue.updatedAt) == queue
+                    if (same) feeds.fold(book) { fed, feed -> fed.unsuggest(feed.queueId, feed.by, evenPlaced = false).suggest(feed.queueId, feed.songs, feed.by) } else book
+                }
+                same
             }
-            if (!changed) return
+            if (went) return
         }
     }
 
