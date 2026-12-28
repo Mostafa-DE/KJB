@@ -271,6 +271,9 @@ actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
 @Composable
 internal actual fun SheetWindowExit() = Unit
 
+@Composable
+internal actual fun SheetWindowBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>) -> Unit) = PredictiveBack(enabled, onBack)
+
 internal actual fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset) = addPointerInputChange(change, at - change.position)
 
 internal actual val dragsReadTheScreen: Boolean = false

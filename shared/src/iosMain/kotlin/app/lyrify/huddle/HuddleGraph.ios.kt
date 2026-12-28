@@ -7,12 +7,15 @@ import app.lyrify.SecureRandom
 import app.lyrify.library.COVER_PIXELS_MAX
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.library.scaledIn
 import app.lyrify.phoneLog
 import app.lyrify.player.CoverFound
+import app.lyrify.player.IosPlayerGraph
+import app.lyrify.player.QueueBook
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
@@ -46,14 +49,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileHandle
@@ -128,7 +136,7 @@ class IosHuddleGraph(
     val folder: Path,
     documents: Path,
     library: IosLibraryGraph,
-    settings: Flow<Settings>,
+    private val settings: Flow<Settings>,
     /** The favourite songs. */
     favourites: Flow<List<SongRef>>,
     host: String,
@@ -148,6 +156,10 @@ class IosHuddleGraph(
     /** The player's plays without a book's, in its order: the process's are [played]. */
     private val events: ReceiveChannel<PlayEvent> = Channel(),
     private val picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read,
+    /** The player's queues and the playlists, whose songs stay ([SongFiles.resume]); null, as given none, when they can't be read: then no song goes. */
+    queues: Flow<QueueBook?> = flowOf(null),
+    playlists: Flow<PlaylistsState?> = flowOf(null),
+    updateLists: suspend ((PlaylistsState) -> PlaylistsState) -> Boolean = { false },
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -165,16 +177,19 @@ class IosHuddleGraph(
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
     val history = SqlHuddleLog(plays, log = log)
 
+    /** The server's clock, as its answers say it. */
+    private val time = ServerTime(::sinceBootNanos)
+
     /** The live link from its opening on, till its close is done or it is dropped: once open, the server sends this phone no wake-up. */
     internal val link = MutableStateFlow<SocketLink?>(null)
 
     /** With no linger: iOS stops KJB before a minute is over, and the server would still take it for watching. */
-    internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, followed(it), clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble, times = SocketTimes(lingerMs = 0)) }
+    internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, followed(it), clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble, times = SocketTimes(lingerMs = 0), time = time) }
 
     /** The hosts KJB reads invite links of, as Android's HuddleGraph.hosts. */
     val hosts: List<String> = listOf(host, domain)
 
-    private val client = HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log)
+    private val client = HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log, time)
 
     /** The Camp friends may join, named in each now: none till [camp] is made below. */
     @Volatile
@@ -195,6 +210,8 @@ class IosHuddleGraph(
         photos = photos,
         // One claiming over 1024 px a side opens here, yet :shared-ui's NowCover.picture draws none, so its face keeps its letter.
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
+        // No play is counted on the iPhone yet, so no card there says "Not played yet".
+        countsPlays = false,
     )
 
     /** KJB is in the foreground ([watch]). */
@@ -218,7 +235,7 @@ class IosHuddleGraph(
 
     private val jobs = SongFileJobs(scope, network, open, log, order = { order() }, run = ::transfer)
 
-    private val phone = IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, unlocked)
+    private val phone = IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, unlocked, queues, playlists, updateLists)
 
     /** Friends' song files, sent and received, as Android's HuddleGraph makes them; what was under way goes on. */
     val files: SongFiles = SongFiles(
@@ -239,6 +256,8 @@ class IosHuddleGraph(
             }
 
             override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = huddle.post(friendId, wake, make)
+
+            override val time = this@IosHuddleGraph.time
         },
         client,
         client,
@@ -309,16 +328,43 @@ class IosHuddleGraph(
     private val notices = MutableStateFlow<OwnNotices?>(null)
     private var knocks: Job? = null
 
+    /** What KJB's own notification says, null once it went. Main thread only. */
+    private var said: PushNotice? = null
+
+    /** Held by one message from its words to its notification, so the newest shows last. */
+    private val saying = Mutex()
+
     init {
         // The server sends no notification for what KJB reads over a link it holds. In front as it is read (Android's rule)
-        // or as it would show, it needs none.
+        // or as it would show, it needs none. A Camp's end takes its invite away, as on Android.
         huddle.plug { friend, message ->
-            if (!front.value && noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) {
-                // A read runs on as KJB leaves the front, also before its screen is made and gives [notices].
-                val own = notices.filterNotNull().first()
-                if (!front.value) own.sent()
+            val over = (message as? Message.CampSignal)?.takeIf { it.type == CampSignalType.END }?.campId
+            val notice = if (front.value) null else noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps }
+            if (over != null || notice != null) scope.launch(Dispatchers.Main) {
+                saying.withLock {
+                    // A read runs on as KJB leaves the front, also before its screen is made and gives [notices].
+                    val own = notices.filterNotNull().first()
+                    if (notice == null) {
+                        if ((said as? PushNotice.CampStarted)?.campId == over) {
+                            own.inviteOver()
+                            said = null
+                        }
+                    } else {
+                        val (title, body) = own.words(notice)
+                        if (!front.value) {
+                            own.sent(title, body)
+                            said = notice
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /** KJB is in front: its notifications go. Main thread only. */
+    private fun opened() {
+        said = null
+        notices.value?.opened()
     }
 
     /**
@@ -327,7 +373,7 @@ class IosHuddleGraph(
      */
     fun show(notices: OwnNotices) {
         this.notices.value = notices
-        if (front.value) notices.opened()
+        if (front.value) opened()
         knocks?.cancel()
         knocks = scope.launch(Dispatchers.Main) {
             var asking = emptySet<String>()
@@ -441,6 +487,11 @@ class IosHuddleGraph(
         val tokens = SwiftTokens(firebase).also { this.tokens = it }
         val address = PushAddress(huddle, tokens, scope, log).also { this.address = it }
         scope.launch { address.keep() }
+    }
+
+    /** What the notification extension reads kept in [keys] as the friends and settings change ([keepNotifyKeys]). */
+    fun keepNotify(keys: NotifyKeys) {
+        scope.launch { keepNotifyKeys(huddle.state, settings.map { it.huddle }, keys, log) }
     }
 
     /** [token], told by Firebase itself, if it counts ([SwiftTokens.telling]). */
@@ -642,7 +693,7 @@ class IosHuddleGraph(
             center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ ->
                 sync = sync ?: huddle.syncWhileInFront()
                 front.value = true
-                notices.value?.opened()
+                opened()
                 finishParts()
                 scope.launch { files.resume() }
                 scope.launch { address?.check() }
@@ -659,7 +710,7 @@ class IosHuddleGraph(
         if (started()) {
             sync = huddle.syncWhileInFront()
             front.value = true
-            notices.value?.opened()
+            opened()
         }
         // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
         // however busy the other threads are.
@@ -728,6 +779,9 @@ class IosHuddleGraph(
             awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
             paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
             picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read,
+            queues: Flow<QueueBook?> = flow { emitAll(withContext(Dispatchers.Main) { IosPlayerGraph.graph.core.read }) },
+            playlists: Flow<PlaylistsState?> = flow { emitAll(IosPlaylists.store().state.map { it.takeIf(PlaylistsState::readable) }) },
+            updateLists: suspend ((PlaylistsState) -> PlaylistsState) -> Boolean = { IosPlaylists.store().update(it) },
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
             made ?: run {
@@ -752,6 +806,9 @@ class IosHuddleGraph(
                     playing = sounding,
                     events = played,
                     picture = picture,
+                    queues = queues,
+                    playlists = playlists,
+                    updateLists = updateLists,
                 )
             }.also { graph ->
                 made = graph
@@ -826,13 +883,19 @@ class IosHuddleGraph(
 }
 
 /**
- * KJB's own notifications while it is not in front ([IosHuddleGraph.show]), with no name in them, as the server's have none:
- * iOS's (:shared-ui's IosNotices), a list in tests. Main thread only.
+ * KJB's own notifications while it is not in front ([IosHuddleGraph.show]): iOS's (:shared-ui's IosNotices), a list in tests.
+ * Main thread only.
  */
 @HiddenFromObjC
 interface OwnNotices {
-    /** A friend's card, invite or ask came: the server's own notification for it, and in that one's place. */
-    fun sent()
+    /** The title and text of [notice], as Android's. */
+    suspend fun words(notice: PushNotice): Pair<String, String>
+
+    /** A friend's card, invite or ask came: its own notification, in the place of the one before and of the server's. */
+    fun sent(title: String, body: String)
+
+    /** The Camp whose invite shows ended. */
+    fun inviteOver()
 
     /** A friend asks to join this phone's Camp ([CampView.knocks]). */
     fun knocked()
@@ -876,10 +939,14 @@ private fun backgroundTask(expired: () -> Unit): () -> Unit {
 
 /**
  * Huddle started as KJB launches (KJBApp.swift), off the main thread as Android's MainActivity starts its graph. Swift's
- * [firebase] starts only once there is a friend.
+ * [firebase] starts only once there is a friend; [keys] is written at each launch ([IosHuddleGraph.keepNotify]).
  */
-fun startHuddle(firebase: SwiftFirebase) {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { IosHuddleGraph.graph().keepAddress(firebase) }
+fun startHuddle(firebase: SwiftFirebase, keys: NotifyKeys) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
+        val graph = IosHuddleGraph.graph()
+        graph.keepNotify(keys)
+        graph.keepAddress(firebase)
+    }
 }
 
 /**

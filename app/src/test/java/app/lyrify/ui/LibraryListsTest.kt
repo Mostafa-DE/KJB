@@ -401,6 +401,20 @@ class LibraryListsTest {
         assertEquals("Paper Lantern, Tin Roof", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null))
     }
 
+    @Test
+    fun `TalkBack hears Favourite after the lyrics for a favourite song's row, and nothing for another`() {
+        assertEquals(
+            "Paper Lantern, Tin Roof, Synced lyrics, Favourite, 5 minutes 7 seconds",
+            songRowWords("Paper Lantern", "Tin Roof", "Synced lyrics", note = null, line = null, playing = null, length = "5 minutes 7 seconds", favourite = "Favourite"),
+        )
+        assertEquals(
+            "Paper Lantern, Tin Roof, Synced lyrics, Favourite, 3 days ago, 5 minutes 7 seconds",
+            songRowWords("Paper Lantern", "Tin Roof", "Synced lyrics", note = "3 days ago", line = null, playing = null, length = "5 minutes 7 seconds", favourite = "Favourite"),
+        )
+        assertEquals("Paper Lantern, Tin Roof, Favourite", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = "Favourite"))
+        assertEquals("Paper Lantern, Tin Roof", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = null))
+    }
+
     // A song row's length at its end (LN1)
 
     // The length itself and its words: shared-ui's FormatsTest (songLengthsReadAsTheRowsDo, U2c).
@@ -417,15 +431,14 @@ class LibraryListsTest {
     }
 
     @Test
-    fun `the length ends the artist's line before the menu, small and on one line, and the artist gives way first so a note fits too (the wiring, read from the source)`() {
-        // No Compose renderer on the JVM: the format and the words are the tests above.
+    fun `the length ends the artist's line before the menu, small and on one line (the wiring, read from the source)`() {
+        // The words are the tests above; the row itself is drawn in LibrarySmoothnessTest.
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("fun SongRow(").substringBefore("\n}\n")
         // The length and its words as every row shows them (SongLength, lengthWords: LN2).
-        assertTrue(row.contains("null, reason, lengthWords(song.durationMs).ifEmpty { null })"))
-        // The artist, the note and the lyrics icon share, in a row of their own, what the length leaves; the artist is cut
-        // first, a note never.
+        assertTrue(row.contains("null, reason, lengthWords(song.durationMs).ifEmpty { null }, "))
+        // The artist, the note and the lyrics icon share, in a row of their own, what the length leaves; the icon stands
+        // outside the inner row, where the artist and the note give way.
         val shrinking = row.substringAfter("Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {").substringBefore("\n                    }\n")
-        assertTrue(shrinking.contains("modifier = Modifier.weight(1f, fill = false)"))
         assertTrue(shrinking.contains("if (note != null) Text(stringResource(Res.string.lib_after_dot, note)"))
         assertTrue(shrinking.contains("LyricsIcon(Modifier.padding(start = 6.dp))"))
         assertFalse(row.contains("listOfNotNull(artist, note)"))

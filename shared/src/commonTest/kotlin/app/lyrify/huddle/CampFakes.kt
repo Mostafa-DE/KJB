@@ -441,14 +441,27 @@ internal class FakeFiles : CampFiles {
 
     override fun room(size: Long): Boolean = room
 
-    override fun fetch(file: SongFile, how: CampFetch) {
+    /** What each fetch to keep a song would ask of a friend's copy, asked by the test. */
+    val keeps = mutableListOf<suspend () -> Unit>()
+
+    override fun fetch(file: SongFile, how: CampFetch, keep: suspend () -> Unit) {
         fetched += file to how
+        if (how == CampFetch.KEEP) keeps += keep
     }
 
     override fun playable(hash: String): SongRef? = here[hash]
 
     /** Songs [playable] still names from an earlier look, though their files were deleted since. */
     val gone = mutableSetOf<String>()
+
+    /** Friends' copies on Listen first ([keepHere]), and each time one was asked to be kept. */
+    val listenFirst = mutableSetOf<String>()
+    val keepAsks = mutableListOf<String>()
+
+    override suspend fun keepHere(hash: String): Boolean {
+        keepAsks += hash
+        return hash in listenFirst
+    }
 
     override suspend fun playableNow(hash: String): SongRef? {
         looks++

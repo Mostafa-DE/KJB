@@ -72,11 +72,13 @@ import app.lyrify.huddle.Invites
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.SONG_FILE_SCHEME
 import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.Sent
 import app.lyrify.huddle.campJoins
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
@@ -87,6 +89,7 @@ import app.lyrify.sharedui.camp_invite_newer
 import app.lyrify.sharedui.camp_invite_old
 import app.lyrify.sharedui.camp_join
 import app.lyrify.sharedui.camp_join_ask
+import app.lyrify.sharedui.camp_keep
 import app.lyrify.sharedui.camp_not_joined
 import app.lyrify.sharedui.camp_queue
 import app.lyrify.sharedui.camp_start_with
@@ -105,6 +108,7 @@ import app.lyrify.sharedui.huddle_friends_since_sees
 import app.lyrify.sharedui.huddle_get_it
 import app.lyrify.sharedui.huddle_invite
 import app.lyrify.sharedui.huddle_invite_gets_it
+import app.lyrify.sharedui.huddle_listen_note
 import app.lyrify.sharedui.huddle_maybe
 import app.lyrify.sharedui.huddle_maybe_no
 import app.lyrify.sharedui.huddle_maybe_title
@@ -425,9 +429,6 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         onDismiss()
         onSendBack(kept.friend)
     }
-    if (playNow && card.kind == CardKind.SONG && graph.features.player) {
-        LaunchedEffect(found) { (found?.singleOrNull() as? Match.Found)?.let { play(listOf(it.song)) } }
-    }
     if (card.kind == CardKind.SONG) {
         val song = card.songs.first()
         val match = found?.firstOrNull()
@@ -439,6 +440,15 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         val arriving = (if (copy != null) (copy as? CopyState.File)?.file else card.file?.let { incoming[it.fileId] })?.takeIf { match !is Match.Found }
         // The card's file, with another version of the song here (u6): theirs only on Get it, and not offered if this phone can't play it.
         val other = card.file?.let { incoming[it.fileId] }?.takeIf { it.stage == FileStage.OTHER_COPY && !it.cannotPlay(graph::plays) }
+        // Keep on a Listen first copy: kept at once, asking only when another version is here (u6).
+        var keeping by remember { mutableStateOf(false) }
+        // The postcard's Play: a song you have, or a Listen first copy here, plays at once; one still coming opens the sheet.
+        if (playNow && graph.features.player) {
+            LaunchedEffect(found) {
+                found ?: return@LaunchedEffect
+                ((found.singleOrNull() as? Match.Found)?.song ?: arriving?.let(files::listen))?.let { play(listOf(it)) }
+            }
+        }
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
@@ -476,6 +486,13 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                             modifier = Modifier.fillMaxWidth(),
                             kind = ButtonKind.SECONDARY,
                         )
+                    }
+                    // A Listen first copy: played from the card, kept into the library only on Keep.
+                    arriving?.listen == true && arriving.stage == FileStage.SAVED -> {
+                        LyrifyButton(stringResource(Res.string.huddle_play), onClick = { files.listen(arriving)?.let { play(listOf(it)) } }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
+                        if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
+                        LyrifyButton(stringResource(Res.string.camp_keep), onClick = { keeping = true }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.DOWNLOAD))
+                        if (keeping) CampSaveAsk(SongRef("$SONG_FILE_SCHEME://${arriving.fileId}"), onDismiss = { keeping = false }, asked = true) {}
                     }
                     offer is PeekOffer.Play -> {
                         if (graph.features.player) LyrifyButton(stringResource(Res.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
@@ -545,6 +562,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                         Text(localSong(offer.song), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                // Said where Keep is, from the first day on.
+                arriving?.listen == true && arriving.stage == FileStage.SAVED -> if (goes(arriving)) Text(stringResource(Res.string.huddle_listen_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 // What Get <name>'s copy does; every later step is on the button, its file's on the chip too.
                 arriving == null && copy == CopyState.Offer && offer == PeekOffer.Missing && graph.features.songFiles -> Text(copyWords(copy, from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }

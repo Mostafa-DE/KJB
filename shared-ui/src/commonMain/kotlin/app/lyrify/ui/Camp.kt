@@ -50,6 +50,7 @@ import app.lyrify.sharedui.camp_temp_host
 import app.lyrify.sharedui.camp_wait_download
 import app.lyrify.sharedui.huddle_file_expired
 import app.lyrify.sharedui.huddle_file_failed
+import app.lyrify.sharedui.huddle_keep_ask
 import app.lyrify.sharedui.player_not_on_phone
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getPluralString
@@ -62,9 +63,10 @@ import org.jetbrains.compose.resources.stringResource
  * who they are), the [host], [away] (their own Pause or music, quiet for a while: greyed; a host only by its own, tl3), and
  * a member [getting] the song as the host lists them; and while only the host controls, one the host lets [controls] and
  * a friend the host [canControl] (on the host's phone; cm1). A member grabbing a [drink], or one the host [lost] (4.5).
- * What their row offers for a friend request, [meet] ([campMeet], F2).
+ * What their row offers for a friend request, [meet] ([campMeet], F2). On the host's phone, a friend whose KJB is before
+ * 4.5 ([oldSocial]): it reads none of the hearts and phrases ([Messages.SOCIAL_LEVEL]).
  */
-data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false, val drink: Boolean = false, val lost: Boolean = false, val meet: MeetState? = null)
+data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false, val drink: Boolean = false, val lost: Boolean = false, val meet: MeetState? = null, val oldSocial: Boolean = false)
 
 /**
  * Who is in [view]'s Camp, the host first, then the members as its state lists them (listening first, Q14): your
@@ -83,7 +85,7 @@ fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
         val friend = huddle.friends.firstOrNull { it.self != null && it.self == member.self }
-        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost, meet = campMeet(view, huddle, member))
+        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost, meet = campMeet(view, huddle, member), oldSocial = hosting && friend != null && friend.level < Messages.SOCIAL_LEVEL)
     }
 }
 
@@ -237,16 +239,16 @@ fun campSuggests(view: CampView, self: String?, social: Boolean): Boolean =
 
 /**
  * Why a Camp song has no own copy yet ([campWaitWords]): failed, expired, no room, kept temporary by the host, Save offered,
- * or still downloading; with nothing loaded ([campNoSong]) also not on this phone, its host, or not sent by the host.
+ * Keep offered (a friend's Listen first copy), or still downloading; with nothing loaded ([campNoSong]) also not on this phone, its host, or not sent by the host.
  */
-enum class CampWait { FAILED, EXPIRED, NO_ROOM, TEMP_HOST, SAVE_ASK, DOWNLOAD, NOT_HERE, NOT_SENDING }
+enum class CampWait { FAILED, EXPIRED, NO_ROOM, TEMP_HOST, SAVE_ASK, KEEP_ASK, DOWNLOAD, NOT_HERE, NOT_SENDING }
 
 /**
  * Why [playing] has no own copy yet (:app's campOwnSong null), for the Camp's heart and More and the cover's double tap: its
  * download still to come, or why this phone will not keep it: it could not be received, it expired, or no room (a full
  * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12). A
  * temporary copy ([IncomingFile.temporary], fx14), coming or here, offers "Save this song to keep it?" while [view]'s host
- * lets members keep songs, else says the host keeps them temporary.
+ * lets members keep songs, else says the host keeps them temporary. A friend's Listen first copy asks "Keep this song?" once it is here.
  */
 fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>, view: CampView): CampWait {
     val entry = incoming[playing.path.substringAfter("://")]
@@ -255,6 +257,7 @@ fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streami
         entry?.stage == FileStage.EXPIRED -> CampWait.EXPIRED
         entry?.stage == FileStage.NO_ROOM -> CampWait.NO_ROOM
         entry?.temporary == true -> if (view.state?.membersKeep == false) CampWait.TEMP_HOST else CampWait.SAVE_ASK
+        entry?.listen == true && entry.stage == FileStage.SAVED -> CampWait.KEEP_ASK
         entry == null && playing.path.substringAfter("://") in streaming -> CampWait.NO_ROOM
         else -> CampWait.DOWNLOAD
     }
@@ -269,6 +272,7 @@ fun campWaitText(wait: CampWait, host: String = ""): String = stringResource(
         CampWait.NO_ROOM -> Res.string.camp_not_saved_room
         CampWait.TEMP_HOST -> Res.string.camp_temp_host
         CampWait.SAVE_ASK -> Res.string.camp_save_ask
+        CampWait.KEEP_ASK -> Res.string.huddle_keep_ask
         CampWait.DOWNLOAD -> Res.string.camp_wait_download
         CampWait.NOT_HERE -> Res.string.player_not_on_phone
         CampWait.NOT_SENDING -> Res.string.camp_not_sending

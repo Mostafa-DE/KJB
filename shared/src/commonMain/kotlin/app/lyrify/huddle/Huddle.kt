@@ -98,6 +98,8 @@ class Huddle(
     private val opens: (NowCover) -> Boolean,
     /** The message an opened box holds; one it throws an [IllegalArgumentException] on counts as one that does not open. */
     private val decode: (ByteArray) -> Message? = Messages::decode,
+    /** Whether this phone counts plays: a friend's card is not played yet till one of its song counts; without, each comes as played. */
+    private val countsPlays: Boolean = true,
 ) {
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
@@ -362,7 +364,7 @@ class Huddle(
         val now = clock()
         photos.load()
         var friend = friendOf(join.name, join.outBox, join.inBox, join.outKey, join.inKey, join.joinId).copy(self = join.self, level = join.level)
-        val card = join.card?.let { Received(newId(MESSAGE_ID_BYTES), friend.id, now, it) }
+        val card = join.card?.let { Received(newId(MESSAGE_ID_BYTES), friend.id, now, it, played = !countsPlays) }
         var asked = false
         // The same join answered twice (a second tap, the sheet again after a turn of the phone): one friend.
         var already: Friend? = null
@@ -888,6 +890,17 @@ class Huddle(
     /** The card [id], either way: the card opened from a list; null for none. */
     suspend fun card(id: String): KeptCard? = moved().card(id)
 
+    /** The cards friends sent not played yet; empty when the history cannot be read. */
+    suspend fun unplayed(): List<Received> = moved().unplayed().orEmpty()
+
+    /** The play log was read for cards not played yet up to its [write] (its own count): the next pass reads only the plays written after it. */
+    suspend fun playsRead(write: Long): Boolean = withContext(NonCancellable) { storage.change { it.copy(playsRead = write) } }
+
+    /** The cards [ids] played ("Not played yet" goes): one write, so the cards are read again once. */
+    suspend fun cardsPlayed(ids: List<String>): Boolean = withContext(NonCancellable) {
+        moved().cardsPlayed(ids).also { if (it) _cardsWritten.update { count -> count + 1 } }
+    }
+
     /** The friend [friendId]'s plays of the last year, the newest first: [limit] from the [from]th ("What <name> played"). */
     suspend fun friendPlays(friendId: String, from: Int, limit: Int): List<FriendPlay> = moved().plays(friendId, from, limit).orEmpty()
 
@@ -1242,13 +1255,15 @@ class Huddle(
      * by its id ([Friend.seenPlays]); a now or a
      * Camp's state (or a member's reactions, 4.3) stays until a newer one: a box of only those asks no acknowledgement. Each box is read after where this
      * run got to ([readTo]), once kept. Then, outside the lock, each Camp's state read and each new Camp signal and song
-     * file's card go to the parts plugged in ([plugged]), in the order read. False when the server did not answer, the
+     * file's card go to the parts plugged in ([plugged]), as the server got them. False when the server did not answer, the
      * acknowledgement included.
      */
     private suspend fun fetch(waitMs: Long): Boolean {
         var heard = true
         // What goes to the parts plugged in once the locks are let go, by friend.
         val handOn = ArrayList<Pair<Friend, Message>>()
+        // By friend and message id: its seq, higher for a later one whichever friend sent it.
+        val places = HashMap<Pair<String, String>, Long>()
         val answered = reading.withLock {
             val friends = now().friends
             if (friends.isEmpty()) return true
@@ -1313,6 +1328,7 @@ class Huddle(
                         if (message == null) {
                             closed += one.seq
                         } else if (message !is Message.Play || message.id !in seen[friend.id].orEmpty()) {
+                            places.getOrPut(friend.id to message.id) { one.seq }
                             read += friend.id to when (message) {
                                 is Message.Now -> message.copy(at = one.at)
                                 is Message.Play -> message.copy(at = minOf(message.at, one.at))
@@ -1347,7 +1363,7 @@ class Huddle(
                 if (kept > 0) log("huddle: inbox kept $kept that did not open, to read again (not_opened)")
                 if (dropped > 0) log("huddle: inbox dropped $dropped that did not open (not_opened)")
                 // The cards and plays go to the history first, each once: a huddle.json write that fails after it reads them again.
-                val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card) } }
+                val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card, played = !countsPlays) } }
                 val plays = read.mapNotNull { (friendId, message) -> (message as? Message.Play)?.let { FriendPlay(friendId, minOf(it.at, now), it.song, it.favourite) } }
                 // The cards neither seen nor in the history before this read go to the parts, each once: one the server sends
                 // again long after the newest seen, or one read again after huddle.json could not be written, is there already
@@ -1427,7 +1443,7 @@ class Huddle(
             }
         }
         // In the caller's coroutine: the Camp reads from it which gate a sync's answer is for (F-26).
-        for ((friend, message) in handOn) {
+        for ((friend, message) in handOn.sortedBy { (friend, message) -> places[friend.id to message.id] }) {
             for (part in plugged) {
                 // A part that fails fails its own work only, never the sync or the other parts.
                 try {

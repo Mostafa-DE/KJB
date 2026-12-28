@@ -46,6 +46,8 @@ import app.lyrify.sharedui.tour_next
 import app.lyrify.sharedui.tour_skip
 import app.lyrify.sharedui.whats_new_added_by_text
 import app.lyrify.sharedui.whats_new_added_by_title
+import app.lyrify.sharedui.whats_new_any_phone_text
+import app.lyrify.sharedui.whats_new_any_phone_title
 import app.lyrify.sharedui.whats_new_built_text
 import app.lyrify.sharedui.whats_new_built_title
 import app.lyrify.sharedui.whats_new_camp_queue_text
@@ -55,6 +57,8 @@ import app.lyrify.sharedui.whats_new_camp_title
 import app.lyrify.sharedui.whats_new_camps_text
 import app.lyrify.sharedui.whats_new_camps_title
 import app.lyrify.sharedui.whats_new_card_count
+import app.lyrify.sharedui.whats_new_chapters_text
+import app.lyrify.sharedui.whats_new_chapters_title
 import app.lyrify.sharedui.whats_new_control_text
 import app.lyrify.sharedui.whats_new_control_title
 import app.lyrify.sharedui.whats_new_crew_text
@@ -72,8 +76,12 @@ import app.lyrify.sharedui.whats_new_getting_text
 import app.lyrify.sharedui.whats_new_getting_title
 import app.lyrify.sharedui.whats_new_join_text
 import app.lyrify.sharedui.whats_new_join_title
+import app.lyrify.sharedui.whats_new_listen_first_text
+import app.lyrify.sharedui.whats_new_listen_first_title
 import app.lyrify.sharedui.whats_new_listeners_text
 import app.lyrify.sharedui.whats_new_listeners_title
+import app.lyrify.sharedui.whats_new_long_titles_text
+import app.lyrify.sharedui.whats_new_long_titles_title
 import app.lyrify.sharedui.whats_new_lyrics_text
 import app.lyrify.sharedui.whats_new_lyrics_title
 import app.lyrify.sharedui.whats_new_mood_text
@@ -101,6 +109,8 @@ import app.lyrify.sharedui.whats_new_share_title
 import app.lyrify.sharedui.whats_new_shout_text
 import app.lyrify.sharedui.whats_new_shout_title
 import app.lyrify.sharedui.whats_new_skip
+import app.lyrify.sharedui.whats_new_small_things_text
+import app.lyrify.sharedui.whats_new_small_things_title
 import app.lyrify.sharedui.whats_new_smooth_text
 import app.lyrify.sharedui.whats_new_smooth_title
 import app.lyrify.sharedui.whats_new_social_text
@@ -122,6 +132,8 @@ import app.lyrify.sharedui.whats_new_together_title
 import app.lyrify.sharedui.whats_new_try
 import app.lyrify.sharedui.whats_new_update_text
 import app.lyrify.sharedui.whats_new_update_title
+import app.lyrify.sharedui.whats_new_who_moved_text
+import app.lyrify.sharedui.whats_new_who_moved_title
 import app.lyrify.sharedui.whats_new_widget_text
 import app.lyrify.sharedui.whats_new_widget_title
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -133,7 +145,8 @@ import org.jetbrains.compose.resources.stringResource
 
 // What's new (KJB 4.2, lane fx9; the owner's mockup whats-new-v1): once after an update, a sheet of cards about what
 // came in the releases since the one last seen, newest first, each with Try it where there is a place to try it. Settings
-// > About opens it again with every release's cards. A release adds its entry to [RELEASES]; nothing else changes.
+// > About opens it again with the cards of every release up to this build's. A release adds its entry to [RELEASES], and
+// its cards show once the build has its versionCode.
 
 /**
  * Where a card's Try it goes: the Huddle page (a Camp starts there), there at your photo and name ([PHOTO], av1), the
@@ -156,7 +169,7 @@ data class WhatsNewCard(val title: StringResource, val text: StringResource, val
 data class Release(val versionCode: Int, val name: String, val cards: List<WhatsNewCard>)
 
 /**
- * Every release's cards, the newest first. KJB 4.6 is versionCode 26, KJB 4.5 is 25, KJB 4.4.2 is 24, KJB 4.4.1 is 23, KJB 4.4 is 22, KJB 4.3 is 21 (a 4.3 test build
+ * Every release's cards, the newest first. KJB 4.7 is versionCode 27, KJB 4.6 is 26, KJB 4.5 is 25, KJB 4.4.2 is 24, KJB 4.4.1 is 23, KJB 4.4 is 22, KJB 4.3 is 21 (a 4.3 test build
  * was 20), KJB 4.2 is 19 (4.1.0 is 18). Each card's art takes the app's own deep accents (Theme.kt), the mockup's hues. 4.2: Camp's coral glow to the
  * ticket's purple, a friend's blue to the ink violet, the story's teal sea, a friend's amber to coral, and a friend's
  * violet to the ink violet. 4.3: the coral glow to the ticket's pink, a friend's blue to the ticket's purple, a friend's
@@ -167,10 +180,24 @@ data class Release(val versionCode: Int, val name: String, val cards: List<Whats
  * purple, and the medal's violet. 4.5: a friend's pink to amber, the coral glow to the ticket's pink, a friend's blue to
  * the ticket's purple, the story's teal to the ink violet, a friend's coral to the ticket's purple, and the medal's
  * violet to the ink violet. 4.6: a friend's pink to amber, the coral glow to the ticket's pink, a friend's blue to the
- * ticket's purple, a friend's coral to the ticket's purple, and the story's teal sea.
+ * ticket's purple, a friend's coral to the ticket's purple, and the story's teal sea. 4.7: the coral glow to the
+ * ticket's pink, a friend's blue to the ticket's purple, a friend's pink to amber, the story's teal sea, a friend's green
+ * to the story's deep sea, and the medal's violet to the ink violet.
  */
 @HiddenFromObjC
 val RELEASES: List<Release> = listOf(
+    Release(
+        27,
+        "4.7",
+        listOf(
+            WhatsNewCard(Res.string.whats_new_any_phone_title, Res.string.whats_new_any_phone_text, glyph(Glyph.SMARTPHONE), listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_listen_first_title, Res.string.whats_new_listen_first_text, glyph(Glyph.HEADPHONES), listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_who_moved_title, Res.string.whats_new_who_moved_text, glyph(Glyph.SKIP_NEXT_FILL), listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_long_titles_title, Res.string.whats_new_long_titles_text, glyph(Glyph.NOTES), listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
+            WhatsNewCard(Res.string.whats_new_chapters_title, Res.string.whats_new_chapters_text, glyph(Glyph.AUTO_STORIES), listOf(FriendColors[6], StoryTeal[2])),
+            WhatsNewCard(Res.string.whats_new_small_things_title, Res.string.whats_new_small_things_text, glyph(Glyph.TUNE), listOf(MedalViolet[1], OwnFaceColor)),
+        ),
+    ),
     Release(
         26,
         "4.6",

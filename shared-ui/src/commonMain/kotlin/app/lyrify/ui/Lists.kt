@@ -43,6 +43,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,8 +57,6 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.layout.PinnableContainer
@@ -652,8 +651,11 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
     /** The held row's item in the list, in the order shown. */
     private var item = 0
 
-    /** Its item in the layout an order changed under: while it is still there, the list hasn't laid the new order out. */
+    /** Its item in the layout an order changed under, till the frame after the new order is composed ([laid]). */
     private var was: Int? = null
+
+    /** The first item its last change moved. */
+    private var top = 0
 
     private var places: (Queue) -> IntRange = { it.items.indices }
 
@@ -706,14 +708,18 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
             }
             card?.let { it + (song?.let { it.size + list.layoutInfo.mainAxisItemSpacing.toFloat() } ?: row) }
         }
-        val place = to + within.first
-        if (place != at) {
+        val into = to + within.first
+        if (into != at) {
             // Autoplay's card goes over the held row, or back under it, as that passes the first Autoplay song.
             val under = if (first == null || autoplay == null) null else rows.indexOfFirst { it.uid == first }.let { if (it < at) it else it - 1 }
-            val card = if (under == null) 0 else (if (place > under) 1 else 0) - (if (at > under) 1 else 0)
+            val card = if (under == null) 0 else (if (into > under) 1 else 0) - (if (at > under) 1 else 0)
+            val moved = rows.toMutableList().apply { add(into, removeAt(at)) }
+            // A held Autoplay song takes the card along past the queue's own songs, from the item over it or to there.
+            val along = !own && moved.indexOfFirst { it.suggested == Suggested.AUTOPLAY } != rows.indexOfFirst { it.suggested == Suggested.AUTOPLAY }
+            top = minOf(item, item + into - at + card) - if (along) 1 else 0
             was = was ?: item
-            item += place - at + card
-            order = rows.toMutableList().apply { add(place, removeAt(at)) }
+            item += into - at + card
+            order = moved
         }
         offset = left
         place()
@@ -725,12 +731,17 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
      */
     fun place() {
         val from = was ?: return
-        if (list.layoutInfo.visibleItemsInfo.any { it.key == held && it.index != from }) return
-        // The rows over the change (Autoplay's card goes with the row under it) stand: kept by them, the others slide.
-        // With none in view the list is asked for the held row itself.
+        if (held == null) return
+        // With the first row in view at or over the change, that row's place kept moves the held one by just the rows it
+        // passed, and the others slide. Else the list is asked for the held row itself.
         val drawn = drawn
-        if (drawn == null) list.keepPlace() else list.requestScrollToItem(item, (offset - drawn).roundToInt())
+        if (drawn == null || list.firstVisibleItemIndex <= top) list.keepPlace() else list.requestScrollToItem(item, (offset - drawn).roundToInt())
         if (item == from) was = null
+    }
+
+    /** Called the frame after [shown] was composed, so after its layout: from here on the list stands where a finger scrolls it. */
+    fun laid(shown: List<QueueItem>?) {
+        if (order == shown) was = null
     }
 
     /**
@@ -781,9 +792,16 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
  */
 @Composable
 fun SettleReorder(items: List<QueueItem>?, reorder: Reorder) {
+    if (reorder.order != null) SideEffect { reorder.place() }
+    LaunchedEffect(reorder.order) {
+        val shown = reorder.order
+        withFrameNanos {}
+        reorder.laid(shown)
+    }
     LaunchedEffect(items, reorder.held) {
         val shown = reorder.order ?: return@LaunchedEffect
         if (reorder.held != null) {
+            if (items.orEmpty().none { it.uid == reorder.held }) reorder.gone()
             return@LaunchedEffect
         }
         if (items?.map { it.uid } != shown.map { it.uid }) delay(CATCH_UP_MS)
@@ -794,7 +812,7 @@ fun SettleReorder(items: List<QueueItem>?, reorder: Reorder) {
 /**
  * A queue row's handle (fx15), a 48 dp target at the row's start that TalkBack calls "Move [title]": dragged any way, it
  * lifts the song of [uid] at once with a tick and moves it through [reorder] within the [places] of [queue] it may take
- * (read as the queue is at each move), [row] px its height and the gap to the next; let go, it is moved ([move], from and
+ * (read as the queue is at each move), [row] px its height and any gap to the next; let go, it is moved ([move], from and
  * to) in the queue as it is then ([now], [player]'s by default).
  */
 @Composable
@@ -823,9 +841,7 @@ fun QueueHandle(
             .size(48.dp)
             .semantics { contentDescription = label }
             // In a sheet (the Camp queue) a finger on the handle is the handle's, never the sheet's drag down.
-            .pointerInput(fingers) {
-                if (fingers != null) awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToDownIgnoreConsumed()) fingers += it.id } }
-            }
+            .marksFingers(fingers)
             .pointerInput(queue.id, uid) {
                 // The gesture also ends when the row leaves the list, so it drops only a song it lifted. The list keeps a held
                 // row, wherever another finger scrolls it, till it has landed: the hold ends as this finger lifts.

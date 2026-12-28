@@ -34,6 +34,7 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
 import app.lyrify.books.ChapterReader
+import app.lyrify.books.ReadChapters
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Deleted
 import app.lyrify.library.IosLibraryGraph
@@ -269,7 +270,7 @@ class SongSheetsIosTest {
         val graph = object : UiGraph by offline {
             override val extras = kept
             override val books = marks
-            override val chapterReader = ChapterReader { path, durationMs -> listOf(Chapter(0, durationMs, null)).takeIf { path == lantern.path } }
+            override val chapterReader = ChapterReader { path, durationMs -> ReadChapters(listOf(Chapter(0, durationMs, null))).takeIf { path == lantern.path } }
             override val player = FakePlayer()
             override val shareSheet = object : ShareSheet {
                 override fun shareText(text: String): Boolean = error("a song's sheet shares no text")

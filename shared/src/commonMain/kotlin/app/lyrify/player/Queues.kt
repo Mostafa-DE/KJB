@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.huddle.SONG_FILE_SCHEME
 import app.lyrify.library.SongRef
 import kotlin.random.Random
 
@@ -9,9 +10,17 @@ enum class Repeat { OFF, ALL, ONE }
 /**
  * One song in a queue. [uid] is the item's own for the queue's life (reorders, Shuffle, Undo); [sourceIndex] its place in
  * the list the queue came from, null for songs added with Play next or Add to queue; [playNext] while a Play next song
- * still waits its turn; [suggested] when a suggestion put it there, not the user (v4).
+ * still waits its turn; [suggested] when a suggestion put it there, not the user (v4); [placed] once the user moved, added
+ * or put back that suggestion: it stays as the others are picked again.
  */
-data class QueueItem(val uid: Long, val song: SongRef, val sourceIndex: Int? = null, val playNext: Boolean = false, val suggested: Suggested? = null)
+data class QueueItem(
+    val uid: Long,
+    val song: SongRef,
+    val sourceIndex: Int? = null,
+    val playNext: Boolean = false,
+    val suggested: Suggested? = null,
+    val placed: Boolean = false,
+)
 
 /**
  * What put a song in a queue without the user picking it: Autoplay after the queue's end, Smart shuffle among its songs,
@@ -192,17 +201,19 @@ data class QueueBook(
 
     /**
      * [songs] at the end of queue [queueId], in their order, without the ones it holds already: a queue never holds a song
-     * twice. A queue that is not playing changes and nothing else does. Null when there is no such queue.
+     * twice; a suggestion among those stays where it is, placed by the user from then on. A queue that is not playing
+     * changes and nothing else does. Null when there is no such queue.
      */
     fun addTo(queueId: String, songs: List<SongRef>): Added? {
         val queue = queue(queueId) ?: return null
         val all = songs.distinctBy { it.path }
+        val held = queue.items.placed(all.mapTo(HashSet()) { it.path })
         val have = queue.items.map { it.song.path }.toSet()
         val add = all.filterNot { it.path in have }
-        if (add.isEmpty()) return Added(this, queueId, added = 0, already = all.size, uids = emptyList())
+        if (add.isEmpty()) return Added(edit(queueId) { it.copy(items = held) }, queueId, added = 0, already = all.size, uids = emptyList())
         val items = add.mapIndexed { i, song -> QueueItem(nextUid + i, song) }
         val uids = items.map { it.uid }
-        val book = edit(queueId) { it.copy(items = it.items + items, unshuffled = it.unshuffled?.plus(uids)) }
+        val book = edit(queueId) { it.copy(items = held + items, unshuffled = it.unshuffled?.plus(uids)) }
         return Added(book.copy(nextUid = nextUid + items.size), queueId, add.size, all.size - add.size, uids)
     }
 
@@ -275,7 +286,7 @@ data class QueueBook(
         val queue = queue(queueId) ?: return this
         if (from == to || from !in queue.items.indices || to !in queue.items.indices) return this
         val currentUid = queue.current?.uid
-        val items = queue.items.toMutableList().apply { add(to, removeAt(from)) }
+        val items = queue.items.placed(setOf(queue.items[from].song.path)).toMutableList().apply { add(to, removeAt(from)) }
         return edit(queueId) { it.copy(items = items, index = items.indexOfFirst { item -> item.uid == currentUid }.coerceAtLeast(0)) }
     }
 
@@ -317,7 +328,8 @@ data class QueueBook(
         val i = order.indexOf(item.uid)
         val before = order.take(i.coerceAtLeast(0)).toSet()
         val after = if (i < 0) emptySet() else order.drop(i + 1).toSet()
-        if (queue.items.any { it.uid == item.uid || (it.song.path == item.song.path && it.uid !in before && it.uid !in after) }) return this
+        val back = setOf(item.song.path)
+        if (queue.items.any { it.uid == item.uid || (it.song.path == item.song.path && it.uid !in before && it.uid !in after) }) return edit(queueId) { it.copy(items = it.items.placed(back)) }
         val next = queue.items.indexOfFirst { it.uid in after }
         val last = queue.items.indexOfLast { it.uid in before } + 1
         val place = when {
@@ -325,7 +337,7 @@ data class QueueBook(
             next >= last -> next
             else -> maxOf(last, queue.index + 1).let { p -> p + queue.items.drop(p).takeWhile { it.playNext || it.suggested == Suggested.MOOD }.size }
         }
-        val items = queue.items.take(place) + item + queue.items.drop(place)
+        val items = (queue.items.take(place) + item + queue.items.drop(place)).placed(back)
         val unshuffled = queue.unshuffled?.let { uids ->
             if (i < 0) uids else uids.toMutableList().apply { add(uids.indexOfFirst { it in after }.takeIf { it >= 0 } ?: (uids.indexOfLast { it in before } + 1), item.uid) }
         }
@@ -556,10 +568,13 @@ data class QueueBook(
         return book.suggest(queueId, songs.map { after to it }, Suggested.MOOD)
     }
 
-    /** The suggestions marked [by] still to come in queue [queueId] leave it; the song playing stays, even one of them. */
-    fun unsuggest(queueId: String, by: Suggested): QueueBook {
+    /**
+     * The suggestions marked [by] still to come in queue [queueId] leave it, those the user placed too when [evenPlaced];
+     * the song playing stays, even one of them.
+     */
+    fun unsuggest(queueId: String, by: Suggested, evenPlaced: Boolean = true): QueueBook {
         val queue = queue(queueId) ?: return this
-        val gone = queue.items.drop(queue.index + 1).filter { it.suggested == by }.mapTo(HashSet()) { it.uid }
+        val gone = queue.items.drop(queue.index + 1).filter { it.suggested == by && (evenPlaced || !it.placed) }.mapTo(HashSet()) { it.uid }
         return if (gone.isEmpty()) this else removeUids(queueId, gone)
     }
 
@@ -602,6 +617,8 @@ data class QueueBook(
                 val found = find(item.song)
                 when {
                     found == null -> if (dropMissing) null else item
+                    // A friend's song kept since stays by its card's address under the player.
+                    queue.id == currentId && item.song.path.startsWith("$SONG_FILE_SCHEME://") -> item
                     found != item.song -> item.copy(song = found)
                     else -> item
                 }
@@ -780,6 +797,10 @@ private fun Queue.without(paths: Set<String>): Queue? {
 /** These items with the one at [index] no longer waiting as a Play next song: it is playing. */
 private fun List<QueueItem>.unmarked(index: Int): List<QueueItem> =
     if (getOrNull(index)?.playNext == true) mapIndexed { i, item -> if (i == index) item.copy(playNext = false) else item } else this
+
+/** These items with the suggestions among the songs at [paths] placed by the user ([QueueItem.placed]). */
+private fun List<QueueItem>.placed(paths: Set<String>): List<QueueItem> =
+    if (any { it.suggested != null && !it.placed && it.song.path in paths }) map { if (it.suggested != null && it.song.path in paths) it.copy(placed = true) else it } else this
 
 /**
  * The names the queues show, by id: the user's name as given, else [made] (the list the queue came from and the time it

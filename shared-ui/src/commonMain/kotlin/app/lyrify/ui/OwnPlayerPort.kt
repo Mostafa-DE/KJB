@@ -216,8 +216,8 @@ abstract class OwnPlayerPort(
     }
 
     override fun addToQueue(songs: List<SongRef>): Undo? = core.edit { book ->
-        book.addToCurrent(songs, picked(), core.now())?.takeIf { it.added > 0 }?.let { added ->
-            added.book to Undo { core.change { it.removeUids(added.queueId, added.uids) } }
+        book.addToCurrent(songs, picked(), core.now())?.let { added ->
+            added.book to if (added.added > 0) Undo { core.change { it.removeUids(added.queueId, added.uids) } } else null
         }
     }
 

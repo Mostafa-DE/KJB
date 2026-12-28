@@ -86,6 +86,8 @@ class HuddleBackupTest {
         override suspend fun playsSince(from: Long): List<FriendPlay>? = error("not read by seal")
         override suspend fun opened(id: String, dismissed: Boolean): Boolean = error("not read by seal")
         override suspend fun opened(ids: List<String>): Boolean = error("not read by seal")
+        override suspend fun unplayed(): List<Received>? = error("not read by seal")
+        override suspend fun cardsPlayed(ids: List<String>): Boolean = error("not read by seal")
         override suspend fun forget(friend: String): Boolean = error("not read by seal")
     }
 
@@ -140,6 +142,22 @@ class HuddleBackupTest {
         assertWhole(HuddleBackup.open(sealed, "correct horse".toCharArray()), key)
         println("T-I2-3 plain section written here: $plain")
         println("T-I2-3 sealed section written here, key ${key.salt} ${key.key}: $sealed")
+    }
+
+    @Test
+    fun `a section never holds the play log's write the cards were read to`() = runBlocking {
+        val back = HuddleBackup.open(HuddleBackup.seal(full.copy(backupKey = null, playsRead = 42), history(cards, plays), random)!!, CharArray(0))
+        assertNull(back!!.state.playsRead)
+    }
+
+    @Test
+    fun `a card not played yet comes back so and one from a KJB before reads played`() = runBlocking {
+        val new = Received("w8", "f1", 4_000, card, played = false)
+        val back = HuddleBackup.open(HuddleBackup.seal(full.copy(backupKey = null), history(listOf(new), emptyList()), random)!!, CharArray(0))!!
+        assertEquals(listOf<KeptCard>(new), back.cards)
+        // 4.6.0's own line has no such key.
+        val before = HuddleJson.encode(full.copy(inbox = listOf(new))).replace(",\"played\":false", "")
+        assertEquals(listOf(true), HuddleJson.decode(before)!!.inbox.map { it.played })
     }
 
     @Test

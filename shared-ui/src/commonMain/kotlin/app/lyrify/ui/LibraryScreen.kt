@@ -490,7 +490,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
     // New playlist comes after the playlists the strip goes by.
-    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.first.name) }, state, padding, after = if (features.newPlaylists) 1 else 0) {
+    IndexedList(rememberListIndex(playlists, rowKey = { it.first.id }) { IndexKey.Name(it.first.name) }, state, padding, after = if (features.newPlaylists) 1 else 0) {
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
             val (favourites, songs) = listed ?: return@LazyColumn
             if (inLibrary) {

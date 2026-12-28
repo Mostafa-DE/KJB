@@ -19,7 +19,7 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 /**
- * The engine on a big phone's history: 5,000 songs and 100,000 plays over three years, made up. Each step's time goes to
+ * The engine on a big phone's history: 7,500 songs and 100,000 plays over three years, made up. Each step's time goes to
  * the test's output (sg1-report.md has the numbers); the bound is loose, to catch a step gone quadratic, not to time a phone.
  */
 class SuggestionsSpeedTest {
@@ -27,7 +27,7 @@ class SuggestionsSpeedTest {
     private val now = 1_795_000_000_000L
     private val random = Random(42)
 
-    private val songs = (0 until 500).flatMap { a ->
+    private val songs = (0 until 750).flatMap { a ->
         (0 until 10).map { n ->
             song(
                 "Music/Artist $a/Album ${n / 5}/Song $n.mp3", title = "Song $a $n", artist = "Artist $a", album = "Album $a ${n / 5}", track = n % 5 + 1,
@@ -62,7 +62,7 @@ class SuggestionsSpeedTest {
     }
 
     @Test
-    fun `5,000 songs and 100,000 plays take well under a few seconds per step on the laptop`() {
+    fun `7,500 songs and 100,000 plays take well under a few seconds per step on the laptop`() {
         val times = LinkedHashMap<String, Long>()
         val favourites = songs.take(200).associate { it.path to 0L }
         val taste = timed(times, "taste") { Taste.of(plays, library, favourites, now, amman) }

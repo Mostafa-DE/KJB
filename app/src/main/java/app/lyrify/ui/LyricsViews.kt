@@ -80,7 +80,7 @@ fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Bo
     val entry = entries[own]
     // With the song they were read for: the next song's are null until read, never the old song's lines (u5fix).
     val read by produceState<Pair<String, PanelLyrics?>?>(null, own, entry?.status, entry?.updatedAt, book) {
-        value = own to withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, tags = { tagPlainText(it) }, looked = !camp || (file?.temporary == false && own != path)) }
+        value = own to withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, tags = { tagPlainText(it) }, looked = !camp || (file?.temporary == false && !file.listen && own != path)) }
     }
     return read?.takeIf { it.first == own }?.second
 }

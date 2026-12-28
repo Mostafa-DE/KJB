@@ -175,6 +175,8 @@ class HuddleSocket(
     /** A reconnect step's random part, from 0 to 1. */
     private val jitter: () -> Double,
     private val times: SocketTimes = SocketTimes(),
+    /** Told the server's clock by its `ready` and each `msgs`. */
+    private val time: ServerTime = ServerTime(ticks),
 ) {
     /** Everything below, from the coroutines and from the port's threads. */
     private val lock = SynchronizedObject()
@@ -550,6 +552,7 @@ class HuddleSocket(
                 if (link !== socket && (link !== leaving || frame.text(TYPE) != MSGS)) return
                 when (frame.text(TYPE)) {
                     READY -> {
+                        time.heard(frame.long(NOW))
                         ready = true
                         retrying = false
                         failedOpens.clear()
@@ -564,7 +567,7 @@ class HuddleSocket(
                         // Read on or not, a box let go meanwhile is not waited for; one the leaving link hands answers no read.
                         if (link === socket) reading -= box
                         if (box !in boxes) return
-                        val serverNow = frame.long(NOW)
+                        val serverNow = frame.long(NOW).also(time::heard)
                         val came = news.getOrPut(box) { ArrayList() }
                         var plays = false
                         for (message in (frame[MESSAGES] as? JsonArray).orEmpty()) {

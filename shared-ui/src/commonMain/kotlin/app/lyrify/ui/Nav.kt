@@ -313,9 +313,9 @@ sealed interface FullScreen {
 data class StackEntry(val page: Page, val origin: Origin? = null)
 
 /**
- * Where a page opened from the player (or another full-screen view), from a song's sheet or from a header's Huddle came
- * from: the [tab], the tab [history] and the [views] shown then, and the [sheet] to show again. Back from the page goes
- * back there.
+ * Where a page opened from the player (or another full-screen view), from a song's sheet or from a header's Huddle or
+ * Insights came from: the [tab], the tab [history] and the [views] shown then, and the [sheet] to show again. Back from
+ * the page goes back there.
  */
 @Serializable
 data class Origin(
@@ -374,7 +374,7 @@ enum class SettingItem(val section: SettingsSection?, val page: ((SettingItem) -
     DL_CLIPBOARD(SettingsSection.DOWNLOADS),
     DL_UPDATE(SettingsSection.DOWNLOADS),
     HUDDLE_WIFI(SettingsSection.HUDDLE),
-    HUDDLE_DOWNLOAD(SettingsSection.HUDDLE),
+    HUDDLE_RECEIVED(SettingsSection.HUDDLE),
     HUDDLE_OPEN_CAMPS(SettingsSection.HUDDLE),
     HUDDLE_ASK(SettingsSection.HUDDLE),
     BACKUP_NOW(SettingsSection.BACKUP),
@@ -411,9 +411,13 @@ sealed interface SheetPlace {
     @Serializable @SerialName("queue")
     data class Queue(val id: String, val uid: Long) : SheetPlace
 
-    /** A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons. */
+    /**
+     * A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons.
+     * [why]: the reason its row had, as the suggestions keep it, so the row and Why this? say the same; null when nothing
+     * stood out.
+     */
     @Serializable @SerialName("suggestion")
-    data object Suggestion : SheetPlace
+    data class Suggestion(val why: String? = null) : SheetPlace
 }
 
 // The sheets a page opens
@@ -425,9 +429,9 @@ sealed interface OpenSheet {
     @Serializable @SerialName("song")
     data class Menu(val song: SongRef, val place: SheetPlace = SheetPlace.List) : OpenSheet
 
-    /** Why this? for a suggested song (SG1), from the song sheet at [place]: a queue's song is asked after the song before it. */
+    /** Why this? for a suggested song (SG1), from the song sheet at [place]. */
     @Serializable @SerialName("why")
-    data class Why(val song: SongRef, val place: SheetPlace = SheetPlace.Suggestion) : OpenSheet
+    data class Why(val song: SongRef, val place: SheetPlace = SheetPlace.Suggestion()) : OpenSheet
 
     /** Add to, for [songs] from [source]; [name] is where a new queue's name starts. */
     @Serializable @SerialName("addTo")
@@ -542,10 +546,10 @@ data class NavState(
 
     /**
      * Opens [page] on its tab ([homeOf], by the bar's items now, [docked]), closing the views; the page on top already is
-     * not opened twice. Opened from a view (the player), from a song's [sheet] or with [keepOrigin] (the headers' Huddle), it
-     * keeps where it came from ([Origin]), and Back from it goes there; the page already on top takes that new origin, so
-     * Back still goes back to the player, the sheet or the page. An editor and the views over it end there, never kept
-     * under the page, unless the editor's own History [parksEditor] (nothing typed, nothing saving).
+     * not opened twice. Opened from a view (the player), from a song's [sheet] or with [keepOrigin] (the headers' Huddle
+     * and Insights), it keeps where it came from ([Origin]), and Back from it goes there; the page already on top takes
+     * that new origin, so Back still goes back to the player, the sheet or the page. An editor and the views over it end
+     * there, never kept under the page, unless the editor's own History [parksEditor] (nothing typed, nothing saving).
      */
     fun open(page: Page, sheet: SheetReturn? = null, docked: List<DockTab> = DOCK_TABS, keepOrigin: Boolean = false, parksEditor: Boolean = false): NavState {
         val home = homeOf(page, tab, views.isNotEmpty(), docked)

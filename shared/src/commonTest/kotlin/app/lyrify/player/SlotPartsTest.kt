@@ -6,6 +6,7 @@ import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
+import app.lyrify.books.ReadChapters
 import app.lyrify.books.bookSource
 import app.lyrify.books.switchAsBook
 import app.lyrify.library.Library
@@ -37,17 +38,33 @@ import kotlin.test.assertTrue
 class SlotPartsTest {
     private val songs = (1..3).map { song("Music/Harbour Glass/0$it Paper Lantern $it.flac", album = "Harbour Glass", track = it, durationMs = 180_000) }
 
-    private class Rig(private val test: TestScope, songs: List<Song>, private val state: SongState = SongState(), private val marks: (Library) -> BookState = { BookState() }) {
+    private class Rig(private val test: TestScope, songs: List<Song>, private val state: SongState = SongState(), queues: QueueBook = QueueBook(), private val marks: (Library) -> BookState = { BookState() }) {
         val library = Library.of(songs, Settings())
         val read = MutableStateFlow<LibraryState>(LibraryState.Ready(library))
         val graph = SlotEngineTest.FakeNodeGraph().apply { songs.forEach { formats[it.path] = SongFormat(48_000, it.durationMs * 48) } }
+        private var storedQueues = queues
+        private var storedPlace: PlaybackPlace? = null
+
+        /** The song and place the next start of KJB reads. */
+        val restored: Pair<Int, Long> get() = queues.current!!.let { it.index to it.positionMs }
+
+        /** The queues it reads. */
+        val queues: QueueBook get() = withPlace(storedQueues, storedPlace)
+
+        /** The paths of the songs the player holds. */
+        val queued: List<String> get() = core.book.value.current!!.items.associate { it.uid to it.song.path }.let { paths -> engine.loaded.map(paths::getValue) }
+
+        /** The starts, by place, and the ends the engine told of, in its order. */
+        val told = mutableListOf<String>()
         val core = PlayerCore(
             object : QueueStorage {
-                override suspend fun load() = QueueBook() to Repeat.OFF
+                override suspend fun load() = queues to Repeat.OFF
 
-                override suspend fun saveBook(book: QueueBook) = true
+                override suspend fun saveBook(book: QueueBook) = true.also { storedQueues = book }
 
-                override suspend fun savePlace(place: PlaybackPlace) = Unit
+                override suspend fun savePlace(place: PlaybackPlace) {
+                    storedPlace = place
+                }
             },
             test.backgroundScope,
             { test.currentTime },
@@ -84,7 +101,7 @@ class SlotPartsTest {
             books,
             { path, _ ->
                 chaptersOf += path
-                listOf(Chapter(0, 60_000, "One"), Chapter(60_000, 600_000, "Two"))
+                ReadChapters(listOf(Chapter(0, 60_000, "One"), Chapter(60_000, 600_000, "Two")))
             },
             test.backgroundScope,
         )
@@ -94,7 +111,10 @@ class SlotPartsTest {
             graph,
             object : SlotListener {
                 override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                    told += "start ${engine.loaded.indexOf(uid)}"
+                    core.takeMove(uid)
                     if (!lap) core.change { it.at(uid, core.now()) }
+                    core.savePlace(uid, engine.positionMs)
                     parts.songStarted(uid, lap, natural)
                 }
 
@@ -103,6 +123,7 @@ class SlotPartsTest {
                 override fun onPlayingChanged(playing: Boolean) = parts.playingChanged(playing)
 
                 override fun onEnded() {
+                    told += "end"
                     engine.setPlayWhenReady(false)
                     engine.seek(0, 0)
                     parts.ended()
@@ -122,24 +143,41 @@ class SlotPartsTest {
             parts.queueStopped()
         }
 
-        fun play(source: QueueSource, index: Int = 0, plays: Boolean = true) {
+        /** KJB starts, on the songs of [from]. */
+        fun open(from: Library = library) {
+            if (from !== library) read.value = LibraryState.Ready(from)
             test.backgroundScope.launch { parts.run() }
             test.backgroundScope.launch { extras.said.collect { said += it } }
             test.runCurrent()
-            core.change { it.play(library.all.map(Song::ref), index, source, now = 1).book }
+            core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
+            sync(from)
+            test.runCurrent()
+        }
+
+        fun play(source: QueueSource, index: Int = 0, plays: Boolean = true) {
+            open()
+            core.change { it.play(library.all.map(Song::ref), index, source, core.now()).book }
             sync()
             engine.setPlayWhenReady(plays)
             test.runCurrent()
         }
 
         /** The queue playing handed to the engine, as IosPlayerGraph does at each change of it. */
-        fun sync(from: Library = library) = bridge.sync(core.book.value, from.resolver::find)
+        fun sync(from: Library = (read.value as? LibraryState.Ready)?.library ?: library) = bridge.sync(core.book.value, from.resolver::find)
 
         /** The song playing taken out of the queue. */
         fun remove() {
             core.change { book -> book.removeUids(book.currentId!!, listOf(engine.loaded[engine.index])) }
             sync()
             test.runCurrent()
+        }
+
+        fun without(song: Song): Library = Library.of(library.all - song, Settings())
+
+        /** The library read again without [song]. */
+        fun songGone(song: Song) {
+            read.value = LibraryState.Ready(without(song))
+            sync()
         }
 
         /** The player closes. */
@@ -152,9 +190,9 @@ class SlotPartsTest {
             test.runCurrent()
         }
 
-        /** The song on slot 0 played to its end. */
-        fun toTheEnd() {
-            graph.finish(0)
+        /** The song on slot [slot] played to its end. */
+        fun toTheEnd(slot: Int = 0) {
+            graph.finish(slot)
             graph.deliver()
             test.runCurrent()
         }
@@ -345,6 +383,411 @@ class SlotPartsTest {
         rig.rendered(599_000)
         rig.toTheEnd()
         assertEquals(true, rig.books.state.value.entryOf(book)?.finished)
+    }
+
+    @Test
+    fun aBookMarkedFinishedInThePlayerPausesAndStaysFinishedUntilItIsHeardAgain() = runTest {
+        val rig = Rig(this, (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) })
+        val book = rig.library.books.single()
+        rig.play(bookSource(book), index = 1)
+        rig.rendered(30_000)
+        rig.books.markFinished(book)
+        runCurrent()
+        rig.sync()
+        assertFalse(rig.engine.isPlaying, "it plays on")
+        assertEquals(0 to 0L, rig.engine.index to rig.engine.positionMs)
+        rig.engine.seek(1, 60_000)
+        rig.close()
+        assertEquals(true to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) })
+        rig.engine.setPlayWhenReady(true)
+        // Its first render is the start.
+        rig.rendered(100)
+        rig.rendered(2_000)
+        rig.engine.setPlayWhenReady(false)
+        assertEquals(false to BookPlace(1, 62_000), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) })
+    }
+
+    @Test
+    fun aBookStartedOverInThePlayerGoesToItsStartAndPlaysOnIfItPlayed() = runTest {
+        for (plays in listOf(true, false)) {
+            val rig = Rig(this, (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) })
+            val book = rig.library.books.single()
+            rig.play(bookSource(book), index = 1)
+            rig.rendered(30_000)
+            rig.engine.setPlayWhenReady(plays)
+            rig.books.startOver(book)
+            runCurrent()
+            rig.sync()
+            assertEquals(0 to 0L, rig.engine.index to rig.engine.positionMs, "plays: $plays")
+            assertEquals(plays, rig.engine.playWhenReady)
+            rig.close()
+            assertEquals(false to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, "plays: $plays")
+        }
+    }
+
+    @Test
+    fun aMarkMadeWhileASongPlaysInTheBooksQueueIsFollowedAtTheSongsEnd() = runTest {
+        val music = song("Music/Harbour Glass/01 Paper Lantern.flac", album = "Harbour Glass", durationMs = 180_000)
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        // The song between two parts, and last in the queue.
+        for (at in listOf(1, 3)) {
+            for (finished in listOf(true, false)) {
+                val rig = Rig(this, parts.take(at) + music + parts.drop(at))
+                val book = rig.library.books.single()
+                rig.play(bookSource(book), index = at)
+                rig.rendered(30_000)
+                if (finished) rig.books.markFinished(book) else rig.books.startOver(book)
+                runCurrent()
+                rig.sync()
+                assertEquals(at to true, rig.engine.index to rig.engine.isPlaying, "the song plays on")
+                rig.toTheEnd()
+                rig.sync()
+                val what = "song $at, finished: $finished"
+                assertEquals(0 to 0L, rig.engine.index to rig.engine.positionMs, what)
+                assertEquals(at == 1 && !finished, rig.engine.playWhenReady, what)
+                rig.close()
+                assertEquals(finished to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, what)
+            }
+        }
+    }
+
+    @Test
+    fun aMarkMadeWhileASongIsInThePlayerInTheBooksQueueIsFollowedHoweverTheSongGoes() = runTest {
+        val music = song("Music/Harbour Glass/01 Paper Lantern.flac", album = "Harbour Glass", durationMs = 180_000)
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        for (way in listOf("to its end", "cannot be played", "swiped away")) {
+            for (finished in listOf(true, false)) {
+                val rig = Rig(this, parts.take(1) + music + parts.drop(1))
+                val book = rig.library.books.single()
+                val unreadable = way == "cannot be played"
+                if (unreadable) rig.graph.formats -= music.path
+                rig.play(bookSource(book), index = 1, plays = !unreadable)
+                if (!unreadable) rig.rendered(30_000)
+                if (finished) rig.books.markFinished(book) else rig.books.startOver(book)
+                runCurrent()
+                rig.sync()
+                assertEquals(1, rig.engine.index, way)
+                when (way) {
+                    "to its end" -> rig.toTheEnd()
+                    "cannot be played" -> rig.engine.setPlayWhenReady(true)
+                    else -> rig.remove()
+                }
+                runCurrent()
+                rig.sync()
+                assertEquals(0 to 0L, rig.engine.index to rig.engine.positionMs, "$way, finished: $finished")
+                assertEquals(!finished, rig.engine.playWhenReady, "$way, finished: $finished")
+                rig.close()
+                assertEquals(finished to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, "$way, finished: $finished")
+            }
+        }
+    }
+
+    @Test
+    fun aBookWhoseQueueGoesAsItPlaysIsLeftWhereItWasNotFinished() = runTest {
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        val rig = Rig(this, parts)
+        val book = rig.library.books.single()
+        rig.play(bookSource(book), index = 1)
+        rig.engine.seek(1, 300_000)
+        rig.rendered(5_000)
+        rig.core.change { QueueBook() }
+        rig.sync()
+        runCurrent()
+        assertEquals(emptyList(), rig.engine.loaded)
+        assertEquals(false to 1, rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book).partIndex })
+    }
+
+    @Test
+    fun aSongThatEndsTheBooksQueueLeavesTheBookWhereItWasPausedOrAtItsStartOnceMarked() = runTest {
+        val music = song("Music/Harbour Glass/01 Paper Lantern.flac", album = "Harbour Glass", durationMs = 180_000)
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        for ((files, at) in listOf(listOf(song("Audiobooks/Quiet Orchard.m4b", durationMs = 900_000)) to 0, parts to 1)) {
+            for (mark in listOf(null, true, false)) {
+                val rig = Rig(this, files + music)
+                val book = rig.library.books.single()
+                val what = "${book.title}, finished: $mark"
+                rig.play(bookSource(book), index = at)
+                rig.engine.seek(at, 300_000)
+                rig.rendered(5_000)
+                rig.core.switchAsBook({ rig.library }, rig.books) { it.jump(it.currentId!!, files.size, rig.core.now()) }
+                rig.sync()
+                rig.rendered(10_000)
+                if (mark == true) rig.books.markFinished(book) else if (mark == false) rig.books.startOver(book)
+                runCurrent()
+                rig.toTheEnd()
+                rig.sync()
+                runCurrent()
+                val place = if (mark == null) BookPlace(at, 305_000) else BookPlace()
+                assertEquals(place, BookPlace(rig.engine.index, rig.engine.positionMs), what)
+                assertFalse(rig.engine.playWhenReady, what)
+                rig.close()
+                advanceTimeBy(20_000)
+                runCurrent()
+                assertEquals((mark == true) to place, rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, what)
+                assertEquals(place.partIndex to place.positionMs, rig.restored, "$what: after a restart")
+            }
+        }
+    }
+
+    private val lantern = song("Music/Harbour Glass/01 Paper Lantern.flac", album = "Harbour Glass", durationMs = 180_000)
+    private val folderParts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+    private val between = folderParts.take(2) + lantern + folderParts.drop(2)
+
+    /** The song of the book's queue [songs] tapped as the book stands 5:05 in at [part], [marked] before it or not, and heard for 10 s. */
+    private fun TestScope.songTapped(songs: List<Song>, part: Song = folderParts[1], marked: Boolean? = null): Rig {
+        val rig = Rig(this, songs)
+        val book = rig.library.books.single()
+        rig.play(bookSource(book), index = songs.indexOf(part))
+        rig.engine.seek(songs.indexOf(part), 300_000)
+        rig.rendered(5_000)
+        if (marked == true) rig.books.markFinished(book) else if (marked == false) rig.books.startOver(book)
+        runCurrent()
+        rig.sync()
+        rig.core.switchAsBook({ rig.library }, rig.books) { it.jump(it.currentId!!, songs.indexOf(lantern), rig.core.now()) }
+        rig.sync()
+        rig.engine.setPlayWhenReady(true)
+        rig.rendered(10_000)
+        assertEquals(songs.indexOf(lantern) to true, rig.engine.index to rig.engine.isPlaying, "the song plays")
+        return rig
+    }
+
+    /** The player, the queue as the next start reads it, and `books.json` all have the book at [part] and [positionMs], and the player [plays]. */
+    private fun TestScope.standsIn(rig: Rig, what: String, part: Int, positionMs: Long, plays: Boolean, finished: Boolean = false) {
+        runCurrent()
+        rig.sync()
+        runCurrent()
+        val book = rig.library.books.single()
+        val index = rig.queued.indexOf(book.parts[part].path)
+        assertEquals(Triple(index, positionMs, plays), Triple(rig.engine.index, rig.engine.positionMs, rig.engine.playWhenReady), what)
+        rig.close()
+        runCurrent()
+        assertEquals(finished to BookPlace(part, positionMs), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, what)
+        assertEquals(rig.core.book.value.current!!.items.indexOfFirst { it.song.path == book.parts[part].path } to positionMs, rig.restored, "$what: after a restart")
+    }
+
+    @Test
+    fun afterASongTappedInTheBooksQueuePlayedToItsEndTheBookGoesOnWhereItWasLeft() = runTest {
+        for (songs in listOf(between, listOf(lantern) + folderParts)) {
+            for (marked in listOf(null, true, false)) {
+                val rig = songTapped(songs, marked = marked)
+                rig.toTheEnd()
+                val what = "song ${songs.indexOf(lantern)}, finished: $marked"
+                if (marked == null) standsIn(rig, what, 1, 305_000, plays = true) else standsIn(rig, what, 0, 0, plays = !marked, finished = marked)
+            }
+        }
+    }
+
+    @Test
+    fun afterASongThatLeavesTheBooksQueueOrCannotBePlayedTheBookGoesOnWhereItWasLeft() = runTest {
+        for ((way, go) in leaves + ("cannot be played" to { rig: Rig ->
+            // Its file can be read no more once it is asked for again.
+            rig.graph.formats -= lantern.path
+            rig.engine.seek(rig.engine.index, 0)
+        })) {
+            val rig = songTapped(between)
+            go(rig)
+            standsIn(rig, way, 1, 305_000, plays = true)
+        }
+    }
+
+    /** The song playing leaves the queue. */
+    private val leaves = listOf<Pair<String, (Rig) -> Unit>>(
+        "swiped away" to { rig -> rig.remove() },
+        "trashed" to { rig ->
+            rig.core.trashed(setOf(lantern.path))
+            rig.sync()
+        },
+        "its file gone" to { rig -> rig.songGone(lantern) },
+    )
+
+    @Test
+    fun aSongThatLeavesTheBooksQueueWithNothingAfterItLeavesTheBookWhereItWasPaused() = runTest {
+        for ((way, go) in leaves) {
+            for (files in listOf(listOf(song("Audiobooks/Quiet Orchard.m4b", durationMs = 900_000)), folderParts)) {
+                val rig = songTapped(files + lantern, part = files.last())
+                go(rig)
+                standsIn(rig, "$way, ${files.size} parts", files.lastIndex, 305_000, plays = false)
+            }
+            // Heard to its end before the song.
+            val rig = Rig(this, folderParts + lantern)
+            rig.play(bookSource(rig.library.books.single()), index = 2)
+            rig.rendered(599_000)
+            rig.toTheEnd()
+            rig.rendered(10_000)
+            assertEquals(3, rig.engine.index, "the song plays")
+            go(rig)
+            standsIn(rig, "$way, heard to its end", 0, 0, plays = false, finished = true)
+        }
+    }
+
+    @Test
+    fun playNextTakenBackWhileItsSongPlaysLeavesTheBookWhereItWasNotWhereTheSongWas() = runTest {
+        val tapped = songTapped(between)
+        val playedOn = Rig(this, between)
+        playedOn.play(bookSource(playedOn.library.books.single()), index = 1)
+        playedOn.rendered(599_000)
+        playedOn.toTheEnd()
+        playedOn.rendered(10_000)
+        assertEquals(2, playedOn.engine.index, "the song plays")
+        for ((rig, place) in listOf(tapped to BookPlace(1, 305_000), playedOn to BookPlace(2, 0))) {
+            rig.core.change { queues -> queues.current!!.let { queue -> queues.restore(queue.id, queue.items.filter { it.song != lantern.ref }) } }
+            rig.sync()
+            standsIn(rig, "$place", place.partIndex, place.positionMs, plays = true)
+        }
+    }
+
+    @Test
+    fun aMarkMadeWhileASongPlaysInTheBooksQueueHoldsOnceKjbStartsAgainOnThatSong() = runTest {
+        for (finished in listOf(true, false)) {
+            val was = songTapped(between)
+            val book = was.library.books.single()
+            if (finished) was.books.markFinished(book) else was.books.startOver(book)
+            runCurrent()
+            val rig = Rig(this, between, queues = was.queues) { was.books.state.value }
+            rig.open()
+            assertEquals(2, rig.engine.index, "the song")
+            rig.engine.setPlayWhenReady(true)
+            rig.rendered(1_000)
+            rig.toTheEnd()
+            standsIn(rig, "finished: $finished", 0, 0, plays = !finished, finished = finished)
+        }
+    }
+
+    @Test
+    fun aSongOfTheBooksQueueDeletedWhileKjbWasClosedLeavesTheBookWhereItWas() = runTest {
+        for (songs in listOf(between, folderParts + lantern, listOf(lantern) + folderParts)) {
+            val was = songTapped(songs)
+            was.engine.setPlayWhenReady(false)
+            runCurrent()
+            val rig = Rig(this, songs, queues = was.queues) { was.books.state.value }
+            rig.open(rig.without(lantern))
+            standsIn(rig, "song ${songs.indexOf(lantern)}", 1, 305_000, plays = false)
+        }
+    }
+
+    @Test
+    fun aBookHeardToItsEndBelowASongOfItsQueueIsFinished() = runTest {
+        val rig = Rig(this, listOf(lantern) + folderParts)
+        val book = rig.library.books.single()
+        rig.play(bookSource(book), index = 3)
+        rig.rendered(599_000)
+        rig.toTheEnd()
+        rig.sync()
+        assertEquals(0 to false, rig.engine.index to rig.engine.playWhenReady)
+        assertEquals(true to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) })
+    }
+
+    @Test
+    fun aQueueWithTheBooksPartsInAnotherOrderPlaysOnAfterASong() = runTest {
+        // To its end, swiped, and to its end with the parts before it taken out as it plays.
+        for (way in listOf("ends", "swiped", "parts before it taken out")) for ((from, next) in listOf(0 to 2, 2 to 1)) {
+            val what = "song after part $from, $way"
+            val order = listOf(folderParts[0], folderParts[2], folderParts[1])
+            val songAt = order.indexOf(folderParts[from]) + 1
+            val rig = Rig(this, order.take(songAt) + lantern + order.drop(songAt))
+            val book = rig.library.books.single()
+            rig.play(bookSource(book), index = songAt - 1)
+            rig.rendered(599_000)
+            // Each on the slot the one before it left free.
+            rig.toTheEnd(0)
+            rig.sync()
+            assertEquals(songAt to true, rig.engine.index to rig.engine.playWhenReady, "the song plays")
+            rig.rendered(10_000, slot = 1)
+            if (way == "parts before it taken out") {
+                rig.core.change { queues -> queues.removeUids(queues.currentId!!, rig.engine.loaded.take(songAt)) }
+                rig.sync()
+            }
+            if (way == "swiped") rig.remove() else rig.toTheEnd(1)
+            rig.sync()
+            assertEquals(Triple(folderParts[next].path, 0L, true), Triple(rig.queued[rig.engine.index], rig.engine.positionMs, rig.engine.playWhenReady), what)
+            rig.rendered(5_000)
+            rig.engine.setPlayWhenReady(false)
+            assertEquals(false to BookPlace(next, 5_000), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, what)
+        }
+    }
+
+    @Test
+    fun onceTheQueueHasEndedOnASongASongAboveTheBookIsFollowedByTheBooksKeptPlace() = runTest {
+        val above = song("Music/Harbour Glass/02 Low Tide.flac", album = "Harbour Glass", durationMs = 180_000)
+        for (out in listOf(2, 0)) {
+            val what = "without part $out"
+            val rig = Rig(this, listOf(above) + folderParts + lantern)
+            rig.play(bookSource(rig.library.books.single()), index = if (out == 2) 2 else 3)
+            rig.core.change { queues -> queues.removeUids(queues.currentId!!, listOf(rig.engine.loaded[out + 1])) }
+            rig.sync()
+            rig.rendered(599_000)
+            // Each on the slot the one before it left free.
+            rig.toTheEnd(0)
+            rig.sync()
+            assertEquals(3 to true, rig.engine.index to rig.engine.playWhenReady, "$what: the last song plays")
+            rig.rendered(10_000, slot = 1)
+            rig.toTheEnd(1)
+            rig.sync()
+            assertEquals(0 to false, rig.engine.index to rig.engine.playWhenReady, what)
+            rig.engine.setPlayWhenReady(true)
+            rig.rendered(10_000)
+            rig.toTheEnd()
+            // 3 is next after 2; after 3 the book is finished.
+            standsIn(rig, what, out, 0, plays = out == 2, finished = out == 0)
+        }
+    }
+
+    @Test
+    fun aLastPartShorterThanASecondFinishesTheBookAfterASongToo() = runTest {
+        val rig = Rig(this, folderParts.take(2) + lantern + song("Audiobooks/Folder Book/3.mp3", album = "Folder Book", track = 3, durationMs = 700))
+        val book = rig.library.books.single()
+        rig.play(bookSource(book), index = 1)
+        rig.rendered(599_000)
+        // Each on the slot the one before it left free.
+        for (slot in listOf(0, 1, 0)) {
+            rig.toTheEnd(slot)
+            rig.sync()
+        }
+        assertEquals(0 to false, rig.engine.index to rig.engine.playWhenReady)
+        assertEquals(true to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) })
+    }
+
+    @Test
+    fun aSleepTimerThatEndsWithASongOfTheBooksQueueLeavesTheBookWhereItWasPaused() = runTest {
+        for (songs in listOf(between, folderParts + lantern)) {
+            val rig = songTapped(songs)
+            rig.extras.sleep.value = sleepAfter(1)
+            runCurrent()
+            rig.toTheEnd()
+            standsIn(rig, "song ${songs.indexOf(lantern)}", 1, 305_000, plays = false)
+        }
+    }
+
+    @Test
+    fun theQueuesEndIsHeardBeforeItsFirstSongStartsAgain() = runTest {
+        val rig = Rig(this, songs)
+        rig.play(list, index = 2)
+        rig.rendered(176_000)
+        rig.toTheEnd()
+        assertEquals(listOf("start 2", "end", "start 0"), rig.told)
+    }
+
+    @Test
+    fun aBookMarkedInAnyPartIsAtItsStartAfterKjbIsKilledToo() = runTest {
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        for ((files, part) in listOf(listOf(song("Audiobooks/Quiet Orchard.m4b", durationMs = 900_000)) to 0, parts to 0, parts to 1)) {
+            for ((finished, plays) in listOf(true to false, true to true, false to false, false to true)) {
+                val rig = Rig(this, files)
+                val book = rig.library.books.single()
+                rig.play(bookSource(book), index = part)
+                rig.engine.seek(part, 300_000)
+                rig.rendered(5_000)
+                rig.engine.setPlayWhenReady(plays)
+                if (finished) rig.books.markFinished(book) else rig.books.startOver(book)
+                runCurrent()
+                rig.sync()
+                runCurrent()
+                assertEquals(0 to 0L, rig.restored, "${book.title}, part $part, finished: $finished, plays: $plays")
+                advanceTimeBy(20_000)
+                runCurrent()
+                assertEquals(0 to 0L, rig.restored, "${book.title}, part $part, finished: $finished, plays: $plays, later")
+            }
+        }
     }
 
     @Test

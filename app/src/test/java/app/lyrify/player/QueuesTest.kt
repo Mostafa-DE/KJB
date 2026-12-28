@@ -1415,4 +1415,80 @@ class QueuesTest {
         assertEquals(paths(playing(0).current), paths(toggled.current))
         assertEquals(ShuffleStep.OFF, toggled.current!!.shuffleStep)
     }
+
+    // What the user placed
+
+    /** The album's last song playing, [folder]'s songs waiting after it as Autoplay's. */
+    private fun withAutoplay(): QueueBook = playing(5).let { book -> book.suggest(book.currentId!!, folder.map { book.current!!.items.last().uid to it }, Suggested.AUTOPLAY) }
+
+    private fun QueueBook.item(song: SongRef) = current!!.items.single { it.song == song }
+
+    private fun placed(book: QueueBook) = book.current!!.items.filter { it.placed }.map { it.song.path.substringAfterLast('/').removeSuffix(".mp3") }
+
+    @Test
+    fun `a suggestion the user moves, adds or puts back stays as the others leave to be picked again`() {
+        val book = withAutoplay()
+        val id = book.currentId!!
+        assertEquals(emptyList<String>(), placed(book))
+        val moved = book.move(id, 9, 6)
+        assertEquals(listOf("Rips 4"), placed(moved))
+        val added = moved.addTo(id, listOf(folder[0], album[0]))!!
+        assertEquals("nothing new", 0 to 2, added.added to added.already)
+        assertEquals(paths(moved.current), paths(added.book.current))
+        val removed = added.book.remove(id, book.item(folder[1]).uid)!!
+        val back = removed.book.putBack(id, removed.item, removed.at, removed.order)
+        assertEquals(listOf("Rips 4", "Rips 1", "Rips 2"), placed(back))
+        assertEquals(paths(playing(5).current) + listOf("Rips 4", "Rips 1", "Rips 2"), paths(back.unsuggest(id, Suggested.AUTOPLAY, evenPlaced = false).current))
+        // Autoplay turned off takes them all.
+        assertEquals(paths(playing(5).current), paths(back.unsuggest(id, Suggested.AUTOPLAY).current))
+        // Neither the user's own song nor a suggestion it passes is one they placed, and one added beside a new song is.
+        assertEquals(emptyList<String>(), placed(book.move(id, 0, 9)))
+        val both = book.addTo(id, listOf(folder[2], song("Glass Steps")))!!
+        assertEquals(1 to 1, both.added to both.already)
+        assertEquals(listOf("Rips 3"), placed(both.book))
+        assertEquals("Glass Steps", paths(both.book.current).last())
+    }
+
+    @Test
+    fun `Shuffle on and off, a move of several, a file found elsewhere and a Play next taken back keep what the user placed`() {
+        val book = withAutoplay().let { it.addTo(it.currentId!!, listOf(folder[1]))!!.book }
+        val on = book.toggleShuffle(Random(7))
+        assertEquals(listOf("Rips 2"), placed(on))
+        assertEquals(listOf("Rips 2"), placed(on.toggleShuffle(Random(7))))
+        val several = controllerMove(withAutoplay(), withAutoplay().current!!.items.map { it.uid }, fromIndex = 6, toIndex = 8, newIndex = 8)
+        assertEquals(listOf("Rips 3", "Rips 4", "Rips 1", "Rips 2"), suggestedPaths(several.current!!))
+        assertEquals(listOf("Rips 1", "Rips 2"), placed(several))
+        assertEquals(listOf("Rips 2 moved"), placed(book.refresh { ref -> if (ref == folder[1]) song("Rips 2 moved") else ref }))
+        val next = book.playNext(listOf(song("Glass Steps")), picked, now = 3)!!
+        assertEquals(listOf("Rips 2"), placed(next.book))
+        assertEquals(listOf("Rips 2"), placed(next.book.restore(next.queueId, next.before)))
+        // It plays, and is left again: still the user's.
+        val played = book.at(book.item(folder[1]).uid, now = 4).at(book.item(album[0]).uid, now = 5)
+        assertEquals(listOf("Rips 2"), placed(played))
+    }
+
+    /** Autoplay's songs still to come picked again, [songs] in their place, as the suggestions' own part does. */
+    private fun QueueBook.again(vararg songs: SongRef): QueueBook = unsuggest(currentId!!, Suggested.AUTOPLAY, evenPlaced = false)
+        .let { left -> left.suggest(currentId!!, songs.map { left.current!!.items.last().uid to it }, Suggested.AUTOPLAY) }
+
+    @Test
+    fun `Undo after the suggestions were picked again puts the song back before the new ones, at its place while shuffled, and never twice`() {
+        val book = withAutoplay()
+        val removed = book.remove(book.currentId!!, book.item(folder[1]).uid)!!
+        val back = removed.book.again(song("Glass Steps"), song("Tide Bell")).putBack(removed.queueId, removed.item, removed.at, removed.order)
+        assertEquals(paths(playing(5).current) + listOf("Rips 2", "Glass Steps", "Tide Bell"), paths(back.current))
+        assertEquals(listOf("Rips 2"), placed(back))
+        assertEquals("picked once more", paths(playing(5).current) + listOf("Rips 2", "Ember Road"), paths(back.again(song("Ember Road")).current))
+
+        val on = playing(5).toggleShuffle(Random(7)).let { it.suggest(it.currentId!!, folder.map { song -> it.current!!.items.last().uid to song }, Suggested.AUTOPLAY) }
+        val out = on.remove(on.currentId!!, on.item(folder[1]).uid)!!
+        val shuffled = out.book.again(song("Glass Steps"), song("Tide Bell")).putBack(out.queueId, out.item, out.at, out.order)
+        assertEquals(listOf("Glass Steps", "Rips 2", "Tide Bell"), suggestedPaths(shuffled.current!!))
+        assertEquals(listOf("Rips 2"), placed(shuffled))
+
+        // Picked again itself meanwhile: there once, and the user's now.
+        val once = removed.book.again(song("Glass Steps"), folder[1]).putBack(removed.queueId, removed.item, removed.at, removed.order)
+        assertEquals(listOf("Glass Steps", "Rips 2"), suggestedPaths(once.current!!))
+        assertEquals(listOf("Rips 2"), placed(once))
+    }
 }

@@ -12,7 +12,9 @@ import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeSynced
 import app.lyrify.data.writeWithRetries
+import app.lyrify.huddle.SONG_FILE_SCHEME
 import app.lyrify.library.LibraryState
+import app.lyrify.library.SongRef
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -26,7 +28,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -147,6 +151,9 @@ internal class OkioQueueFiles(
     }
 }
 
+/** A song's start in queue [queueId], which stood at the song [from] till then (null: at this one); [picked] by the user or not. */
+class SongStart(val queueId: String?, val from: String?, val picked: Boolean)
+
 /**
  * The queues of the whole app, one per process: the [book] (every queue, the one playing, Recent and Saved), [repeat],
  * and the operations the screens and the player's session ask for. Read from storage as the process starts ([ready]), or
@@ -195,6 +202,9 @@ class PlayerCore(
      * ([savePlaceNow]), and nothing they name is let go.
      */
     val stored: Boolean get() = _stored.value
+
+    /** The queues, once they were read ([ready]); null while they could not be, or are not in their file yet ([stored]). */
+    val read: Flow<QueueBook?> = combine(_ready, _stored, _book) { ready, _, _ -> ready }.filter { it }.map { if (stored) _book.value else null }
 
     /** Counts [flush]es: [keep] writes what is not in the file yet when it moves. */
     private val flushes = MutableStateFlow(0L)
@@ -342,17 +352,21 @@ class PlayerCore(
 
     /**
      * Each library read of [libraries], once the queues are read, and the last one again for queues read later: moved songs
-     * take their new path, and songs gone leave the saved queues.
+     * take their new path, and songs gone leave the saved queues. A friend's song there by its card's address is asked of
+     * [friendsSong] first ([app.lyrify.huddle.SongFiles.queuedAs]): null is gone, and one the library lacks stays as it is.
      */
-    suspend fun followLibrary(libraries: Flow<LibraryState>) {
+    suspend fun followLibrary(libraries: Flow<LibraryState>, friendsSong: (SongRef) -> SongRef?) {
         _ready.first { it }
         combine(libraries, _stored) { state, _ -> state }.collect { state ->
             val library = (state as? LibraryState.Ready)?.library ?: return@collect
+            val find: (SongRef) -> SongRef? = { ref ->
+                if (ref.path.startsWith("$SONG_FILE_SCHEME://")) friendsSong(ref)?.let { library.resolver.find(it)?.ref ?: ref } else library.resolver.find(ref)?.ref
+            }
             // Every queued song (Recent alone keeps up to 20,000) looked up off the main thread; on it only the answers
             // are taken, and a song queued meanwhile is looked up there.
             val queued = _book.value
-            val found = withContext(Dispatchers.Default) { queued.queues.flatMap { it.items }.associate { it.song to library.resolver.find(it.song)?.ref } }
-            upkeep { book -> book.refresh { ref -> if (ref in found) found[ref] else library.resolver.find(ref)?.ref } }
+            val found = withContext(Dispatchers.Default) { queued.queues.flatMap { it.items }.associate { it.song to find(it.song) } }
+            upkeep { book -> book.refresh { ref -> if (ref in found) found[ref] else find(ref) } }
         }
     }
 
@@ -404,8 +418,20 @@ class PlayerCore(
         this.move = uid to move
     }
 
-    /** At the song [uid]'s start: the user's move to it, if that was the last one noted; none after, whichever song started. */
-    fun takeMove(uid: Long): Move? = move?.takeIf { it.first == uid }?.second.also { move = null }
+    /** The last song start told ([takeMove]). */
+    var started: SongStart? = null
+        private set
+
+    /**
+     * At the song [uid]'s start, before the queue goes on to it ([QueueBook.at]): the user's move to it, if that was the last
+     * one noted; none after, whichever song started.
+     */
+    fun takeMove(uid: Long): Move? {
+        val taken = move?.takeIf { it.first == uid }?.second
+        move = null
+        started = SongStart(_book.value.currentId, _book.value.current?.current?.takeIf { it.uid != uid }?.song?.path, picked = taken != null)
+        return taken
+    }
 
     /** [change] applied now, for a result the caller shows (an Undo); null and nothing changed before the queues are read. */
     fun <T> edit(change: (QueueBook) -> Pair<QueueBook, T>?): T? {

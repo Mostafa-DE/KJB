@@ -1,8 +1,13 @@
 package app.lyrify.huddle
 
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.QueueBook
+import app.lyrify.settings.ReceivedSongs
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toOkioPath
@@ -55,6 +60,8 @@ internal class SongFilesGoldenPhone(val root: File, private val server: GoldenSe
 
     override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer = PostAnswer.POSTED.also { posts += make("p", NOW) }
 
+    override val time = ServerTime { 0 }.apply { heard(NOW) }
+
     override suspend fun hash(path: String, size: Long): String? = File(path).takeIf { it.length() == size }?.let { "test:" + sha(it.readBytes()) }
 
     override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
@@ -85,7 +92,15 @@ internal class SongFilesGoldenPhone(val root: File, private val server: GoldenSe
 
     override suspend fun askFirst(): Boolean = true
 
-    override suspend fun autoDownload(): Boolean = true
+    override suspend fun receivedSongs(): ReceivedSongs = ReceivedSongs.ALWAYS_KEEP
+
+    override fun queues(): Flow<QueueBook?> = flowOf(QueueBook())
+
+    override fun playlists(): Flow<PlaylistsState?> = flowOf(PlaylistsState())
+
+    override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = error("no list here has a friend's song")
+
+    override suspend fun scan(path: String) = Unit
 
     override suspend fun songs(): List<Song> = emptyList()
 

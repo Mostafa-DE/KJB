@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import app.lyrify.BuildConfig
 import app.lyrify.data.LedgerState
 import app.lyrify.models.NpuChips
 import app.lyrify.player.StartWhenConnected
@@ -78,6 +79,10 @@ class SettingsPageTest {
             search(sharedWords(item.title))
             assertTrue(item.name, item in drawn())
         }
+        for (choice in listOf("Listen first", "Always keep", "Ask before downloading")) {
+            search(choice)
+            assertEquals(choice, listOf(SettingItem.HUDDLE_RECEIVED), drawn())
+        }
     }
 
     @Test
@@ -85,6 +90,16 @@ class SettingsPageTest {
         show { AndroidPage(all) }
         assertFalse(SettingItem.TOUR in drawn())
         assertEquals(SettingItem.WHATS_NEW, drawn().first { it.section == SettingsSection.ABOUT })
+    }
+
+    @Test
+    fun `What's new names this build's release and shows the cards up to it, none of a release still to come`() {
+        show { AndroidPage(all) }
+        val due = whatsNewDue(0, BuildConfig.VERSION_CODE)
+        compose.onNodeWithText("See what came in KJB ${due.first().name}").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("whats_new_eyebrow", due.first().name).uppercase()).assertExists()
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 1, due.sumOf { it.cards.size })).assertExists()
     }
 
     @Test
@@ -109,7 +124,7 @@ class SettingsPageTest {
                 SettingItem.REMEMBER, SettingItem.CLIPS, SettingItem.SKIPS,
                 SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.HIDDEN, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
                 SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR,
-                SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK,
+                SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_RECEIVED, SettingItem.HUDDLE_ASK,
                 SettingItem.TOUR, SettingItem.LICENCES,
             ),
             drawn(),
@@ -127,6 +142,8 @@ class SettingsPageTest {
         assertTrue(SettingItem.BAR_HIDE in drawn())
         search(sharedWords(SettingItem.HUDDLE_WIFI.title))
         assertTrue(SettingItem.HUDDLE_WIFI in drawn())
+        search("Listen first")
+        assertEquals(listOf(SettingItem.HUDDLE_RECEIVED), drawn())
         search("crash")
         compose.onNodeWithText("No setting matches").assertExists()
     }
@@ -153,7 +170,7 @@ class SettingsPageTest {
     @Test
     fun `Friends' open Camps is a row only where KJB itself tells of them`() {
         show(uiGraph.features.copy(wakesItself = false)) { AndroidPage(all) }
-        assertEquals(listOf(SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK), drawn().filter { it.section == SettingsSection.HUDDLE })
+        assertEquals(listOf(SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_RECEIVED, SettingItem.HUDDLE_ASK), drawn().filter { it.section == SettingsSection.HUDDLE })
         search(sharedWords(SettingItem.HUDDLE_OPEN_CAMPS.title))
         assertFalse(SettingItem.HUDDLE_OPEN_CAMPS in drawn())
     }

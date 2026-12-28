@@ -326,7 +326,7 @@ class QueueWritesTest {
             "QueueBook.cycleShuffle(Random, String)" to { refuse(hosted) { core.change { it.cycleShuffle(Random(7)) } } },
             "QueueBook.plainShuffle()" to { refuse(hosted.toggleShuffle(Random(7)).cycleShuffle(Random(7))) { core.change { it.plainShuffle() } } },
             "QueueBook.suggest(String, List, Suggested)" to { refuse(hosted) { core.change { it.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY) } } },
-            "QueueBook.unsuggest(String, Suggested)" to { refuse(hosted.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY)) { core.change { it.unsuggest(copy, Suggested.AUTOPLAY) } } },
+            "QueueBook.unsuggest(String, Suggested, boolean)" to { refuse(hosted.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY)) { core.change { it.unsuggest(copy, Suggested.AUTOPLAY) } } },
             "QueueBook.moodOn(String)" to { refuse(hosted) { core.change { it.moodOn() } } },
             "QueueBook.moodOff()" to { refuse(hosted.moodOn()) { core.change { it.moodOff() } } },
             "QueueBook.moodAhead(String, List, int)" to { refuse(hosted) { core.change { it.moodAhead(copy, songs, 1) } } },

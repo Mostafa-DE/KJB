@@ -2,6 +2,7 @@
 
 package app.lyrify.player
 
+import app.lyrify.huddle.Messages
 import app.lyrify.library.SongRef
 import app.lyrify.library.search.searchSource
 import kotlinx.serialization.SerializationException
@@ -19,6 +20,27 @@ import okio.BufferedSink
 
 /** A new queue's own key from Add to, made from a list's ([QueueBook.newQueue]): the list's key and #q<n>. */
 val OWN_QUEUE_KEY: Regex = Regex("""#q\d+$""")
+
+/** [queue] as a queue of picked songs, where it is one of songs a friend picked too. */
+fun asPicked(queue: Queue): Queue {
+    val source = queue.source
+    val huddle = source.kind == SourceKind.CAMP || source.kind == SourceKind.HUDDLE ||
+        (source.kind == SourceKind.PICKED && source.key.substringBefore('#').let { Messages.RANDOM_ID.matches(it) || PLAYS_KEY.matches(it) })
+    if (!huddle) return queue
+    return queue.copy(
+        source = pickedSource("").let { it.copy(key = "${it.key}#${queue.id}") },
+        // Cards of several friends are called Huddle's (cardsSource).
+        name = queue.name?.takeUnless { source.name.isNotBlank() && source.name != "Huddle" && it.holds(source.name.trim()) },
+    )
+}
+
+/** The key of a friend's one queue ([QueueBook.playAlong]): their id, before 4.1 with the time of a play. */
+private val PLAYS_KEY = Regex("""friend:.+|[A-Za-z0-9_-]{11}:\d+""")
+
+/** Whether [words] are in this text as whole words, case aside. */
+private fun String.holds(words: String): Boolean = generateSequence(indexOf(words, ignoreCase = true)) { indexOf(words, it + 1, ignoreCase = true) }
+    .takeWhile { it >= 0 }
+    .any { at -> getOrNull(at - 1)?.isLetterOrDigit() != true && getOrNull(at + words.length)?.isLetterOrDigit() != true }
 
 /**
  * What `playback.json` holds: the queue playing, the song in it (its item's [uid]) and the position, together, Repeat,
@@ -184,6 +206,7 @@ object QueuesJson {
             item.sourceIndex?.let { put(SOURCE_INDEX_KEY, JsonPrimitive(it)) }
             if (item.playNext) put(PLAY_NEXT_KEY, JsonPrimitive(true))
             item.suggested?.let { put(SUGGESTED_KEY, JsonPrimitive(it.name)) }
+            if (item.placed) put(PLACED_KEY, JsonPrimitive(true))
         },
     )
 
@@ -260,6 +283,7 @@ object QueuesJson {
             playNext = (stored[PLAY_NEXT_KEY] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: false,
             // A mark a newer KJB wrote that this one does not know reads as a song like any other.
             suggested = stored[SUGGESTED_KEY]?.text()?.let { name -> Suggested.entries.firstOrNull { it.name == name } },
+            placed = false,
         )
     }
 
@@ -291,6 +315,7 @@ object QueuesJson {
     private const val SOURCE_INDEX_KEY: String = "sourceIndex"
     private const val PLAY_NEXT_KEY: String = "playNext"
     private const val SUGGESTED_KEY: String = "suggested"
+    private const val PLACED_KEY: String = "placed"
     private const val SMART_KEY: String = "smart"
     private const val MOOD_KEY: String = "mood"
     private const val SUGGESTIONS_KEY: String = "suggestions"

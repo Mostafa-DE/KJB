@@ -409,7 +409,7 @@ class OkioSettingsFilesTest {
     private companion object {
         /** Every setting away from its default, as :app's SettingsStoreTest pins Android's text of it. */
         val ANDROID_SETTINGS: String =
-            """{"version":6,""" +
+            """{"version":7,""" +
             """"playback":{"rememberPlace":"ALL_SONGS","headsetButtons":false,"skipShortClips":false,"countPlayAfterPercent":70,"skipBackSeconds":15,"skipForwardSeconds":5,"connectDevices":[{"id":4,"name":"Example Buds"},{"id":9,"name":"Car Kit Demo"}]},""" +
             """"audio":{"levelling":"ALBUM","crossfadeSeconds":6},""" +
             """"library":{"tabs":[{"tab":"ALBUMS","shown":true},{"tab":"SONGS","shown":true},{"tab":"GENRES","shown":true},{"tab":"ARTISTS","shown":false},{"tab":"FOLDERS","shown":true},{"tab":"BOOKS","shown":false},{"tab":"PLAYLISTS","shown":false}],"foldersToSkip":["Recordings/Calls","Music/Voice Notes"],"showFileNames":true,"songSort":"RECENTLY_ADDED","songReversed":true,"songFilter":"PLAIN","albumSort":"YEAR","albumReversed":true,"artistSort":"MOST_SONGS","artistReversed":true,"listSorts":{"ALBUM":{"key":"FILE_NAME","reversed":true},"PLAYLIST":{"key":"PLAY_COUNT","reversed":false},"MOST_PLAYED":{"key":"TITLE","reversed":false},"FAVOURITES":{"key":"OWN","reversed":false}},"listPeriods":{"RECENTLY_ADDED":"ALL_TIME","RECENTLY_PLAYED":"DAYS_365","MOST_PLAYED":"DAYS_60"},"hiddenSongs":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13},{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3"}],"leftOutOfInsights":[{"path":"/storage/emulated/0/Music/Sleep/Rain on Tin.mp3","id":21},{"path":"/storage/emulated/0/Music/Kids/Paper Boats.mp3"}],"artistSplit":{"enabled":false,"separators":[";","&","with"],"exceptions":["Rowan & Fennick"]},"opensOn":"ALBUMS","findSimilarOnline":false},""" +
@@ -422,6 +422,6 @@ class OkioSettingsFilesTest {
             """"widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]},""" +
             """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
             """"camp":{"control":"EVERYONE","membersAdd":true,"autoSend":false,"membersKeep":false,"lateMs":{"bluetooth:Harbour Buds":180,"wired":20},"keep":false,"join":"INVITE","reactionsSent":{"${"\uD83C\uDFB8"}":4,"${"\u2764\uFE0F"}":2,"${"\uD83D\uDC9C"}":1},"cleanWords":true,"membersInvite":true},""" +
-            """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":false,"openCamps":false}}"""
+            """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":false,"received":"ASK_FIRST","openCamps":false}}"""
     }
 }

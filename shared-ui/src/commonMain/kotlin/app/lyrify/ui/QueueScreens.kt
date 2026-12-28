@@ -103,7 +103,6 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.Undo
 import app.lyrify.player.campCopy
-import app.lyrify.player.pickedSource
 import app.lyrify.player.queueNames
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
@@ -314,7 +313,7 @@ fun OneQueuePage(id: String) {
     // Opened at the song here (openQueuePage): the list starts on the row before it when the queue is known at once,
     // and goes there once the queue is read otherwise. Only the first time: a turn of the phone keeps where it was.
     val list = rememberLazyListState(remember { queue?.let { queuePageOpening(it, ui) } ?: 0 })
-    val reorder = remember(list) { Reorder(list) }
+    val reorder = remember(list) { Reorder(list, pinned = "buttons") }
     SettleReorder(queue?.items, reorder)
     var opened by rememberSaveable { mutableStateOf(false) }
     var buttonsHeight by remember { mutableIntStateOf(0) }
@@ -347,7 +346,7 @@ fun OneQueuePage(id: String) {
                             shown,
                             book,
                             // A new queue of the Camp's songs is this phone's own, never a Camp's copy.
-                            onAddAll = { sheets.show(OpenSheet.AddTo(shown.items.map { it.song }, shown.source.takeUnless { it.kind == SourceKind.CAMP } ?: pickedSource(""), name)) }.takeIf { graph.features.songSheets },
+                            onAddAll = { sheets.show(OpenSheet.AddTo(shown.items.map { it.song }, shown.source.let { if (it.kind == SourceKind.CAMP) it.copy(kind = SourceKind.PICKED) else it }, name)) }.takeIf { graph.features.songSheets },
                             onRename = { dialog = QueueDialog.RENAME },
                             onSave = {
                                 saving = shown
@@ -395,7 +394,7 @@ fun OneQueuePage(id: String) {
         val shownSongs = reorder.shown(queue)
         EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }, pinned = "buttons") { dy, row, _ -> reorder.drag(queue, dy, row) }
         val cut = if (playing && graph.features.suggestions) autoplayCut(queue, shownSongs) else null
-        IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) {
+        IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }, rowKey = { it.uid }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) {
             LazyColumn(Modifier.padding(top = padding.calculateTopPadding()), state = list, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
                 item(key = "head", contentType = "head") {
                     Column(Modifier.fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -822,9 +821,7 @@ private fun QueueSongRow(
 ) {
     val graph = LocalUiGraph.current
     val song = library?.resolver?.find(item.song)
-    // A suggestion's reason, after the song before it (Often follows ...).
-    val before = queue.items.getOrNull(index - 1)?.let { library?.resolver?.find(it.song) }
-    val found = song?.takeIf { item.suggested != null && graph.features.suggestions }?.let { graph.rememberReason(it, before) }
+    val found = if (song != null && item.suggested != null && graph.features.suggestions) graph.rememberReason(queue, item) else null
     // A row keeps its height while a song is held: grown as its reason comes, it would move the held one off the finger.
     var kept by remember { mutableStateOf(found) }
     if (!reorder.holding) kept = found

@@ -217,7 +217,7 @@ class IosPlayerGraph(
         scope.launch { savePlaces(playing, save = ::savePlace) }
         scope.launch { repeatWhilePlaying(playing, POSITION_EVERY_MS, ::heardSoFar) }
         scope.launch { engine.rendering.collect { tellPlaying(it) } }
-        scope.launch { core.followLibrary(library) }
+        scope.launch { core.followLibrary(library) { card -> huddle.value.let { if (it == null) card else it.files.queuedAs(card) } } }
         scope.launch { parts.run() }
         scope.launch { extras.followLibrary(library) }
     }
@@ -381,6 +381,7 @@ class IosPlayerGraph(
 
     private inner class Follower : SlotListener {
         override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+            core.takeMove(uid)
             if (core.book.value.current?.items?.any { it.uid == uid } == true) {
                 if (!lap) core.change { it.at(uid, core.now()) }
                 savePlace()

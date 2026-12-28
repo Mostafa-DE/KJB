@@ -118,7 +118,7 @@ final class LaunchTest: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Playback"].waitForExistence(timeout: 30))
         let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme'")).firstMatch
         for _ in 0..<6 where !(theme.exists && theme.isHittable) { app.swipeUp() }
-        theme.tap()
+        tapAtRest(theme)
         let dark = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Dark'")).firstMatch
         XCTAssertTrue(dark.waitForExistence(timeout: 30))
         dark.tap()
@@ -128,5 +128,20 @@ final class LaunchTest: XCTestCase {
         atDark.name = "U4e Settings, Dark"
         atDark.lifetime = .keepAlways
         add(atDark)
+    }
+}
+
+extension XCTestCase {
+    /// Taps [row] once two looks find it in one place: a list springing back from its end, even by its last pixel, takes the
+    /// tap for itself (Compose). The row stays, so the wait for it to go keeps the looks a second apart.
+    func tapAtRest(_ row: XCUIElement) {
+        var place = CGRect.null
+        let end = Date(timeIntervalSinceNow: 30)
+        while row.frame != place && Date() < end {
+            place = row.frame
+            _ = row.waitForNonExistence(timeout: 1)
+        }
+        XCTAssertEqual(row.frame, place, "\(row.label) is at rest")
+        row.tap()
     }
 }

@@ -74,7 +74,7 @@ fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Padd
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    val index = rememberListIndex(albums, order) { album ->
+    val index = rememberListIndex(albums, order, rowKey = { it.key }) { album ->
         when (order) {
             SortAlbums.TITLE -> IndexKey.Name(album.title)
             SortAlbums.ARTIST -> album.artist?.let { IndexKey.Name(it) }
@@ -156,7 +156,7 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    val index = rememberListIndex(artists, order) { artist ->
+    val index = rememberListIndex(artists, order, rowKey = { it.name }) { artist ->
         when (order) {
             SortArtists.NAME -> IndexKey.Name(artist.name)
             SortArtists.RECENTLY_ADDED -> IndexKey.Added(artist.songs.mapNotNull { it.addedAt }.maxOrNull())
@@ -219,7 +219,7 @@ fun FoldersTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: In
     // By the longer part, so a stray song in no folder never takes the folders' letters away. The songs, in a folder's own
     // order, have no letters: a handle.
     val bySongs = own.size > rows.size
-    val index = if (bySongs) rememberSongIndex(own, null, ui.settings.library) else rememberListIndex(rows) { IndexKey.Name(it.names.first()) }
+    val index = if (bySongs) rememberSongIndex(own, null, ui.settings.library) else rememberListIndex(rows, rowKey = { it.folder.path }) { IndexKey.Name(it.names.first()) }
     SongListFrame(ui, library.root.allSongs, source, topBar, state, index = index, after = if (bySongs) 0 else own.size, selectable = own) { list ->
         // Nothing until what leads the list is known, so it never moves in above the folders.
         if (head == null) return@SongListFrame
@@ -244,7 +244,7 @@ fun GenresTab(library: Library, head: LibraryHead?, padding: PaddingValues, rese
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    IndexedList(rememberListIndex(library.genres) { IndexKey.Name(it.name) }, state, padding) {
+    IndexedList(rememberListIndex(library.genres, rowKey = { it.name }) { IndexKey.Name(it.name) }, state, padding) {
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
             // Nothing until what leads the list is known, so it never moves in above the genres.
             if (head == null) return@LazyColumn

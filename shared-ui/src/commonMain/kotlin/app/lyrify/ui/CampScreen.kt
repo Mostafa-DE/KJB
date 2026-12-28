@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -80,6 +82,7 @@ import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.INVITE_SHOWN_MS
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Match
@@ -90,6 +93,7 @@ import app.lyrify.huddle.campControls
 import app.lyrify.huddle.campJoins
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.campSocial
+import app.lyrify.huddle.clip
 import app.lyrify.huddle.rebased
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayNextTo
@@ -132,6 +136,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -188,6 +193,7 @@ import app.lyrify.sharedui.camp_host
 import app.lyrify.sharedui.camp_host_controls
 import app.lyrify.sharedui.camp_host_newer
 import app.lyrify.sharedui.camp_host_old
+import app.lyrify.sharedui.camp_host_old_social
 import app.lyrify.sharedui.camp_hosting
 import app.lyrify.sharedui.camp_hosting_you
 import app.lyrify.sharedui.camp_join
@@ -203,6 +209,12 @@ import app.lyrify.sharedui.camp_members_see
 import app.lyrify.sharedui.camp_mic_bye
 import app.lyrify.sharedui.camp_mic_has
 import app.lyrify.sharedui.camp_mic_passed
+import app.lyrify.sharedui.camp_moved_called
+import app.lyrify.sharedui.camp_moved_next
+import app.lyrify.sharedui.camp_moved_pick
+import app.lyrify.sharedui.camp_moved_previous
+import app.lyrify.sharedui.camp_moved_seek
+import app.lyrify.sharedui.camp_moved_top
 import app.lyrify.sharedui.camp_new
 import app.lyrify.sharedui.camp_no_reach
 import app.lyrify.sharedui.camp_not_added_said
@@ -527,22 +539,25 @@ internal fun campAdder(playing: Message.CampState, view: CampView, huddle: Huddl
 }
 
 /**
- * A Camp moment as its bubble says it (4.5, design 5.2; [campNote]): its [words], from [face] (null for someone this phone
- * no longer knows; the bubble shows it unless its tail points at theirs), for [ms]; TalkBack hears it when it should
- * [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks). A [loud] swear line glows red, a [dedication]
- * gold.
+ * A Camp moment as its bubble says it (4.5, design 5.2; [campNote]): its [words], from [face] (null for one the host lists
+ * as no one, or for you while this phone does not know who it is; the bubble shows it unless its tail points at theirs),
+ * for [ms]; TalkBack hears it when it should [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks).
+ * A [loud] swear line glows red, a [dedication] gold. A move's [name], its mover's, gives way in [campWords] before what
+ * they did; a pick's song, its [title], may be cut.
  */
 @HiddenFromObjC
-data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false)
+data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false, val name: String? = null, val title: String? = null)
 
 /**
  * What [moment] says as a bubble ([CampNote]) on the phone of [self] (4.5, design 2.6, 5.2 and 10), each person found by
- * their self ([faceOf]); your own moments, and one that names no one, are You's. A join offers Say hi in a Camp with its
- * [social] side, where its cue goes; a dedication to you offers ❤️ Thanks and shows [DEDICATION_YOURS_MS], another
- * [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins, goodbyes, dedications and the new host, never phrases,
- * celebrations, drinks or lost connections. A phrase is in the reader's words ([cueWords], [clean]). None for the closing
- * line ([CampRainHost]), this phone's own new mic (the Camp says so, [CampHost]), a code no phone knows, or someone this
- * phone never knew. A goodbye's line is its words in [byes] ([BYE_WORDS] as read).
+ * their self ([faceOf]); your own moments are You's, those made before this phone knew who it is too, which name no one.
+ * Any other that names no one is from a member the host lists so: a phrase says its words with no face, the rest nothing.
+ * A join offers Say hi in a Camp with its [social] side, where its cue goes; a dedication to you offers ❤️ Thanks and
+ * shows [DEDICATION_YOURS_MS], another [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins, goodbyes, dedications,
+ * the new host and who moved the song, never phrases, celebrations, drinks or lost connections. A phrase is in the
+ * reader's words ([cueWords], [clean]). None for the closing line ([CampRainHost]), this phone's own new mic (the Camp says so,
+ * [CampHost]), a code no phone knows, or someone this phone never knew. A goodbye's line is its words in [byes]
+ * ([BYE_WORDS] as read).
  */
 @HiddenFromObjC
 suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: Boolean, faceOf: (String) -> CampFace?, byes: List<String>): CampNote? {
@@ -558,11 +573,14 @@ suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: 
         is CampMoment.Thanked -> moment.self
         is CampMoment.NewHost -> moment.self
         is CampMoment.Said -> moment.self
+        // A skip the host let a member have is theirs, when this phone knows them; else the host's.
+        is CampMoment.Moved -> moment.asked?.takeIf { it == self || faceOf(it) != null } ?: moment.self
         is CampMoment.Closed -> return null
     }
-    val you = who == null || who == self
-    val face = (who ?: self)?.let(faceOf)
-    val name = if (you) getString(Res.string.camp_you) else face?.name ?: return null
+    // Both null: this phone's own, made before it knew who it is.
+    val you = who == self
+    val face = who?.let(faceOf)
+    val name = if (you) getString(Res.string.camp_you) else face?.name ?: if (who == null && moment is CampMoment.Said) "" else return null
     return when (moment) {
         is CampMoment.Joined -> CampNote(getString(Res.string.camp_joined, name), face, NOTE_MS, announce = true, reply = "hello".takeIf { social })
         is CampMoment.Left -> CampNote(
@@ -590,8 +608,43 @@ suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: 
             CampNote(byes.getOrNull(Messages.CAMP_BYES.indexOf(moment.bye))?.let { getString(Res.string.camp_mic_bye, mic, it) } ?: mic, face, NOTE_MS, announce = true)
         }
         is CampMoment.Said -> cueWords(moment.code, clean)?.let { CampNote(getString(it), face, NOTE_MS, loud = !clean && moment.code in CLEAN_TWINS) }
+        is CampMoment.Moved -> CampNote(
+            if (who == moment.asked) {
+                getString(Res.string.camp_moved_called, name)
+            } else {
+                when (moment.action) {
+                    CampAction.NEXT -> getString(Res.string.camp_moved_next, name)
+                    CampAction.PREVIOUS -> getString(Res.string.camp_moved_previous, name)
+                    // A seek to the start (0:00 on the clock), a Previous that started the song again too (Camp's fold).
+                    CampAction.SEEK -> if (moment.positionMs < 1_000) getString(Res.string.camp_moved_top, name) else getString(Res.string.camp_moved_seek, name, clock(moment.positionMs))
+                    null -> getString(Res.string.camp_moved_pick, name, moment.song?.title ?: return null)
+                    // A Play or a Pause, which no move names.
+                    else -> return null
+                }
+            },
+            face,
+            NOTE_MS,
+            announce = true,
+            name = name,
+            title = moment.song?.title,
+        )
         is CampMoment.Closed -> null
     }
+}
+
+/**
+ * [note]'s words as its bubble ([CampBubble]) lays them out in [style], [width] px wide: a move's mover's name cut to end in
+ * "…" till the words up to a pick's song (which the bubble's ellipsis may still cut, with what follows it) fit its two
+ * lines, so what they did always shows, at any text size and either direction.
+ */
+@HiddenFromObjC
+fun campWords(note: CampNote, measurer: TextMeasurer, style: TextStyle, width: Int): String {
+    val name = note.name ?: return note.words
+    // Laid out as the bubble's own text, a pick's up to its song, with the dots that may stand there for it.
+    return (name.length downTo 1).asSequence()
+        .map { kept -> if (kept == name.length) note.words else note.words.replaceFirst(name, clip(name, kept).orEmpty() + "…") }
+        .firstOrNull { words -> !measurer.measure(note.title?.let { words.substring(0, words.lastIndexOf(it)) + "…" } ?: words, style, TextOverflow.Ellipsis, maxLines = BUBBLE_LINES, constraints = Constraints(maxWidth = width)).hasVisualOverflow }
+        ?: note.words.replaceFirst(name, "…")
 }
 
 /**
@@ -634,11 +687,12 @@ fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) &&
 /**
  * The song a Camp's heart and Add to act on (fx5): this phone's own copy of what plays here ([playing]). A song file
  * still arriving plays from `kjbfile://<fileId>` and has none till its download is saved ([incoming], by file id); then
- * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed.
+ * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed. A Listen
+ * first copy has none till Keep.
  */
 @HiddenFromObjC
 fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef? = if (playing.path.startsWith("$SONG_FILE_SCHEME://")) {
-    incoming[playing.path.substringAfter("://")]?.takeIf { it.stage == FileStage.SAVED && !it.temporary }?.saved?.let(::SongRef)
+    incoming[playing.path.substringAfter("://")]?.takeIf { it.stage == FileStage.SAVED && !it.temporary && !it.listen }?.saved?.let(::SongRef)
 } else {
     playing
 }
@@ -717,12 +771,19 @@ fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit, onMe
     }
     val byes = BYE_WORDS.map { stringResource(it) }
     val noteOf by rememberUpdatedState<suspend (CampMoment) -> CampNote?> { moment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, campSocial(view, huddle), { self -> campReactor(view, huddle, self) ?: known[self] }, byes) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(camp) {
         camp.moments.collect { moment ->
             snapshotFlow { read }.first { it }
-            noteOf(moment)?.let { note = IndexedValue(++notes, it) }
+            // A dedication, or a bubble with a button (Thanks, Say hi), keeps its time: a move while it shows says nothing, then or
+            // after. Nor does one that comes while KJB is stopped: its bubble would wait and tell it as new once KJB opens again.
+            noteOf(moment)?.takeUnless {
+                moment is CampMoment.Moved && (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || note?.value?.let { shown -> shown.dedication || shown.reply != null } == true)
+            }?.let { note = IndexedValue(++notes, it) }
         }
     }
+    // Only a move's note names its mover.
+    LifecycleStartEffect(Unit) { onStopOrDispose { if (note?.value?.name != null) note = null } }
     CampBand(
         title = if (hosting) stringResource(Res.string.camp_yours) else stringResource(Res.string.camp_with, host),
         sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting, serverNow = camp.serverNow(), ranOut = camp.ranOutAt(line, camp.serverNow() ?: now), loaded = ui != null),
@@ -977,7 +1038,7 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
         ) {
             when {
                 own != null -> heart()
-                reason == CampWait.SAVE_ASK -> saving = { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
+                reason == CampWait.SAVE_ASK || reason == CampWait.KEEP_ASK -> saving = { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
                 else -> waiting()
             }
         }
@@ -993,7 +1054,7 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
         RoundButton(glyph(Glyph.MORE_HORIZ), wait.takeIf { own == null } ?: stringResource(Res.string.player_more), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null || ui == null) 1f else 0.38f), enabled = ui != null) {
             when {
                 own != null -> onMore(own)
-                reason == CampWait.SAVE_ASK -> saving = onMore
+                reason == CampWait.SAVE_ASK || reason == CampWait.KEEP_ASK -> saving = onMore
                 else -> waiting()
             }
         }
@@ -1099,6 +1160,10 @@ fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit, modifier
         onGone()
     }
     val ground = if (note.loud) lerp(HuddleCardGround, coral, 0.45f) else HuddleCardGround
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    // The words' room, from their first layout.
+    var width by remember { mutableIntStateOf(0) }
     Layout(
         content = {
             Box(
@@ -1129,11 +1194,12 @@ fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit, modifier
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.align(Alignment.CenterStart)) {
                     note.face?.let { FriendFace(it.name, if (it.you) OwnFaceColor else friendColor(it.key), 22.dp, gap = Color.Transparent, id = if (it.you) HuddlePhotos.OWN else it.key) }
                     Text(
-                        note.words,
-                        style = MaterialTheme.typography.labelLarge,
+                        remember(note, width) { if (width > 0) campWords(note, measurer, style, width) else note.words },
+                        style = style,
                         color = BrandLilac,
-                        maxLines = 2,
+                        maxLines = BUBBLE_LINES,
                         overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { width = it.layoutInput.constraints.maxWidth },
                         modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
                     )
                     note.reply?.let { code ->
@@ -1453,7 +1519,8 @@ fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onOpen: (Boo
  * row that scrolls across: the six lines, the swear lines or with Clean words on their clean twins ([cueWords]), Skip? for
  * a member (one a song as the Camp plays it, greyed once asked until another plays; one that does not reach the host says
  * so and stays), then Celebrate with 🍻 and 🤘; a tap sends its cue and closes it
- * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
+ * ([onClose]). A member whose host is before 4.5 reads in their place that the host needs a KJB update for them.
+ * The player hangs it from the title row ([CampPickerLayer]);
  * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
  * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are as a
@@ -1597,6 +1664,14 @@ fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boo
                     ) { ReactionEmoji(emoji, 0, 26.dp) }
                 }
             }
+        } else if (view.phase != CampPhase.HOSTING) {
+            HorizontalDivider(color = BrandLilac.copy(alpha = 0.1f))
+            Text(
+                stringResource(Res.string.camp_host_old_social, view.hostName.orEmpty()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            )
         }
     }
 }
@@ -2109,6 +2184,7 @@ private const val NOTE_MS = 3_400L
 private const val DEDICATION_MS = 6_500L
 private const val DEDICATION_YOURS_MS = 9_000L
 private const val BUBBLE_IN_MS = 380
+private const val BUBBLE_LINES = 2
 private const val BUBBLE_OUT_MS = 300
 private const val ADDED_MS = 4_000L
 private val BUBBLE_REACH = 26.dp
@@ -2191,9 +2267,6 @@ private val CLEAN_TWINS: Map<String, String> = mapOf("shit" to "whoa", "fuck" to
 
 /** How old a tap's answer may be and still be said: past a held tap's song read ([Camp.HASH_STUCK_MS]) and a few sends. */
 private const val ANSWER_SAID_MS: Long = 30_000
-
-/** How long an invite shows on Library's card (spec 5). */
-private const val INVITE_SHOWN_MS: Long = 6 * 3_600_000L
 
 /** The header's faces: 28 dp, each over the one before by 8 dp, four at most before "+N". */
 private val STACK_FACE = 28.dp

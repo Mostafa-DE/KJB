@@ -9,9 +9,13 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -28,7 +32,8 @@ import kotlinx.coroutines.withContext
  * One book as `books.json` keeps it. [title], [author] and [parts] (the part paths) are as the book last had them, for a
  * backup and for a book whose files moved. The place is part [place] at its position, the part known by its path
  * ([partPath]) first. [speed] is the book's own (null: 1×, a new book never takes the music's speed). [chapters] are a
- * single file's as read, kept while [chaptersStamp] (its size and change time) holds.
+ * single file's as read, kept while [chaptersStamp] (the reader's version, its size and change time) holds, and
+ * [chaptersLeftOut] how many more it has past [BookState.MAX_CHAPTERS].
  */
 data class BookEntry(
     val id: String,
@@ -42,6 +47,7 @@ data class BookEntry(
     val finished: Boolean = false,
     val chapters: List<Chapter>? = null,
     val chaptersStamp: String? = null,
+    val chaptersLeftOut: Int = 0,
 )
 
 /** Everything `books.json` holds: the books by [BookEntry.id] and the user's [marks]. */
@@ -55,7 +61,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun entryOf(book: Book): BookEntry? {
         val entry = newestOf(keysOf(book.id, book.parts.map { it.path })) ?: return null
         val own = book.kind != BookKind.SINGLE || entry.parts == book.parts.map { it.path }
-        return if (own) entry else entry.copy(chapters = null, chaptersStamp = null)
+        return if (own) entry else entry.copy(chapters = null, chaptersStamp = null, chaptersLeftOut = 0)
     }
 
     private fun newestOf(keys: List<String>): BookEntry? = keys.mapNotNull(books::get).maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE }
@@ -108,6 +114,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
     }
 
+    /** [book] at [place] [now], none of it heard since its place was last kept: a finished book stays as it is, and so does one kept there already. */
+    fun withPlaceUnheard(book: Book, place: BookPlace, now: Long): BookState {
+        val entry = entryOf(book) ?: return withPlace(book, place, now)
+        return if (entry.finished || entry.lastPlayedAt != null && placeOf(book) == place) this else withPlace(book, place, now)
+    }
+
     /** [book] played to its end [now]: finished, its place back at the start. */
     fun finished(book: Book, now: Long): BookState =
         change(book) { it.copy(place = BookPlace(), partPath = null, lastPlayedAt = now, finished = true) }
@@ -120,9 +132,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     fun withSpeed(book: Book, speed: Speed): BookState = change(book) { it.copy(speed = speed.normalised()) }
 
-    /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]). */
-    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>): BookState =
-        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp) }
+    /**
+     * The chapters read from [book]'s single file while it is [stamp] ([chaptersStamp]): those past [MAX_CHAPTERS] only
+     * counted, with the [leftOut] its reader never read; a count past [MAX_CHAPTERS_LEFT_OUT] none.
+     */
+    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, leftOut: Int = 0): BookState =
+        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = cappedLeftOut(leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0))) }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
     fun markSongs(paths: Collection<String>, on: Boolean): BookState = copy(
@@ -177,20 +192,22 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * What was played, set and marked while `books.json` could not be read, over what it [kept] ([BookStore]). A book's
      * kept place stays, as one started meanwhile began at its start for want of it; not for one [chosen] meanwhile, by id (the
      * person went to a place in it, a restart brought its queue's own, a list's tap or an opened file began it elsewhere),
-     * one finished meanwhile, or one kept at its start. The rest set meanwhile wins.
+     * one finished meanwhile, or one kept at its start. A book kept finished stays so, unless [listened] to meanwhile, by id.
+     * The rest set meanwhile wins.
      */
-    fun over(kept: BookState, chosen: Set<String>): BookState = BookState(
+    fun over(kept: BookState, chosen: Set<String>, listened: Set<String>): BookState = BookState(
         keepNewest(
             books.values.fold(kept.books) { all, now ->
                 val keys = kept.keysOf(now.id, now.parts)
                 val was = kept.newestOf(keys) ?: return@fold all + (now.id to now)
-                val placed = if (now.finished || now.lastPlayedAt != null && (now.id in chosen || was.place == BookPlace())) now else was
+                val placed = if (now.finished || now.lastPlayedAt != null && (now.id in listened || !was.finished) && (now.id in chosen || was.place == BookPlace())) now else was
                 all - keys.toSet() + (now.id to placed.copy(
                     id = now.id,
                     speed = now.speed ?: was.speed,
-                    lastPlayedAt = now.lastPlayedAt ?: was.lastPlayedAt,
+                    lastPlayedAt = if (was.finished && !now.finished && now.id !in listened) was.lastPlayedAt else now.lastPlayedAt ?: was.lastPlayedAt,
                     chapters = now.chapters ?: was.chapters,
                     chaptersStamp = now.chaptersStamp ?: was.chaptersStamp,
+                    chaptersLeftOut = (if (now.chapters != null) now else was).chaptersLeftOut,
                 ))
             },
         ),
@@ -200,6 +217,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     companion object {
         const val MAX_BOOKS: Int = 200
         const val MAX_CHAPTERS: Int = 2_000
+
+        /** Chapters past [MAX_CHAPTERS] a book may say it leaves out: a count past this comes from a broken table, not a book. */
+        const val MAX_CHAPTERS_LEFT_OUT: Int = 100_000
+
         const val MAX_PARTS: Int = 500
         const val MAX_TITLE: Int = 200
 
@@ -212,6 +233,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /** In time order ([chapterAt] searches them so), at most [MAX_CHAPTERS], each title at most [MAX_TITLE] long. */
         fun capped(chapters: List<Chapter>): List<Chapter> = chapters.sortedBy { it.startMs }.take(MAX_CHAPTERS).map { it.copy(title = it.title?.take(MAX_TITLE)) }
+
+        /** How many chapters a book left out, as it is kept: past [MAX_CHAPTERS_LEFT_OUT] none. */
+        fun cappedLeftOut(count: Int): Int = count.takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0
     }
 }
 
@@ -257,6 +281,14 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** The books heard before their places could be read ([heard]), by id. */
     private val unplaced = HashMap<String, Book>()
 
+    /** The books heard or started over ([keep], [startOver]), by id: a Finished read only later is from before that. */
+    private val listened = HashSet<String>()
+
+    private val _marked = MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** The books the person marks finished or starts over, by id, never those a restore does: the player follows ([BookDriver]). */
+    val marked: SharedFlow<String> = _marked.asSharedFlow()
+
     init {
         scope.launch {
             val kept = try {
@@ -271,8 +303,8 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
             }
             val staying = chosen.keys + stays.filterValues { it(kept) }.keys
             val before = _state.value
-            val now = before.over(kept, staying)
-            unplaced.values.removeAll { it.id in staying || now.placeOf(it) == before.placeOf(it) }
+            val now = before.over(kept, staying, listened)
+            unplaced.values.removeAll { it.id in staying || now.placeOf(it).let { place -> place == before.placeOf(it) || place == BookPlace() } }
             readable = true
             _state.value = now
             // Listening before the changes that waited for the read come in.
@@ -291,12 +323,33 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     }
 
     /**
-     * The person went to a place in [book] (a seek, a bookmark, Start over, a part's start by Next, Previous, its chapter or
-     * the book's own queue), or finished it (heard to its end, Mark finished): the kept place does not take it from there.
+     * The person went to a place in [book] (a seek, a bookmark, Start over, a part's start by its chapter or the book's own
+     * queue), or finished it (heard to its end, Mark finished): the kept place does not take it from there.
      */
     fun chose(book: Book) {
         if (book.id !in chosen) chosen[book.id] = kept(book)
         unplaced -= book.id
+    }
+
+    /** The person's "Start over" on [book], in the player too ([marked]). */
+    fun startOver(book: Book) {
+        chose(book)
+        listened += book.id
+        change { it.startOver(book) }
+        _marked.tryEmit(book.id)
+    }
+
+    /** The person's "Mark finished" on [book], in the player too, which pauses at its start ([marked]). */
+    fun markFinished(book: Book) {
+        chose(book)
+        change { it.markFinished(book) }
+        _marked.tryEmit(book.id)
+    }
+
+    /** The player's [place] in [book], kept [now]: [listenedTo] when the book's own sound came since the last one. */
+    fun keep(book: Book, place: BookPlace, now: Long, listenedTo: Boolean) {
+        if (listenedTo) listened += book.id
+        change { if (listenedTo) it.withPlace(book, place, now) else it.withPlaceUnheard(book, place, now) }
     }
 
     /**
