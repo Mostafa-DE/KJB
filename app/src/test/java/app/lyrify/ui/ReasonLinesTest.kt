@@ -86,7 +86,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
 /**
@@ -123,7 +125,7 @@ class ReasonLinesTest {
     /** The app's one Suggestions over made-up plays and the lists kept in [folder], in place of an earlier test's. */
     @Before
     fun theAppOverMadeUpSongs() {
-        val today = LocalDate.now()
+        val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
         val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val songs = """"songs":[{"path":"${said.path}","bucket":"DISCOVER","why":{"type":"new_from","artist":"Kestrel"}},{"path":"${quiet.path}","bucket":"DISCOVER"}]"""
         folder.newFile("for-you.json").writeText("""{"day":"$today","said":true,$songs}""")
@@ -140,7 +142,7 @@ class ReasonLinesTest {
         val app = compose.activity.application
         val made = Suggestions(
             log, { (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library }, { mapOf(quiet.ref to 0L) }, Lyrify.settings(compose.activity),
-            forYouFile = File(folder.root, "for-you.json"), similar = alike, weeklyFile = File(folder.root, "weekly-mix.json"), queueReasonsFile = File(folder.root, "queue-reasons.json"),
+            forYouFile = File(folder.root, "for-you.json"), clock = { now }, similar = alike, weeklyFile = File(folder.root, "weekly-mix.json"), queueReasonsFile = File(folder.root, "queue-reasons.json"),
         )
         inPlace(SuggestionsGraph, "suggestions", made)
         val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(seed, said, quiet))), flowOf(Settings()), scope))
@@ -314,6 +316,40 @@ class ReasonLinesTest {
             waitFor("$key's reason") { nodes(kind).fetchSemanticsNodes().size == 1 }
             nodes(text(R.string.suggest_why_nothing)).assertCountEquals(0)
         }
+    }
+
+    /** Add to > New queue from each list: the queue's key is the list's and one of its own after it. */
+    @Test
+    fun aNewQueueMadeFromAListOfSuggestionsSaysTheSameInThePlayer() {
+        val core = PlayerGraph.core(compose.activity)
+        waitFor("the queues read") { core.ready.value }
+        compose.setContent { Shell { shownIn?.let { source -> key(source.key) { PlayersWhy(source, said) } } } }
+        for ((key, line) in listOf("for-you" to newFrom, "weekly-mix" to newFrom, "more-like SONG TOGETHER,ARTIST,GENRE,YEARS ${seed.path}" to "Indie folk")) {
+            compose.runOnUiThread { PlayerGraph.connection(compose.activity).newQueue("Wren's", listOf(said.ref, quiet.ref), QueueSource(SourceKind.SUGGESTIONS, key, "Made up")) }
+            shownIn = core.book.value.run { queue(saved.first())!! }.source
+            assertTrue(shownIn!!.key, shownIn!!.key.matches(Regex(Regex.escape(key) + "#q\\d+")))
+            waitFor("the sheet read for $key") { (nodes(line).fetchSemanticsNodes() + nodes(text(R.string.suggest_why_nothing)).fetchSemanticsNodes()).size == 1 }
+            nodes(line).assertCountEquals(1)
+        }
+    }
+
+    @Test
+    fun moreLikeThisSaysASongShuffledAfterItOnceWasPlayedWithItNotOften() {
+        log.plays += LoggedPlay(said.ref, log.plays.last().startedAt + seed.durationMs, said.durationMs, true, PlayStart(StartedBy.AUTO, SourceKind.SONGS, true, null), 180, PlayEnded(PlayEnd.FINISHED, said.durationMs))
+        page(Page.MoreLike(SeedKind.SONG, seed.path))
+        assertLines("You played the two together")
+        assertSheetSays("You played the two together")
+    }
+
+    @Test
+    fun aSongSkippedOnAFewDaysSaysInItsSheetWhatBringsItBack() {
+        log.plays += (3 downTo 1).map { LoggedPlay(said.ref, now - it * DAY, 3_000, false, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.NEXT, 3_000)) }
+        page(Page.ForYou)
+        waitFor("the page") { heard(said) != null }
+        why(said, "lib_more_for")
+        val left = SemanticsMatcher("left out") { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { "it is left out until" in it.text } == true }
+        waitFor("held out") { compose.onAllNodes(left, useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        nodes("You skipped it on a few days, so it is left out until you play it through.").assertCountEquals(1)
     }
 
     /** Two things brought [quiet] with the genre and one without it, so only the row's own parts say which reason it had. */

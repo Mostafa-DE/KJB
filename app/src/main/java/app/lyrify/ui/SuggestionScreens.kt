@@ -77,6 +77,7 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.player.OWN_QUEUE_KEY
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
@@ -148,14 +149,15 @@ private const val WEEKLY_KEY = "weekly-mix"
 private const val MORE_LIKE_KEY = "more-like"
 
 /**
- * Why the song at [path] is in the list of suggestions [source] plays, as its page has it; null when nothing stood out, it
- * is there no more, or its reason is not known (More like this from a KJB before 4.7.1, which did not keep its parts).
+ * Why the song at [path] is in the list of suggestions [source] plays, or its New queue was made from, as the list's page
+ * has it; null when nothing stood out, it is there no more, or its reason is not known (More like this from a KJB before
+ * 4.7.1, which did not keep its parts).
  */
-internal suspend fun Suggestions.listReason(source: QueueSource, library: Library, path: String): Reason? = when (source.key) {
+internal suspend fun Suggestions.listReason(source: QueueSource, library: Library, path: String): Reason? = when (val list = source.key.replace(OWN_QUEUE_KEY, "")) {
     FOR_YOU_KEY -> keptReason(weekly = false, path)
     WEEKLY_KEY -> keptReason(weekly = true, path)
     else -> {
-        val (kind, parts, key) = source.key.removePrefix("$MORE_LIKE_KEY ").split(' ', limit = 3).takeIf { it.size == 3 } ?: return null
+        val (kind, parts, key) = list.removePrefix("$MORE_LIKE_KEY ").split(' ', limit = 3).takeIf { it.size == 3 } ?: return null
         val bases = parts.split(',').map { name -> Basis.entries.firstOrNull { it.name == name } ?: return null }.toSet()
         val seed = SeedKind.entries.firstOrNull { it.name == kind }?.let { seedOf(it, key, library) }
         seed?.let { moreLike(it, bases).picks.firstOrNull { pick -> pick.song.path == path }?.reason }

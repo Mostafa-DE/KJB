@@ -85,7 +85,7 @@ internal fun reasonWords(context: Context, reason: Reason, ui: LibraryUi): Strin
         is Reason.Played -> res.getQuantityString(R.plurals.suggest_reason_played, reason.times, reason.times, monthWords(context, reason.month))
         is Reason.NotSince -> res.getString(R.string.suggest_reason_not_since, monthWords(context, reason.lastPlayedAt))
         is Reason.Follows -> titleAt(ui, reason.song)?.let { res.getString(R.string.suggest_reason_follows, it) }
-        Reason.Together -> res.getString(R.string.suggest_reason_together)
+        is Reason.Together -> res.getString(if (reason.often) R.string.suggest_reason_together else R.string.suggest_reason_played_together)
         is Reason.NewFrom -> res.getString(R.string.suggest_reason_new_from, reason.artist)
         is Reason.MoreFrom -> res.getString(R.string.suggest_reason_more_from, reason.artist)
         is Reason.LikeArtist -> res.getString(if (reason.often) R.string.suggest_reason_like_artist else R.string.suggest_like_title, reason.artist)
@@ -301,7 +301,7 @@ private fun WhyRow(line: WhyLine, container: Color, ink: Color) {
 private fun reasonIcon(reason: Reason): Int = when (reason) {
     is Reason.Picked, is Reason.Played -> R.drawable.ic_bar_chart
     is Reason.NotSince -> R.drawable.ic_history
-    is Reason.Follows, Reason.Together, is Reason.LikeQueue -> R.drawable.ic_queue_music
+    is Reason.Follows, is Reason.Together, is Reason.LikeQueue -> R.drawable.ic_queue_music
     is Reason.NewFrom, is Reason.MoreFrom, is Reason.LikeArtist, is Reason.SameArtist -> R.drawable.ic_person
     is Reason.Friends -> R.drawable.ic_favorite
     Reason.HeardToEnd -> R.drawable.ic_check

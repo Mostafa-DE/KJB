@@ -14,6 +14,7 @@
     <string name="suggest_reason_not_since">Not played since %1$s</string>
     <string name="suggest_reason_follows">Often follows %1$s</string>
     <string name="suggest_reason_together">You often play the two together</string>
+    <string name="suggest_reason_played_together">You played the two together</string>
     <string name="suggest_reason_new_from">New from %1$s, who you play a lot</string>
     <string name="suggest_reason_more_from">More from %1$s, who you play a lot</string>
     <string name="suggest_reason_genre">%1$s, which you play a lot</string>
@@ -63,7 +64,7 @@
     <string name="suggest_why_counted">What counted most</string>
     <string name="suggest_why_nothing">KJB has no clear reason to show for this one.</string>
     <string name="suggest_why_rests">You skipped it, so it rests until %1$s.</string>
-    <string name="suggest_why_left_out">You skipped it on a few days, so it is left out until you play it.</string>
+    <string name="suggest_why_left_out">You skipped it on a few days, so it is left out until you play it through.</string>
     <string name="suggest_mix_now">Your mix right now</string>
     <string name="suggest_mix_familiar">Mostly songs you love, a few rediscoveries, rarely a new one.</string>
     <string name="suggest_mix_mix">Mostly songs you love, some rediscoveries, a few new ones.</string>

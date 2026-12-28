@@ -236,7 +236,7 @@ class Taste(
             val found = HashMap<String, Song?>()
             val songOf: (LoggedPlay) -> Song? = { play -> found.getOrPut(play.song.path) { library.resolver.find(play.song)?.takeIf { music(library, it) } } }
             val outcomes = ArrayList<Outcome>()
-            val songs = songTastes(plays, songOf, favourites, library, zone, weights, outcomes)
+            val songs = songTastes(plays, songOf, favourites, library, now, zone, weights, outcomes)
             val interest = interest(interactions, library, now)
             val likings = HashMap<String, Liking>(songs.size)
             songs.values.forEach { taste ->
@@ -334,6 +334,7 @@ private fun songTastes(
     songOf: (LoggedPlay) -> Song?,
     favourites: Map<String, Long>,
     library: Library,
+    now: Long,
     zone: ZoneId,
     weights: Weights,
     outcomes: MutableList<Outcome>,
@@ -424,7 +425,8 @@ private fun songTastes(
         }
         when {
             value > 0 -> b.heard()
-            !skipped || othersChose(play) -> Unit
+            // A skip after now was logged while the clock was ahead.
+            !skipped || othersChose(play) || play.startedAt > now -> Unit
             searching[i] -> b.searchedAt = play.startedAt
             else -> {
                 b.restedAt = play.startedAt

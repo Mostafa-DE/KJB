@@ -203,6 +203,18 @@ class SkipsTest {
         assertTrue(service.taste()!!.songs.getValue(songs[TARGET].path).lastPlayedAt!! < evening - 60 * day)
     }
 
+    @Test
+    fun `skips logged while the phone's clock was ahead keep no song away before their time`() {
+        val ahead = evening + 2 * day
+        val skips = mapOf(
+            "one skip" to listOf(skip(TARGET, ahead)),
+            "skips on enough days" to List(weights.skipDaysOut) { skip(TARGET, ahead + it * day) },
+            "a run" to oneEvening(ahead, next(TARGET), next(4), next(6)),
+        )
+        // The other lists leave it out as played lately, as they do any song the log has last.
+        skips.forEach { (said, plays) -> assertEquals(said, setOf(MORE_LIKE, MOOD), offering(TARGET, plays, evening + hour).intersect(setOf(MORE_LIKE, MOOD))) }
+    }
+
     // Held out
 
     @Test
@@ -213,6 +225,10 @@ class SkipsTest {
         assertGone(TARGET, out, muchLater(out))
         val again = out + heard(TARGET, evening + 5 * day)
         assertOffered(TARGET, again, evening + 7 * day)
+        // Three fifths of it is no listen, four fifths one: what the sheet's words promise.
+        fun partly(share: Double) = out + play(songs[TARGET], evening + 5 * day, StartedBy.PICKED, PlayEnd.NEXT, (songs[TARGET].durationMs * share).toLong())
+        assertGone(TARGET, partly(0.6), evening + 7 * day)
+        assertOffered(TARGET, partly(weights.heardShare), evening + 7 * day)
         // Heard in between, the days start again.
         val between = almost + heard(TARGET, evening + 5 * day) + skip(TARGET, evening + 6 * day)
         assertOffered(TARGET, between, evening + 6 * day + rest(1) + hour)

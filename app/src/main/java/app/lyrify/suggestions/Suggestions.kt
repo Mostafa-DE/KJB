@@ -249,7 +249,8 @@ class Suggestions(
 
     /**
      * Today's For you: worked out once a day (the phone's day) and kept, so it stays the same all day whatever is played;
-     * songs held out since leave it at once. Each song with its reason as it was when the list was made.
+     * songs held out since leave it at once. Each song with the reason it came for when the list was made, while that is
+     * true ([asOf]).
      */
     suspend fun forYou(): List<Pick> = withContext(compute) {
         lock.withLock {
@@ -264,13 +265,13 @@ class Suggestions(
                 KeptMix(day, picks.map(::stored), said = true).also { save(forYouFile, KeptMix.serializer(), it) }
             }
             today = mix
-            picksOf(mix, library, held)
+            picksOf(mix, library, taste, held)
         }
     }
 
     /**
      * This week's mix (KJB 4.2): made once on the mix day (Settings > Suggestions) and kept all week, whatever is played;
-     * songs held out since leave it at once, each song with its reason as it was when the mix was made. None yet while fewer
+     * songs held out since leave it at once, each song with its reason as For you has it. None yet while fewer
      * than [WEEKLY_FIRST_PLAYS] plays counted before that day. After a quiet week (under [QUIET_WEEK_PLAYS] plays in the 7
      * days before it) it leans on the songs loved before, and played lately or not, they may come back. Null while the
      * library is read.
@@ -295,9 +296,9 @@ class Suggestions(
     /** Why the song at [path] is in the For you, or the [weekly] mix, made last, whatever day it is now: read as kept, never made here. Null when nothing says. */
     suspend fun keptReason(weekly: Boolean, path: String): Reason? = withContext(compute) {
         lock.withLock {
-            val library = library() ?: return@withLock null
+            val (library, taste) = current() ?: return@withLock null
             val mix = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
-            reasonIn(mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why)
+            stillTrue(mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why, path, library, taste)
         }
     }
 
@@ -321,7 +322,7 @@ class Suggestions(
             KeptMix(made.toString(), picks.map(::stored), quiet, said = true).also { save(weeklyFile, KeptMix.serializer(), it) }
         }
         thisWeek = mix
-        val picks = picksOf(mix, library, held)
+        val picks = picksOf(mix, library, taste, held)
         // From the plays just read, not the taste, which may be a minute behind them.
         val since = plays.filter { it.counted && it.startedAt >= start }.mapNotNullTo(HashSet()) { library.resolver.find(it.song)?.path }
         val played = picks.count { it.song.path in since }
@@ -329,8 +330,17 @@ class Suggestions(
     }
 
     /** [mix]'s songs still in [library]'s music and not [held] out, each with its reason. */
-    private fun picksOf(mix: KeptMix, library: Library, held: Set<String>): List<Pick> = mix.songs.mapNotNull { stored ->
-        library.resolver.find(SongRef(stored.path, stored.id))?.takeIf { music(library, it) && it.path !in held }?.let { Pick(it, stored.bucket, reasonIn(stored.why)) }
+    private fun picksOf(mix: KeptMix, library: Library, taste: Taste, held: Set<String>): List<Pick> = mix.songs.mapNotNull { stored ->
+        library.resolver.find(SongRef(stored.path, stored.id))?.takeIf { music(library, it) && it.path !in held }?.let { Pick(it, stored.bucket, stillTrue(stored.why, it.path, library, taste)) }
+    }
+
+    /** The reason [kept] for the song at [path] as its plays are now ([asOf]); a play still going is the one the reason tells of. */
+    private fun stillTrue(kept: JsonElement?, path: String, library: Library, taste: Taste): Reason? {
+        val mine = taste.songs[path]
+        val going = plays.lastOrNull()?.takeIf { it.end == null }
+        return reasonIn(kept)?.asOf(mine, zone()) { at ->
+            mine?.lastPlayedAt != at && plays.any { it.startedAt > at && it !== going && !earlySkip(it) && library.resolver.find(it.song)?.path == path }
+        }
     }
 
     /**
@@ -389,7 +399,11 @@ class Suggestions(
 
     /** Why a suggestion put the song at [path] into queue [queueId]; null when nothing stood out, or it is no longer known. */
     suspend fun queueReason(queueId: String, path: String): Reason? = withContext(compute) {
-        lock.withLock { reasonIn(queueReasons().queues.firstOrNull { it.id == queueId }?.songs?.firstOrNull { it.path == path }?.why) }
+        lock.withLock {
+            val kept = queueReasons().queues.firstOrNull { it.id == queueId }?.songs?.firstOrNull { it.path == path }?.why ?: return@withLock null
+            val (library, taste) = current() ?: return@withLock reasonIn(kept)
+            stillTrue(kept, path, library, taste)
+        }
     }
 
     /** Keep this mood's similarity for [taste]: built again with each taste, with the playlists and artist genres of then. */
