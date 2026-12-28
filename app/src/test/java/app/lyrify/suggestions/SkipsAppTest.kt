@@ -36,14 +36,18 @@ import app.lyrify.stats.PlayLogStore
 import app.lyrify.stats.PlayStart
 import app.lyrify.stats.StartedBy
 import app.lyrify.stats.StatsGraph
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -56,10 +60,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
 /**
@@ -159,6 +165,25 @@ class SkipsAppTest {
     private var read = emptyList<LoggedPlay>()
     private val asks = AtomicInteger()
 
+    /** Where the suggestions work, off the main thread: [given] each piece of work, and whether all of it is [done]. */
+    private class Work(private val own: CoroutineDispatcher) : CoroutineDispatcher() {
+        private val jobs = ConcurrentLinkedQueue<Job>()
+        private val running = AtomicInteger()
+        val given: Int get() = jobs.size
+        val done: Boolean get() = running.get() == 0 && jobs.all { it.isCompleted }
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            running.incrementAndGet()
+            jobs += context.job
+            own.dispatch(context) { try { block.run() } finally { running.decrementAndGet() } }
+        }
+    }
+
+    private lateinit var work: Work
+
+    /** The log's writes before the play counter's own. */
+    private var earlier = 0L
+
     /** The app's suggestions part over a queue of [queued], songs of [songs], whose last song plays, with Autoplay's songs waiting. */
     private fun withAutoplay(songs: List<Song> = wide, queued: List<Song> = (10..12).map { wideSong(2, it) }, check: () -> Unit) = afresh(songs) {
         val service = Robolectric.buildService(PlaybackService::class.java).get()
@@ -177,6 +202,8 @@ class SkipsAppTest {
             }
             @Suppress("UNCHECKED_CAST")
             put("library") { library -> { asks.incrementAndGet(); (library as () -> Library?)() } }
+            put("compute") { Work(it as CoroutineDispatcher).also { made -> work = made } }
+            earlier = done { StatsGraph.log(app).writes()!! } - StatsGraph.counter(app).written.value
             core.setRepeat(Repeat.OFF)
             core.change { QueueBook().play(queued.map { it.ref }, queued.lastIndex, QueueSource(SourceKind.PLAYLIST, "trip", "Road trip"), clock).book }
             part.start(service, session)
@@ -215,10 +242,31 @@ class SkipsAppTest {
         read.any { it.song == song && it.heardMs >= minOf(now.heardMs, LEADS_AFTER_MS) && (it.end == null) == (now.end == null) }
     }
 
-    /** Time for the part to do what it should not. */
-    private fun settled() = repeat(100) {
-        shadowOf(Looper.getMainLooper()).idle()
-        Thread.sleep(5)
+    /**
+     * The part is at rest: every play written has been told, all the suggestions were asked for is done, and so is what the
+     * main thread had to do with it, which asked for nothing more. Seen ten times in a row, as word of a write comes right after it.
+     */
+    private fun settled() {
+        until("the plays told") { StatsGraph.log(app).writes()!! - StatsGraph.counter(app).written.value == earlier }
+        val end = System.nanoTime() + 30_000_000_000
+        var seen = 0
+        while (seen < 10) {
+            check(System.nanoTime() < end) { "the part at rest: not within 30 s" }
+            val given = work.given
+            val done = work.done
+            shadowOf(Looper.getMainLooper()).idle()
+            seen = if (done && work.given == given) seen + 1 else 0
+            Thread.sleep(5)
+        }
+    }
+
+    /** The most suggestions that waited at any moment of [during]: those that came and went again count too. */
+    private fun came(during: () -> Unit): Int {
+        var most = 0
+        val seen = CoroutineScope(Dispatchers.Unconfined).launch { core.book.collect { most = maxOf(most, waiting.count { it.suggested != null }) } }
+        during()
+        seen.cancel()
+        return most
     }
 
     private fun genres(items: List<QueueItem>) = items.groupingBy { item -> wide.single { it.path == item.song.path }.genre }.eachCount()
@@ -591,10 +639,12 @@ class SkipsAppTest {
         until("Autoplay's songs gone") { waiting.isEmpty() }
         core.change { it.playNext(listOf(unqueued(1)), queue.source, clock)!!.book }
         assertEquals(found, queue.index + 1)
-        plays(found, 45, left = false)
-        looked()
-        settled()
-        assertEquals("Autoplay off", emptyList<QueueItem>(), waiting)
+        val off = came {
+            plays(found, 45, left = false)
+            looked()
+            settled()
+        }
+        assertEquals("Autoplay off", 0 to emptyList<QueueItem>(), off to waiting)
 
         assertTrue(done { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = true)) } })
         until("Autoplay's songs again") { waiting.size == AUTOPLAY_SONGS }
@@ -602,9 +652,11 @@ class SkipsAppTest {
         core.setRepeat(Repeat.ALL)
         until("Autoplay's songs gone again") { waiting.isEmpty() }
         core.change { it.playNext(listOf(unqueued(1)), queue.source, clock)!!.book }
-        plays(queue.index + 1, 45, left = false)
-        looked()
-        settled()
-        assertEquals("Repeat on", emptyList<QueueItem>(), waiting)
+        val repeating = came {
+            plays(queue.index + 1, 45, left = false)
+            looked()
+            settled()
+        }
+        assertEquals("Repeat on", 0 to emptyList<QueueItem>(), repeating to waiting)
     }
 }
