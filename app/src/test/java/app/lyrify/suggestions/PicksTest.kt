@@ -525,6 +525,21 @@ class PicksTest {
         assertTrue(others.toString(), others.getValue(Bucket.FAMILIAR) >= 10)
     }
 
+    @Test
+    fun `Autoplay is a whole batch when only the leader's artist is close and hardly a song is loved`() {
+        val lead = copperSky.copy(genre = null)
+        val others = (0 until 150).flatMap { a -> (0 until 4).map { n -> song("Music/Plain $a/Song $n.mp3", title = "Plain $a $n", artist = "Plain $a", id = 6_000L + a * 4 + n) } }
+        val large = Library.of(listOf(lead) + (1..25).map { song("Music/Lead/Song $it.mp3", artist = lead.artist, id = 4_000L + it) } + others, Settings())
+        val lengths = listOf(0, 2).flatMap { loved ->
+            val plays = (0 until loved).flatMap { a -> List(3) { play(others[a * 4], now - (4 + it * 5) * day - a * 3_600_000L) } }.sortedBy { it.startedAt }
+            val light = Taste.of(plays, large, emptyMap(), now, amman)
+            Adventure.entries.map { adventure ->
+                "$adventure, $loved loved" to (1..5).map { seed -> autoplay(light, large, startOf(adventure), listOf(lead), setOf(lead.path), Random(seed), amman, lead = listOf(lead), close = closeShare(adventure, startOf(adventure))).size }
+            }
+        }
+        assertEquals(lengths.map { it.first to List(5) { AUTOPLAY_SONGS } }, lengths)
+    }
+
     /** What Autoplay says of each of [songs], none ever played, after [lead]. */
     private fun saidAfter(lead: List<Song>, songs: List<Song>): Map<String, Reason?> {
         val small = Library.of(lead + songs, Settings())

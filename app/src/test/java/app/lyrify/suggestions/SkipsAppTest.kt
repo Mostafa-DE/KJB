@@ -29,8 +29,10 @@ import app.lyrify.player.Suggested
 import app.lyrify.settings.Adventure
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SuggestionSettings
+import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
+import app.lyrify.stats.PlayLogStore
 import app.lyrify.stats.PlayStart
 import app.lyrify.stats.StartedBy
 import app.lyrify.stats.StatsGraph
@@ -152,8 +154,13 @@ class SkipsAppTest {
     /** The song playing and how far it is, until it is left. */
     private var playing: Pair<SongRef, Long>? = null
 
-    /** The app's suggestions part over a queue whose last song plays, with Autoplay's 20 songs waiting. */
-    private fun withAutoplay(check: () -> Unit) = afresh(wide) {
+    /** What shows that the suggestions looked: the plays they read last, and how often they asked for the library. */
+    @Volatile
+    private var read = emptyList<LoggedPlay>()
+    private val asks = AtomicInteger()
+
+    /** The app's suggestions part over a queue of [queued], songs of [songs], whose last song plays, with Autoplay's songs waiting. */
+    private fun withAutoplay(songs: List<Song> = wide, queued: List<Song> = (10..12).map { wideSong(2, it) }, check: () -> Unit) = afresh(songs) {
         val service = Robolectric.buildService(PlaybackService::class.java).get()
         val session = MediaLibrarySession.Builder(service, object : SimpleBasePlayer(Looper.getMainLooper()) {
             override fun getState(): State = State.Builder().build()
@@ -162,10 +169,18 @@ class SkipsAppTest {
         try {
             until("the library read") { LibraryGraph.repository(app).state.value is LibraryState.Ready }
             until("the queues read") { core.ready.value }
+            put("log") {
+                val log = it as PlayLogStore
+                object : PlayLogStore by log {
+                    override suspend fun since(from: Long) = log.since(from).also { plays -> read = plays.orEmpty() }
+                }
+            }
+            @Suppress("UNCHECKED_CAST")
+            put("library") { library -> { asks.incrementAndGet(); (library as () -> Library?)() } }
             core.setRepeat(Repeat.OFF)
-            core.change { QueueBook().play((10..12).map { wideSong(2, it).ref }, 2, QueueSource(SourceKind.PLAYLIST, "trip", "Road trip"), clock).book }
+            core.change { QueueBook().play(queued.map { it.ref }, queued.lastIndex, QueueSource(SourceKind.PLAYLIST, "trip", "Road trip"), clock).book }
             part.start(service, session)
-            until("Autoplay's songs") { waiting.size == AUTOPLAY_SONGS }
+            until("Autoplay's songs") { waiting.isNotEmpty() }
             check()
         } finally {
             part.stop()
@@ -194,6 +209,12 @@ class SkipsAppTest {
     /** Three songs Next is pressed on at once: the search. */
     private fun search() = repeat(3) { plays(queue.index + 1, 5) }
 
+    /** The part has looked at [song]'s play as it is in the log, up to the 30 s from which it leads. */
+    private fun looked(song: SongRef = queue.current!!.song) = until("a look at ${song.path}") {
+        val now = StatsGraph.log(app).all()!!.last { it.song == song }
+        read.any { it.song == song && it.heardMs >= minOf(now.heardMs, LEADS_AFTER_MS) && (it.end == null) == (now.end == null) }
+    }
+
     /** Time for the part to do what it should not. */
     private fun settled() = repeat(100) {
         shadowOf(Looper.getMainLooper()).idle()
@@ -211,6 +232,7 @@ class SkipsAppTest {
         val before = waiting.drop(1)
         assertEquals(own, before.last().song)
         plays(queue.index + 1, 25, left = false)
+        looked()
         settled()
         assertEquals("25 s in, nothing changes", before, waiting)
         // The same play goes on to 30 s.
@@ -227,6 +249,7 @@ class SkipsAppTest {
         playing = null
         clock += 200_000
         plays(queue.index + 1, 45, left = false)
+        looked(found)
         settled()
         assertEquals(after.drop(1), waiting)
     }
@@ -330,6 +353,7 @@ class SkipsAppTest {
     @Test
     fun `a search is noticed even when the third skip is looked at only after the song kept`() = withAutoplay {
         repeat(2) { plays(queue.index + 1, 5) }
+        looked()
         settled()
         val looks = CountDownLatch(1)
         put("library") { library ->
@@ -402,7 +426,10 @@ class SkipsAppTest {
         search()
         assertTrue(done { Lyrify.settings(app).update { now -> now.copy(suggestions = wide.fold(now.suggestions) { held, song -> held.never(song.ref, clock) }) } })
         val before = waiting.drop(1)
+        val pickings = AtomicInteger()
+        put("zone") { { pickings.incrementAndGet(); ZoneId.systemDefault() } }
         plays(queue.index + 1, 45, left = false)
+        until("songs looked for") { pickings.get() > 0 }
         settled()
         assertEquals(before, waiting)
     }
@@ -446,7 +473,11 @@ class SkipsAppTest {
     }
 
     /** Familiar, Mix or Discover chosen, as its sheet writes it. */
-    private fun choose(adventure: Adventure) = assertTrue(done { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(adventure = adventure)) } })
+    private fun choose(adventure: Adventure) {
+        val before = asks.get()
+        assertTrue(done { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(adventure = adventure)) } })
+        until("$adventure looked at") { asks.get() > before }
+    }
 
     @Test
     fun `Familiar, Mix or Discover chosen picks Autoplay's waiting songs again, twice in a row by the last one`() = withAutoplay {
@@ -474,6 +505,22 @@ class SkipsAppTest {
         choose(Adventure.MIX)
         until("Mix, picked again") { waiting.drop(1).none { it in before } }
         assertEquals(before.first(), waiting.firstOrNull())
+    }
+
+    @Test
+    fun `20 songs wait at each setting also with no plays, no genres and many songs by the artist that leads`() {
+        fun by(artist: String, n: Int, id: Long) = (0 until n).map { song("Music/$artist/Song $it.mp3", title = "$artist $it", artist = artist, id = id + it) }
+        val kestrel = by("Kestrel", 26, 1)
+        withAutoplay(kestrel + (0 until 150).flatMap { a -> by("Plain $a", 4, 100L + a * 4) }, queued = kestrel.take(1)) {
+            val lengths = mutableListOf(Adventure.MIX to waiting.size)
+            listOf(Adventure.FAMILIAR, Adventure.DISCOVER).forEach { chosen ->
+                val before = waiting
+                choose(chosen)
+                until("$chosen, picked again") { waiting.none { it in before } }
+                lengths += chosen to waiting.size
+            }
+            assertEquals(listOf(Adventure.MIX, Adventure.FAMILIAR, Adventure.DISCOVER).map { it to AUTOPLAY_SONGS }, lengths)
+        }
     }
 
     @Test
@@ -508,6 +555,7 @@ class SkipsAppTest {
             search()
             val before = waiting.drop(1)
             plays(queue.index + 1, 45, left = false)
+            looked()
             settled()
             assertEquals(said, before, waiting)
         }
@@ -527,6 +575,7 @@ class SkipsAppTest {
         search()
         val before = waiting.drop(1)
         plays(queue.index + 1, 20)
+        looked()
         settled()
         assertEquals("when the found song is skipped too", before, waiting)
         // The search goes on, and the next song kept ends it.
@@ -543,6 +592,7 @@ class SkipsAppTest {
         core.change { it.playNext(listOf(unqueued(1)), queue.source, clock)!!.book }
         assertEquals(found, queue.index + 1)
         plays(found, 45, left = false)
+        looked()
         settled()
         assertEquals("Autoplay off", emptyList<QueueItem>(), waiting)
 
@@ -553,6 +603,7 @@ class SkipsAppTest {
         until("Autoplay's songs gone again") { waiting.isEmpty() }
         core.change { it.playNext(listOf(unqueued(1)), queue.source, clock)!!.book }
         plays(queue.index + 1, 45, left = false)
+        looked()
         settled()
         assertEquals("Repeat on", emptyList<QueueItem>(), waiting)
     }
