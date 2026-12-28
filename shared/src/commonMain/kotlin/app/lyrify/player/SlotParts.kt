@@ -63,7 +63,7 @@ internal class SlotParts(
         goTo = { start -> core.upkeep { it.toPlace(start, songs(), core.now()).book } },
         core::savePlace,
         core::started,
-        { songs() != null },
+        library,
         core::now,
     )
 
