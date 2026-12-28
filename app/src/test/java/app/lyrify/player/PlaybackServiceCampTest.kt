@@ -260,16 +260,6 @@ class PlaybackServiceCampTest {
             asked("the Camp before is over") { camp.leave() }
             waitUntil("the Camp before lets the player go") { !CampPart.following.value }
         }
-        joins(id)
-        goOn(1_000)
-        assertNull("in the Camp: ${story()}", camp.view.value.away)
-        assertEquals("their own song plays on: ${story()}", songs[at].path to true, playing() to engine.isPlaying)
-        assertEquals("no song but their own", songs.map { it.path }, core.book.value.current!!.items.map { it.song.path })
-        assertEquals("the queue of the Camp before", left, core.book.value.current!!.source.kind == SourceKind.CAMP)
-    }
-
-    /** Kit's Camp [id], whose song is not on this phone, joined. */
-    private fun joins(id: String) {
         allClockReads()
         val lantern = CardSong("Paper Lantern", "Kit Calloway", null, 201_000)
         val began = System.currentTimeMillis()
@@ -277,6 +267,11 @@ class PlaybackServiceCampTest {
         assertTrue(asked("joined") { camp.join(id) })
         asked("Kit's state comes") { camp.received(kit, Message.CampState("s-$id", began, id, 1, began, 0, true, lantern, "h-lantern", autoSend = false, members = listOf(CampMember("Wren", CampMemberState.LISTENING, "s-wren")))) }
         waitUntil("the Camp drives the player") { camp.view.value.phase == CampPhase.LISTENING && "h-lantern" in camp.view.value.lookedUp && CampPart.following.value }
+        goOn(1_000)
+        assertNull("in the Camp: ${story()}", camp.view.value.away)
+        assertEquals("their own song plays on: ${story()}", songs[at].path to true, playing() to engine.isPlaying)
+        assertEquals("no song but their own", songs.map { it.path }, core.book.value.current!!.items.map { it.song.path })
+        assertEquals("the queue of the Camp before", left, core.book.value.current!!.source.kind == SourceKind.CAMP)
     }
 
     private fun hosts() {
@@ -624,8 +619,8 @@ class PlaybackServiceCampTest {
     }
 
     @Test
-    fun `a queue left on its last song gets no songs of Autoplay's as it first plays in a friend's Camp`() {
-        more(30)
+    fun `a queue left on its last song gets no songs of Autoplay's as it first plays while a friend's Camp is being joined`() {
+        source.result = SongsRead.Songs(listOf(ferry, tin) + List(30) { n -> song("Music/Wide $n.mp3", artist = "Wide $n") })
         plays(ferry, tin, at = 1)
         service.destroy()
         // KJB started anew: its queue is there before the library is.
@@ -636,21 +631,27 @@ class PlaybackServiceCampTest {
                 return source.read()
             }
         }
-        LibraryGraph.putRepository(LibraryRepository(late, flowOf(Settings()), scope))
+        LibraryGraph.putRepository(LibraryRepository(late, flowOf(Settings().let { it.copy(playback = it.playback.copy(skipShortClips = false)) }), scope))
         SuggestionsGraph::class.java.getDeclaredField("suggestions").apply { isAccessible = true }.set(SuggestionsGraph, null)
         runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = true)) } }
         service = Robolectric.buildService(PlaybackService::class.java).create()
         goOn(500)
         read.countDown()
         waitUntil("the player has the queue") { engine.loaded.size == 2 }
-        goOn(500)
-        assertFalse("nothing played yet: ${story()}", engine.playWhenReady)
-        joins("camp-first")
+        allClockReads()
+        val began = System.currentTimeMillis()
+        asked("Kit's invite comes") { camp.received(kit, Message.CampSignal("i-first", began, "camp-first", CampSignalType.INVITE, song = CardSong("Paper Lantern", "Kit Calloway", null, 201_000), startedAt = began, join = CampJoin.FREE)) }
+        assertTrue(asked("joining") { camp.join("camp-first") })
+        waitUntil("the Camp is live") { CampPart.liveCamp.value != null }
+        // Kit's phone has not answered yet: the own queue is still on.
         engine.setPlayWhenReady(true)
         waitUntil("the own song plays") { playing() == tin.path && engine.isPlaying }
         goOn(3_000)
-        assertTrue("in the Camp: ${story()}", CampPart.liveCamp.value != null)
+        assertEquals("still joining: ${story()}", CampPhase.JOINING, camp.view.value.phase)
         assertEquals(listOf(ferry.path, tin.path), core.book.value.current!!.items.map { it.song.path })
+        asked("the Camp is left") { camp.leave() }
+        plays(ferry, tin, at = 1)
+        waitUntil("Autoplay's songs, out of the Camp") { core.book.value.current!!.items.size > 2 }
     }
 
     private companion object {

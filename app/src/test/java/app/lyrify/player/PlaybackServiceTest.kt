@@ -412,8 +412,11 @@ class PlaybackServiceTest {
         comes()
         try {
             autoplay(on = false)
+            // Those that came and went again count too.
+            var most = 0
+            scope.launch(Dispatchers.Unconfined) { core.book.collect { most = maxOf(most, suggested.size) } }
             playsOn()
-            assertEquals(emptyList<Suggested>(), suggested)
+            assertEquals(0, most)
         } finally {
             autoplay(on = true)
         }
