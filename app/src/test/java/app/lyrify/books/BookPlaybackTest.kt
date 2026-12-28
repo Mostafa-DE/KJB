@@ -2596,12 +2596,12 @@ class BookPlaybackTest {
     }
 
     @Test
-    fun `a part left before its end is kept where it was last heard, one taken out at the part after it`() = runTest {
+    fun `a part left before its end is kept where it was last heard, also one taken out`() = runTest {
         for (finished in listOf(false, true)) {
             val kept = if (finished) BookState().finished(book, now = 1) else keptAt(1, 300_000)
             val heard = if (finished) BookPlace(0, 5_000) else BookPlace(1, 305_000)
             val ways = listOf<Triple<String, BookPlace, (Late) -> Unit>>(
-                Triple("taken out", BookPlace(heard.partIndex + 1, 0)) { run -> run.page.remove(run.core.book.value.currentId!!, run.loaded[run.index]) },
+                Triple("taken out", heard) { run -> run.page.remove(run.core.book.value.currentId!!, run.loaded[run.index]) },
                 Triple("the next picked", heard) { run -> run.page.jump(run.core.book.value.currentId!!, 2) },
             )
             for ((way, place, leave) in ways) {
@@ -2778,15 +2778,17 @@ class BookPlaybackTest {
             runCurrent()
             assertEquals("plays: $plays", Triple(parts[2].path, 0L, plays), run.playsAt)
             run.kill()
-            assertEquals("plays: $plays", BookPlace(2, 0), run.kept.placeOf(book))
+            // The player falls silent for a moment to load the next part, which keeps it; paused, nothing does.
+            val kept = if (plays) BookPlace(2, 0) else BookPlace(1, 308_000)
+            assertEquals("plays: $plays", kept, run.kept.placeOf(book))
             val music = Late(this, run.kept, queues = run.stored.play(listOf(music.ref), 0, QueueSource(SourceKind.OPENED, "opened", ""), now = 9_000_000).book, fails = false)
             music.page.play()
             music.hear(5)
             music.goOn()
-            assertEquals("plays: $plays, then music", Triple(parts[2].path, 0L, true), music.playsAt)
+            assertEquals("plays: $plays, then music", Triple(parts[kept.partIndex].path, kept.positionMs, true), music.playsAt)
             music.hear(2)
             music.pause()
-            assertEquals("plays: $plays, then music", BookPlace(2, 2_000), music.kept.placeOf(book))
+            assertEquals("plays: $plays, then music", kept.copy(positionMs = kept.positionMs + 2_000), music.kept.placeOf(book))
             music.close()
         }
     }
@@ -2812,13 +2814,53 @@ class BookPlaybackTest {
             runCurrent()
             assertEquals(way, Triple(parts[2].path, 0L, true), run.playsAt)
             assertFalse(way, run.core.book.value.current!!.items.any { it.song.path == parts[1].path })
-            // At once, as after a part taken out with no song next.
             assertEquals(way, BookPlace(2, 0), run.kept.placeOf(book))
             run.hear(2)
             run.pause()
             assertEquals(way, BookPlace(2, 2_000), run.kept.placeOf(book))
             run.close()
         }
+    }
+
+    @Test
+    fun `a part taken out before a song stays out also when books json is read only after that song`() = runTest {
+        for (kept in listOf(BookState(), BookState().finished(book, now = 1))) {
+            val first = Late(this, kept, fails = false)
+            first.goOn()
+            runCurrent()
+            val queue = first.core.book.value.currentId!!
+            checkNotNull(first.page.playNext(listOf(music.ref)))
+            first.page.jump(queue, 1)
+            first.page.remove(queue, first.loaded[0])
+            runCurrent()
+            first.pause()
+            first.kill()
+            val run = Late(this, first.kept, queues = first.stored)
+            run.page.play()
+            run.hear(5)
+            run.songEnds()
+            run.fails = false
+            advanceTimeBy(31_000)
+            runCurrent()
+            assertTrue(run.store.readable)
+            assertEquals("$kept", Triple(parts[1].path, 0L, true) to 3, run.playsAt to run.loaded.size)
+            run.close()
+        }
+    }
+
+    @Test
+    fun `a finished book heard before books json is read is finished no more, also when the part heard is taken out`() = runTest {
+        val run = Late(this, BookState().finished(book, now = 1), queues = bookQueue(1))
+        run.page.play()
+        run.hear(5)
+        run.page.remove(run.core.book.value.currentId!!, run.loaded[1])
+        runCurrent()
+        run.pause()
+        run.fails = false
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertTrue(run.store.readable)
+        assertEquals(BookPlace(2, 0) to false, run.store.state.value.placeOf(book) to run.finished)
     }
 
     @Test

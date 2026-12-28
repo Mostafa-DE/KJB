@@ -808,15 +808,34 @@ class SlotPartsTest {
             rig.rendered(300_000)
             rig.engine.setPlayWhenReady(plays)
             rig.remove()
+            // Paused, the next part is kept only once it plays.
+            rig.engine.setPlayWhenReady(true)
             if (songs === between) {
                 assertEquals(1, rig.engine.index, "$what: the song")
-                rig.engine.setPlayWhenReady(true)
                 rig.rendered(10_000)
                 rig.toTheEnd()
             }
             assertEquals(songs.map { it.path } - folderParts[1].path, rig.queued, what)
-            assertEquals(BookPlace(2, 0), rig.books.state.value.placeOf(book), what)
-            standsIn(rig, what, 2, 0, plays = plays || songs === between)
+            standsIn(rig, what, 2, 0, plays = true)
+        }
+    }
+
+    @Test
+    fun aPartTakenOutOfTheQueueGoesOnWhereItWasHeardToOnceItsFileIsTappedAlsoOnceKjbIsKilled() = runTest {
+        for (plays in listOf(false, true)) for (part in listOf(1, 2)) for (killed in listOf(false, true)) {
+            val what = "plays: $plays, part $part, killed: $killed"
+            val first = Rig(this, folderParts)
+            first.play(bookSource(first.library.books.single()), index = part)
+            first.rendered(1_000)
+            first.rendered(300_000)
+            advanceTimeBy(1_100)
+            first.engine.setPlayWhenReady(plays)
+            first.remove()
+            val rig = if (killed) Rig(this, folderParts, queues = first.queues, marks = { first.books.state.value }).apply { open() } else first
+            rig.core.switchAsBook({ rig.library }, rig.books) { it.play(folderParts.map(Song::ref), part, list, rig.core.now()) }
+            rig.sync()
+            runCurrent()
+            assertEquals(part to 300_000L, rig.engine.index to rig.engine.positionMs, what)
         }
     }
 

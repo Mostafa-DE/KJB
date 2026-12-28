@@ -15,11 +15,13 @@ import app.lyrify.player.PlayerAt
 import app.lyrify.player.PlayerCore
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueBridge
+import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueStorage
 import app.lyrify.player.Repeat
 import app.lyrify.player.SkipAmounts
 import app.lyrify.player.SleepDriver
 import app.lyrify.player.SleepTimer
+import app.lyrify.player.SourceKind
 import app.lyrify.player.parkAtEnd
 import app.lyrify.player.savePlaces
 import app.lyrify.player.skipAfterError
@@ -636,26 +638,44 @@ class BookSessionTest {
     }
 
     @Test
-    fun `a part taken out of the queue leaves the book at the part after it, also with a song between them`() = runTest {
-        for (crossfade in listOf(0, 6)) for (plays in listOf(false, true)) for (songs in listOf(parts, between)) {
-            val what = "crossfade $crossfade, plays: $plays, ${songs.size} in the queue"
+    fun `a part taken out of the queue or trashed leaves the book at the part after it, also with a song between them`() = runTest {
+        for (crossfade in listOf(0, 6)) for (plays in listOf(false, true)) for (songs in listOf(parts, between)) for (trashed in listOf(false, true)) {
+            val what = "crossfade $crossfade, plays: $plays, ${songs.size} in the queue, trashed: $trashed"
             val run = Wired(this, InMemory(), songs, index = 1, positionMs = 300_000, crossfade = crossfade)
             run.engine.setPlayWhenReady(true)
             run.rig.run(5_000)
             run.engine.setPlayWhenReady(plays)
             run.rig.run(100)
-            run.core.change { queues -> queues.remove(queues.currentId!!, queues.current!!.items[1].uid)!!.book }
+            if (trashed) run.core.trashed(setOf(parts[1].path)) else run.core.change { queues -> queues.remove(queues.currentId!!, queues.current!!.items[1].uid)!!.book }
             run.rig.run(100)
-            if (songs === parts) {
-                val kept = run.store.state.value.placeOf(book)
-                assertTrue("$what: kept $kept", kept.partIndex == 2 && kept.positionMs in 0..200)
-            } else {
+            // Paused, the next part is kept only once it plays.
+            run.engine.setPlayWhenReady(true)
+            if (songs !== parts) {
                 assertEquals("$what: the song", 1, run.engine.index)
-                run.engine.setPlayWhenReady(true)
                 run.rig.run(35_000)
             }
             assertEquals("$what: the player", songs.size - 2 to songs.size - 1, run.engine.index to run.engine.loaded.size)
-            run.standsIn(what, 2, 0, plays = plays || songs !== parts)
+            run.standsIn(what, 2, 0, plays = true)
+        }
+    }
+
+    @Test
+    fun `a part taken out of the queue goes on where it was heard to once its file is tapped`() = runTest {
+        for (crossfade in listOf(0, 6)) for (plays in listOf(false, true)) for (part in listOf(1, 2)) {
+            val what = "crossfade $crossfade, plays: $plays, part $part"
+            val run = Wired(this, InMemory(), index = part, positionMs = 300_000, crossfade = crossfade)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(5_000)
+            run.engine.setPlayWhenReady(plays)
+            run.rig.run(100)
+            run.core.change { queues -> queues.remove(queues.currentId!!, queues.current!!.items[part].uid)!!.book }
+            run.rig.run(100)
+            run.core.switchAsBook({ library }, run.store) { it.play(parts.map(Song::ref), part, QueueSource(SourceKind.FOLDER, "folder", "Folder Book"), run.core.now()) }
+            run.rig.run(100)
+            assertEquals(what, part, run.engine.index)
+            // Without crossfade the player falls silent to load the part after it, which keeps that one.
+            val from = if (plays && crossfade == 0 && part == 1) 0L else 303_500L
+            assertTrue("$what: at ${run.engine.positionMs}", run.engine.positionMs in from..from + 2_500)
         }
     }
 
