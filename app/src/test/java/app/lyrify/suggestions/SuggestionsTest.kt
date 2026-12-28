@@ -285,8 +285,11 @@ class SuggestionsTest {
             } else {
                 assertEquals("${25 - heard} left", first.paths(), next.paths())
                 assertEquals("its queue's key", first.at, next.at)
-                // Nine songs more to choose from, but it isn't tried again before midnight.
+                settings.now.value = Settings(suggestions = SuggestionSettings(adventure = Adventure.DISCOVER))
+                assertEquals("another mix in Settings", first.paths(), service.forYou().paths())
+                // All its songs to choose from again, but it isn't tried again before midnight.
                 log.plays.clear()
+                assertEquals(first.paths(), service.forYou().paths())
                 hear(20) { 0 }
                 assertEquals(first.paths(), service.forYou().paths())
                 service().let { again -> repeat(2) { assertEquals("after a start", first.paths(), again.forYou().paths()) } }
@@ -312,6 +315,7 @@ class SuggestionsTest {
             assertEquals("its New queue, after a start", list.picks.map { it.reason }, reasonsBy(suggestions(), "for-you ${list.at}#q12", list))
         }
         assertEquals("the third from the end", List(FOR_YOU_SONGS) { null }, reasonsBy(service, "for-you ${lists[0].at}", lists[0]))
+        assertEquals("the file has one list before", 2, File(folder.root, "for-you.json").readText().split("\"before\":").size)
         assertEquals("as 4.7.0 reads the file", lists.last().paths(), oldJson.decodeFromString<OldMix>(File(folder.root, "for-you.json").readText()).songs.map { it.path })
     }
 
@@ -324,6 +328,10 @@ class SuggestionsTest {
         assertEquals(listOf(Reason.Favourite, Reason.LikedGenre("Genre 1"), Reason.LikedGenre("Genre 1"), null, null), listOf(" 30", " 20", " 20#q4", "", " 10").map { says(it) })
         file.writeText("{${list(30, Reason.Favourite)},\"before\":{${list(null, Reason.LikedGenre("Genre 1"))}}}")
         assertEquals("of 4.7.0", listOf(Reason.LikedGenre("Genre 1"), Reason.LikedGenre("Genre 1")), listOf("", "#q4").map { says(it) })
+        // KJB started again the next morning, its first look at For you making the day's list.
+        now += day
+        assertNotEquals(30L, suggestions().forYou().at)
+        assertEquals("yesterday's", listOf(Reason.Favourite, Reason.Favourite, null), listOf(" 30", " 30#q4", "").map { says(it) })
     }
 
     // The weekly mix (KJB 4.2): now is Sunday 22 November, so the week's Monday is the 16th.
