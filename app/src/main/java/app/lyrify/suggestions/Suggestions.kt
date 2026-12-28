@@ -249,8 +249,8 @@ class Suggestions(
 
     /**
      * Today's For you: worked out once a day (the phone's day) and kept, so it stays the same all day whatever is played;
-     * songs held out since leave it at once. Each song with the reason it came for when the list was made, while that is
-     * true ([stillTrue]). [stays]: the list read last, also once its day is over.
+     * songs held out since leave it at once. Each song with the reason it came for when the list was made, which stays as
+     * said; only two are ever taken back ([stillTrue]). [stays]: the list read last, also once its day is over.
      */
     suspend fun forYou(stays: Boolean = false): List<Pick> = withContext(compute) {
         lock.withLock {
@@ -293,13 +293,13 @@ class Suggestions(
         }
     }
 
-    /** Why the song at [path] is in the For you, or the [weekly] mix, made last, whatever day it is now: read as kept, never made here. Null when nothing says. */
+    /** Why the song at [path] in the library is in the For you, or the [weekly] mix, made last, whatever day it is now: read as kept, never made here. Null when nothing says. */
     suspend fun keptReason(weekly: Boolean, path: String): Reason? = withContext(compute) {
         lock.withLock {
             val (library) = current() ?: return@withLock null
             val mix = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
             val song = library.resolver.find(SongRef(path)) ?: return@withLock null
-            stillTrue(mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why, song, library)
+            stillTrue(listOf(song to mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why), library).single()
         }
     }
 
@@ -331,23 +331,31 @@ class Suggestions(
     }
 
     /** [mix]'s songs still in [library]'s music and not [held] out, each with its reason. */
-    private fun picksOf(mix: KeptMix, library: Library, held: Set<String>): List<Pick> = mix.songs.mapNotNull { stored ->
-        library.resolver.find(SongRef(stored.path, stored.id))?.takeIf { music(library, it) && it.path !in held }?.let { Pick(it, stored.bucket, stillTrue(stored.why, it, library)) }
+    private fun picksOf(mix: KeptMix, library: Library, held: Set<String>): List<Pick> {
+        val songs = mix.songs.mapNotNull { stored -> library.resolver.find(SongRef(stored.path, stored.id))?.takeIf { music(library, it) && it.path !in held }?.let { it to stored } }
+        return songs.zip(stillTrue(songs.map { (song, stored) -> song to stored.why }, library)) { (song, stored), reason -> Pick(song, stored.bucket, reason) }
     }
 
     /**
-     * The reason [kept] for [song], as it was when the song was suggested. Only two are taken back, once a play made them
+     * Each song's reason in [kept], as it was when the song was suggested. Only two are taken back, once a play made them
      * untrue: "Not played since March" and "You hear it to the end every time". Told by the plays just read, not the taste,
      * which may be a minute behind them; a play still going (one that began in KJB and has no end) takes nothing back.
      */
-    private fun stillTrue(kept: JsonElement?, song: Song, library: Library): Reason? {
-        // The path and the id first: they are cheap to compare, and one of them is the same in all the song's plays.
-        fun ofSong(play: LoggedPlay) = (play.song.path == song.path || play.song.mediaStoreId == song.ref.mediaStoreId) && library.resolver.find(play.song)?.path == song.path
-        return reasonIn(kept)?.takeIf { reason ->
+    private fun stillTrue(kept: List<Pair<Song, JsonElement?>>, library: Library): List<Reason?> {
+        val reasons = kept.map { (song, why) -> song to reasonIn(why) }
+        val told = reasons.filter { (_, reason) -> reason is Reason.NotSince || reason == Reason.HeardToEnd }.map { (song) -> song }
+        val paths = told.mapTo(HashSet()) { it.path }
+        val ids = told.mapNotNullTo(HashSet()) { it.ref.mediaStoreId }
+        // One walk for all the songs, as each play logged asks again. The resolver finds a play's song by its path, or else
+        // its id, or not at all: only a play with one of the ids at another path has to ask it.
+        val heard = if (told.isEmpty()) emptyMap() else plays.filter { it.song.path in paths || it.song.mediaStoreId in ids }
+            .groupBy { play -> play.song.path.takeIf { it in paths } ?: library.resolver.find(play.song)?.path }
+        return reasons.map { (song, reason) ->
+            val mine = heard[song.path].orEmpty()
             when (reason) {
-                is Reason.NotSince -> plays.asReversed().asSequence().takeWhile { it.startedAt > reason.lastPlayedAt }.none { (it.end != null || it.start == null) && !earlySkip(it) && ofSong(it) }
-                Reason.HeardToEnd -> plays.filter(::ofSong).let { mine -> everyTime(mine.count { heardToEnd(it, song.durationMs) }, mine.count { earlySkip(it) }, mine.count { it.end != null }) }
-                else -> true
+                is Reason.NotSince -> reason.takeIf { mine.none { it.startedAt > reason.lastPlayedAt && (it.end != null || it.start == null) && !earlySkip(it) } }
+                Reason.HeardToEnd -> reason.takeIf { everyTime(mine.count { heardToEnd(it, song.durationMs) }, mine.count { earlySkip(it) }, mine.count { it.end != null }) }
+                else -> reason
             }
         }
     }
@@ -413,7 +421,7 @@ class Suggestions(
             val (library) = current() ?: return@withLock reasonIn(songs.firstOrNull { it.path == path }?.why)
             val song = library.resolver.find(SongRef(path)) ?: return@withLock null
             // The latest: a song that moved and came again is there under both its paths.
-            stillTrue(songs.lastOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why, song, library)
+            stillTrue(listOf(song to songs.lastOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why), library).single()
         }
     }
 

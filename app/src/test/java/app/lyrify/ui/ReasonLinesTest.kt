@@ -11,6 +11,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -183,6 +184,8 @@ class ReasonLinesTest {
     }
 
     private fun waitFor(what: String, met: () -> Boolean) = compose.waitUntil(what, 30_000) {
+        // Now, not by Compose's own message on the main thread, which an earlier test's end can lose for good.
+        Snapshot.sendApplyNotifications()
         shadowOf(Looper.getMainLooper()).idle()
         met()
     }
@@ -328,6 +331,20 @@ class ReasonLinesTest {
         assertEquals(order, rows())
         assertEquals("the list", kept, File(folder.root, "for-you.json").readText())
         assertSheetSaysNothingStoodOut()
+    }
+
+    @Test
+    fun aSongSkippedEarlyWhileForYouIsOpenIsNoLongerHeardToTheEndEveryTime() {
+        saidHeardToEnd("for-you.json")
+        page(Page.ForYou)
+        assertSoon("its row", 1, ::toEndLines)
+        val before = heard(said)!!
+
+        play(said, 3_000)
+        end(said, 3_000, PlayEnd.NEXT)
+
+        assertSoon("its row", before.removeSuffix(", " + text(R.string.suggest_reason_heard_to_end))) { heard(said) }
+        assertSheetSaysNothingStoodOut(song = said)
     }
 
     @Test
@@ -597,8 +614,8 @@ class ReasonLinesTest {
 
     // A file that moves: the library is read first, then the queue takes the new path (PlayerCore.followLibrary).
 
-    /** [said]'s line in the file [name] hangs on its plays, and was kept at a path of before. */
-    private fun keptBeforeAMove(name: String) {
+    /** [said]'s line in the file [name]: heard to the end every time, by its plays. Kept at a path of before a move. */
+    private fun saidHeardToEnd(name: String) {
         val file = File(folder.root, name)
         val before = made(said.title, said.artist!!, said.genre, folder = "Before").path
         file.writeText(file.readText().replace(Regex(""""path":"${Regex.escape(said.path)}"(.*?),"why":\{[^}]*\}"""), """"path":"$before","id":7$1,"why":{"type":"to_end"}"""))
@@ -607,24 +624,29 @@ class ReasonLinesTest {
 
     private fun toEndLines(): Int = nodes(text(R.string.suggest_reason_heard_to_end)).fetchSemanticsNodes().size
 
-    /** [said] as the library has it now, in another folder; no queue knows yet. */
-    private fun movedInTheLibrary(): Song {
+    /** [said] as the library has it now, in another folder, and its [lines] on screen read again since; no queue knows yet. */
+    private fun movedInTheLibrary(lines: Int): Song {
+        val asked = reads.get()
         val moved = made(said.title, said.artist!!, said.genre, id = 7, folder = "Moved")
         source.result = SongsRead.Songs(listOf(seed, moved, quiet))
         source.stampNow = "v1:2"
         source.signals.tryEmit(Unit)
         waitFor("the library read again") { (LibraryGraph.repository(compose.activity).state.value as? LibraryState.Ready)?.library?.resolver?.find(said.ref)?.path == moved.path }
+        waitFor("the lines asked for again") { reads.get() >= asked + lines }
+        // One look at a time: this one comes after those.
+        runBlocking { SuggestionsGraph.suggestions(compose.activity).taste() }
         settle()
         return moved
     }
 
     @Test
     fun aSongWhoseFileMovesWhileItWaitsInUpNextKeepsItsLineAtEachStep() {
-        keptBeforeAMove("queue-reasons.json")
+        saidHeardToEnd("queue-reasons.json")
         upNext(Suggested.AUTOPLAY)
         assertSoon("its row", 1, ::toEndLines)
         settle()
-        val moved = movedInTheLibrary()
+        // The other suggested row asks too.
+        val moved = movedInTheLibrary(lines = 2)
         assertEquals("its row before the queue takes the new path", 1, toEndLines())
         why(said, "queue_song_more")
         assertSoon("its row and its Why this? then", 2, ::toEndLines)
@@ -636,12 +658,12 @@ class ReasonLinesTest {
 
     @Test
     fun aSongOfAListOfSuggestionsWhoseFileMovesKeepsItsWhyThisInThePlayerAtEachStep() {
-        keptBeforeAMove("for-you.json")
+        saidHeardToEnd("for-you.json")
         var playing by mutableStateOf(said)
         compose.setContent { Shell { PlayersWhy(QueueSource(SourceKind.SUGGESTIONS, "for-you", "Made up"), playing) } }
         assertSoon("Why this?", 1, ::toEndLines)
         settle()
-        val moved = movedInTheLibrary()
+        val moved = movedInTheLibrary(lines = 1)
         assertEquals("Why this? before the queue takes the new path", 1, toEndLines())
 
         playing = moved
