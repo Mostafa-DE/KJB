@@ -698,6 +698,23 @@ class BookSessionTest {
     }
 
     @Test
+    fun `a part the player skipped to from one that broke off, left for music before it is heard, leaves the book where it was heard to`() = runTest {
+        for (crossfade in listOf(0, 6)) {
+            val run = Wired(this, InMemory(), index = 1, positionMs = 300_000, crossfade = crossfade)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(5_000)
+            run.rig.slots.last { !it.released && it.playWhenReady }.fail()
+            run.engine.setPlayWhenReady(false)
+            run.rig.run(100)
+            assertEquals("crossfade $crossfade", Triple(2, 0L, false), run.stands)
+            run.core.change { it.play(listOf(music.ref), 0, QueueSource(SourceKind.FOLDER, "music", "Harbour Glass"), run.core.now()).book }
+            run.rig.run(100)
+            val place = run.store.state.value.placeOf(book)
+            assertTrue("crossfade $crossfade, kept $place", place.partIndex == 1 && place.positionMs in 303_500..306_000)
+        }
+    }
+
+    @Test
     fun `a book a restore puts on after the file of another book was taken out stays at its kept place until it is heard`() = runTest {
         // Music played before the book there, so none of its songs has the uid of the file taken out.
         val backup = QueueBook().play(listOf(music.ref), 0, QueueSource(SourceKind.FOLDER, "music", "Harbour Glass"), now = 1).book.play(parts.map(Song::ref), 2, bookSource(book), now = 2).book
