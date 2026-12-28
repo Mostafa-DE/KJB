@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.content.ComponentName
 import android.os.Looper
+import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -10,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -17,6 +19,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -24,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -44,6 +48,8 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import app.lyrify.player.Transport
+import app.lyrify.settings.Adventure
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.FakePlayLog
@@ -90,11 +96,13 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
+import java.util.TimeZone
+import kotlin.math.abs
 
 /**
  * A suggested song's line on the app's own pages: For you, the weekly mix, More like this and Up next. The row says why
  * the song came and Why this? says the same; one with no clear reason has no line, no gap and nothing more for TalkBack,
- * and its Why this? says so. Made-up names only.
+ * and its Why this? says so. And For you during the day, as its page, Insights and Library show it. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -108,6 +116,9 @@ class ReasonLinesTest {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val now = System.currentTimeMillis()
+
+    /** The suggestions' clock. */
+    private var clock = now
 
     private val log = FakePlayLog()
 
@@ -142,7 +153,7 @@ class ReasonLinesTest {
         val app = compose.activity.application
         val made = Suggestions(
             log, { (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library }, { mapOf(quiet.ref to 0L) }, Lyrify.settings(compose.activity),
-            forYouFile = File(folder.root, "for-you.json"), clock = { now }, similar = alike, weeklyFile = File(folder.root, "weekly-mix.json"), queueReasonsFile = File(folder.root, "queue-reasons.json"),
+            forYouFile = File(folder.root, "for-you.json"), clock = { clock }, similar = alike, weeklyFile = File(folder.root, "weekly-mix.json"), queueReasonsFile = File(folder.root, "queue-reasons.json"),
         )
         inPlace(SuggestionsGraph, "suggestions", made)
         val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(seed, said, quiet))), flowOf(Settings()), scope))
@@ -429,6 +440,174 @@ class ReasonLinesTest {
         waitFor("the rows") { heard(quiet) != null }
     }
 
+    // For you during the day
+
+    private val forYouFile get() = File(folder.root, "for-you.json")
+
+    private fun madeAt(): Long? = Regex(""""at":(\d+)""").find(forYouFile.readText())?.groupValues?.get(1)?.toLong()
+
+    private val more = (1..40).map { made("Low Tide $it", artist = "Odile Marsh $it", genre = null) }
+
+    /** On a phone of 43 songs, For you made two hours ago of [said], [quiet] and 18 more, looked at once since KJB started; and [since] plays since. */
+    private fun forYouOfTwoHoursAgo(since: Int = 20) {
+        LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(seed, said, quiet) + more)), flowOf(Settings()), scope))
+        waitFor("the longer library read") { (LibraryGraph.repository(compose.activity).state.value as? LibraryState.Ready)?.library?.songs?.size == 43 }
+        val old = more.take(18).joinToString("") { ""","path":"${it.path}","bucket":"DISCOVER"}""".replaceFirst(",", ",{") }
+        forYouFile.writeText(
+            """{"day":"${LocalDate.now()}","said":true,"at":${now - 7_200_000},"by":"MIX","songs":[{"path":"${said.path}","bucket":"DISCOVER","why":{"type":"new_from","artist":"Kestrel"}},{"path":"${quiet.path}","bucket":"DISCOVER"}$old]}""",
+        )
+        runBlocking { SuggestionsGraph.suggestions(compose.activity).forYou() }
+        assertEquals(now - 7_200_000, madeAt())
+        hear(since, from = now - 3_600_000)
+    }
+
+    private fun hear(plays: Int, from: Long) {
+        log.plays += List(plays) { LoggedPlay(seed.ref, from + it * 60_000L, seed.durationMs, true, PlayStart(StartedBy.AUTO, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.FINISHED, seed.durationMs)) }
+    }
+
+    private fun hold(song: Song) = runBlocking { SuggestionsGraph.suggestions(compose.activity).notNow(song.ref) }
+
+    @Test
+    fun forYousPageOpensWithANewListAndKeepsItWhileItIsOpenAlsoUnderAnotherPage() {
+        forYouOfTwoHoursAgo()
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        compose.setContent {
+            Shell(nav) {
+                // As the app's shell keeps a page: its fields stay while another is over it, and go as it leaves its stack.
+                val holder = rememberSaveableStateHolder()
+                when (nav.state.pages.lastOrNull()) {
+                    Page.ForYou -> holder.SaveableStateProvider("for you") { SuggestionPage(Page.ForYou) }
+                    null -> LaunchedEffect(Unit) { holder.removeState("for you") }
+                    else -> {}
+                }
+            }
+        }
+        compose.runOnUiThread { nav.open(Page.ForYou) }
+        waitFor("the page opened on a new list") { madeAt() == now }
+        clock += 7_200_000
+        hear(20, from = now + 60_000)
+        val shown = more.filter { it.path in forYouFile.readText().substringBefore(""""before"""") }
+        waitFor("its first rows") { shown.count { heard(it) != null } > 3 }
+        val (one, two) = shown.filter { heard(it) != null }
+        hold(one)
+        waitFor("the page looked again") { heard(one) == null }
+        assertEquals("open", now, madeAt())
+        compose.runOnUiThread { nav.open(Page.Album("made-up")) }
+        waitFor("an album over it") { heard(two) == null }
+        hold(two)
+        compose.runOnUiThread { nav.back() }
+        waitFor("back on it") { shown.count { heard(it) != null } > 1 && heard(two) == null }
+        assertEquals("under another page", now, madeAt())
+        compose.runOnUiThread { nav.back() }
+        compose.waitForIdle()
+        compose.runOnUiThread { nav.open(Page.ForYou) }
+        waitFor("opened again") { madeAt() == clock }
+    }
+
+    @Test
+    fun forYouStaysWhileItPlaysOrWaitsAndGoesOnceItRanOutOrAutoplayTookOver() {
+        forYouOfTwoHoursAgo()
+        val core = PlayerGraph.core(compose.activity)
+        waitFor("the queues read") { core.ready.value }
+        val own = listOf(QueueItem(1, said.ref, sourceIndex = 0), QueueItem(2, quiet.ref, sourceIndex = 1))
+        val autoplay = QueueItem(3, more[0].ref, suggested = Suggested.AUTOPLAY)
+        var card by mutableStateOf(false)
+        val player = PlayerGraph.connection(compose.activity)
+        compose.setContent { Shell { if (card) rememberLibraryUi()?.let { BuiltForYouShelf(it) } else ForYouInsights() } }
+        waitFor("a look with nothing playing") { madeAt() == now }
+        val held = ArrayList<Song>()
+
+        /** Two hours and 20 plays on, with [items] at [index] in a queue of [key]'s: a Not now makes Insights or the card look, and the list [stays] or is a new one. */
+        fun look(what: String, items: List<QueueItem>, index: Int, key: String = "for-you 5", playing: Boolean = false, stays: Boolean) {
+            compose.runOnUiThread {
+                core.change { QueueBook(queues = listOf(Queue("made-up queue", QueueSource(SourceKind.SUGGESTIONS, key, "Made up"), items, index = index)), currentId = "made-up queue") }
+                @Suppress("UNCHECKED_CAST")
+                val transport = OwnPlayerPort::class.java.getDeclaredField("transport").apply { isAccessible = true }.get(player) as MutableStateFlow<Transport>
+                transport.value = Transport(connected = true, playing = playing, uid = items[index].uid)
+            }
+            waitFor("$what: the queue") { player.ui.value?.let { it.queue.source.key == key && it.item.uid == items[index].uid && it.playing == playing } == true }
+            val before = madeAt()!!
+            clock += 7_200_000
+            hear(20, from = clock - 3_600_000)
+            val listed = listOf(said, quiet, seed).plus(more).filter { it !in held && """"${it.path}"""" in forYouFile.readText().substringBefore(""""before"""") }
+            held += listed.last()
+            hold(listed.last())
+            if (stays) {
+                val left = compose.activity.resources.getQuantityString(R.plurals.insights_for_you_songs, listed.size - 1, listed.size - 1)
+                waitFor("$what: looked") { nodes(left).fetchSemanticsNodes().size == 1 }
+                assertEquals(what, before, madeAt())
+            } else {
+                waitFor("$what: a new list") { madeAt() == clock }
+            }
+        }
+        look("paused at its first", own, 0, stays = true)
+        look("playing its last, in its New queue", own, 1, key = "for-you 5#q4", playing = true, stays = true)
+        look("stopped at its last", own, 1, stays = false)
+        look("paused at its last with Autoplay's after it", own + autoplay, 1, stays = true)
+        look("in Autoplay's", own + autoplay, 2, playing = true, stays = false)
+        look("another list", own, 0, key = "weekly-mix 5", playing = true, stays = false)
+        compose.runOnUiThread { card = true }
+        look("Library's card", own, 0, key = "weekly-mix 5", playing = true, stays = false)
+        waitFor("the tile's words") { compose.onAllNodes(SemanticsMatcher("the tile") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { "New through the day" in it } == true }).fetchSemanticsNodes().size == 1 }
+    }
+
+    @Test
+    fun aQueueOfTheOldForYouAndItsNewQueueKeepTheirReasonsAfterANewList() {
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        forYouOfTwoHoursAgo(since = 0)
+        compose.setContent { Shell { shownIn?.let { source -> key(source.key) { PlayersWhy(source, said) } } ?: SuggestionPage(Page.ForYou) } }
+        waitFor("the page") { heard(said)?.endsWith(newFrom) == true }
+        val core = PlayerGraph.core(compose.activity)
+        waitFor("the queues read") { core.ready.value }
+        compose.onAllNodes(hasContentDescription(sharedWords("lib_play"))).onFirst().performClick()
+        waitFor("the list plays") { core.book.value.current?.source?.kind == SourceKind.SUGGESTIONS }
+        val old = core.book.value.current!!.source
+        compose.runOnUiThread { PlayerGraph.connection(compose.activity).newQueue("Wren's", listOf(said.ref, quiet.ref), old) }
+        val own = core.book.value.run { queue(saved.first())!! }.source
+
+        // The page itself makes the new list, as another mix is asked for in Settings.
+        runBlocking { Lyrify.settings(compose.activity).update { it.copy(suggestions = it.suggestions.copy(adventure = Adventure.DISCOVER)) } }
+        waitFor("a new list") { madeAt() == now }
+        forYouFile.readText().let { text -> assertTrue(text, text.contains(""""before":[{"day"""")) }
+        for (source in listOf(old, own)) {
+            shownIn = source
+            waitFor("the sheet read for ${source.key}") { (nodes(newFrom).fetchSemanticsNodes() + nodes(text(R.string.suggest_why_nothing)).fetchSemanticsNodes()).size == 1 }
+            nodes(newFrom).assertCountEquals(1)
+        }
+    }
+
+    /** The phone's zone set so that midnight is a minute away, then past it: its date turns as the clock would turn it. */
+    @Test
+    fun anOpenForYouPageHasTheNewDaysListAtItsTopOnceMidnightComes() {
+        val zone = TimeZone.getDefault()
+        putBack += { TimeZone.setDefault(zone) }
+        val minutes = Math.floorMod(now / 60_000, 1_440L)
+        fun dayTurnsIn(left: Long) {
+            val offset = Math.floorMod(1_440 - left - minutes + 720, 1_440L) - 720
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT%s%02d:%02d".format(if (offset < 0) "-" else "+", abs(offset) / 60, abs(offset) % 60)))
+        }
+        dayTurnsIn(3)
+        forYouOfTwoHoursAgo(since = 0)
+        val nav = Navigator(NavState.start(DockTab.LIBRARY)).apply { open(Page.ForYou) }
+        compose.setContent { Shell(nav) { SuggestionPage(Page.ForYou) } }
+        fun date() = DateUtils.formatDateTime(compose.activity, System.currentTimeMillis(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY)
+        fun onTop() = compose.onAllNodes(SemanticsMatcher("the date's line") { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith(date()) } == true }, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        waitFor("the page") { heard(said) != null && onTop() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
+        waitFor("scrolled down") { !onTop() }
+        assertEquals(now - 7_200_000, madeAt())
+        TimeZone.setDefault(TimeZone.getTimeZone(TimeZone.getDefault().id.let { zoneOfTomorrow(it) }))
+        compose.mainClock.advanceTimeBy(5 * 60_000)
+        waitFor("the new day's list") { madeAt() == now }
+        waitFor("its top, with the new date") { onTop() }
+    }
+
+    /** The zone ten minutes ahead of [id], "GMT+hh:mm". */
+    private fun zoneOfTomorrow(id: String): String {
+        val ahead = TimeZone.getTimeZone(id).rawOffset / 60_000 + 10
+        return "GMT%s%02d:%02d".format(if (ahead < 0) "-" else "+", abs(ahead) / 60, abs(ahead) % 60)
+    }
+
     private val follows get() = text(R.string.suggest_reason_follows, seed.title)
 
     @Test
@@ -460,8 +639,7 @@ class ReasonLinesTest {
     }
 
     @Composable
-    private fun Shell(content: @Composable () -> Unit) {
-        val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+    private fun Shell(nav: Navigator = remember { Navigator(NavState.start(DockTab.LIBRARY)) }, content: @Composable () -> Unit) {
         val toasts = remember { ToastState() }
         val ledger = remember { mutableStateOf(LedgerState()) }
         CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides ledger, LocalToasts provides toasts, content = content)
