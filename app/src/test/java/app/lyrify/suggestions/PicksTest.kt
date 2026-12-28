@@ -188,6 +188,9 @@ class PicksTest {
 
         assertEquals(Reason.NewFrom("Kestrel"), forYouSays(low, known(artists = mapOf("Kestrel" to 0.9), genres = mapOf("Dream pop" to 0.4), albums = mapOf(albumKey(low)!! to 0.2)), small))
         assertEquals(Reason.LikedGenre("Dream pop"), forYouSays(tide, known(genres = mapOf("Dream pop" to 1.0)), small))
+        // Most of its place, but not one "you play a lot": the words would not be true.
+        assertNull(forYouSays(low, known(artists = mapOf("Kestrel" to 0.25)), small))
+        assertNull(forYouSays(tide, known(genres = mapOf("Dream pop" to 0.25)), small))
         assertNull(forYouSays(slow, known(artists = mapOf("Kestrel" to 0.4), genres = mapOf("Dream pop" to 0.8)), small))
         assertEquals(Reason.Friends(2), forYouSays(bus, known(friends = mapOf(bus.path to FriendLove(2, 1))), small))
         // What friends only played this week brings a song a little, and is told nowhere, as in 4.7.0.
@@ -283,8 +286,9 @@ class PicksTest {
         assertEquals(setOf(Part.PLAYS, Part.FAVOURITE, Part.ARTIST, Part.GENRE, Part.LIKE_ARTIST, Part.FRIENDS, Part.OTHER), seen)
 
         // Autoplay weighs them again by the queue.
-        likeQueue(pools, library, setOf("Halden", "Kestrel"), setOf("Dream pop"))
-        Bucket.entries.flatMap(pools::of).forEach {
+        val liked = likeQueue(pools, library, setOf("Halden", "Kestrel"), setOf("Dream pop"))
+        Bucket.entries.flatMap(liked::of).forEach {
+            assertEquals(it.weighed.all, it.weight, 0.0)
             val times = 1 + (if (it.song.artist in setOf("Halden", "Kestrel")) 2 else 0) + if (it.song.genre == "Dream pop") 1 else 0
             assertAddsUp("Autoplay ${it.song.title}", expected(it.song, it.bucket) * times, it.weighed)
         }

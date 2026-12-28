@@ -118,24 +118,28 @@ enum class Part { QUEUE_ARTIST, QUEUE_GENRE, TOGETHER, SAME_ARTIST, ARTIST, LIKE
  * the few songs picked only. [otherwise]: what is said when no part stands out.
  */
 class Weighed(private val otherwise: () -> Reason? = { null }) {
-    private val gave = DoubleArray(Part.entries.size)
-    private val says = arrayOfNulls<(ZoneId) -> Reason?>(Part.entries.size)
+    private class Gave(val part: Part, val amount: Double, val words: ((ZoneId) -> Reason?)?, val before: Gave?)
+
+    // Chained, and only the parts that gave something: a whole library is weighed for a few picks.
+    private var last: Gave? = null
 
     var all: Double = 0.0
         private set
 
-    operator fun get(part: Part): Double = gave[part.ordinal]
+    operator fun get(part: Part): Double = given().filter { it.part == part }.sumOf { it.amount }
 
+    /** Adds what [part] gave; a part with [words] is added once. */
     fun add(part: Part, amount: Double, words: ((ZoneId) -> Reason?)? = null): Weighed {
-        gave[part.ordinal] += amount
         all += amount
-        if (amount > 0) says[part.ordinal] = words
+        if (amount > 0) last = Gave(part, amount, words, last)
         return this
     }
 
+    private fun given(): Sequence<Gave> = generateSequence(last) { it.before }
+
     /** The real reason the song was picked: what gave [CLEARLY] of its weight, in words that are true; null when nothing stood out. */
     fun reason(zone: ZoneId): Reason? =
-        Part.entries.firstNotNullOfOrNull { part -> says[part.ordinal]?.takeIf { gave[part.ordinal] >= all * CLEARLY - ROUNDING }?.invoke(zone) } ?: otherwise()
+        given().filter { it.amount >= all * CLEARLY - ROUNDING }.sortedBy { it.part }.firstNotNullOfOrNull { it.words?.invoke(zone) } ?: otherwise()
 }
 
 /**
@@ -149,9 +153,9 @@ private const val ROUNDING = 1e-9
 /** A suggested song, the bucket it came from, and why it came; null when nothing stood out. */
 data class Pick(val song: Song, val bucket: Bucket, val reason: Reason?)
 
-/** A candidate: [song] from [bucket], as it is [weighed] (more is likelier). */
+/** A candidate: [song] from [bucket], as it is [weighed] by now (more is likelier). */
 data class Scored(val song: Song, val weighed: Weighed, val bucket: Bucket) {
-    val weight: Double get() = weighed.all
+    val weight: Double = weighed.all
 }
 
 /** The candidates of each bucket, the heaviest first. */
@@ -502,12 +506,14 @@ private const val LIKE_ARTIST = 2.0
 private const val LIKE_GENRE = 1.0
 
 /** Each of [library]'s candidates in [pools] weighed for Autoplay after a queue of [artists] and [genres]: more when it has one of them. */
-internal fun likeQueue(pools: Pools, library: Library, artists: Set<String>, genres: Set<String>) {
-    Bucket.entries.flatMap(pools::of).forEach { (song, weighed) ->
-        val own = weighed.all
-        library.artistsOf(song).firstOrNull { it.name in artists }?.let { weighed.add(Part.QUEUE_ARTIST, own * LIKE_ARTIST) { _ -> Reason.LikeQueue(it.name) } }
-        genreOf(song)?.takeIf { it in genres }?.let { weighed.add(Part.QUEUE_GENRE, own * LIKE_GENRE) { _ -> Reason.LikeQueue(it) } }
+internal fun likeQueue(pools: Pools, library: Library, artists: Set<String>, genres: Set<String>): Pools {
+    val like = { scored: Scored ->
+        val (song, weighed) = scored
+        library.artistsOf(song).firstOrNull { it.name in artists }?.let { weighed.add(Part.QUEUE_ARTIST, scored.weight * LIKE_ARTIST) { _ -> Reason.LikeQueue(it.name) } }
+        genreOf(song)?.takeIf { it in genres }?.let { weighed.add(Part.QUEUE_GENRE, scored.weight * LIKE_GENRE) { _ -> Reason.LikeQueue(it) } }
+        scored.copy()
     }
+    return Pools(pools.familiar.map(like), pools.rediscover.map(like), pools.discover.map(like))
 }
 
 /** Autoplay looks at this many of the queue's last songs for what it is like. */
@@ -527,8 +533,7 @@ fun autoplay(taste: Taste, library: Library, mix: Mix, queue: List<Song>, avoid:
         .firstOrNull { it.weight >= FOLLOW_MIN && it.path !in avoid }
         ?.let { library.song(it.path) }
         ?.takeIf { music(library, it) && !heldBySkips(taste.songs[it.path], taste.now) && fits(it, tail, null, library) }
-    val pools = pools(taste, library, avoid + listOfNotNull(follow?.path))
-    likeQueue(pools, library, artists, genres)
+    val pools = likeQueue(pools(taste, library, avoid + listOfNotNull(follow?.path)), library, artists, genres)
     val first = if (follow != null && last != null) Pick(follow, bucketOf(taste, follow.path), Reason.Follows(last.path)) else null
     val rest = count - (if (first != null) 1 else 0)
     val before = tail + listOfNotNull(first?.song)
