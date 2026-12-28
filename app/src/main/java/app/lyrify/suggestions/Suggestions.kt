@@ -153,7 +153,7 @@ sealed interface WeeklyMix {
 
 /**
  * Suggestions over [log], [library] (null while it is read), the favourite songs with the date each became one
- * ([favourites]; 0 unknown) and the user's [settings]; today's For you kept in [forYouFile], this week's mix in
+ * ([favourites]; 0 unknown) and the user's [settings]; For you's last lists kept in [forYouFile], this week's mix in
  * [weeklyFile] and why each song came into a queue in [queueReasonsFile] (none in tests: memory only).
  * The other sources ([interactions], [similar], [friends]) add small boosts and give nothing when missing or failing.
  * Keep this mood also reads the [playlists] (each one's songs, by its id), the script of a song's [lyrics] when known, and
@@ -279,7 +279,7 @@ class Suggestions(
                 // With the play of a moment ago too: a song just skipped doesn't come back.
                 val taste = tasteTo(library, exactly = true)
                 val picks = forYou(taste, library, mixOf(settings.adventure, taste.outcomes), taste.recentPaths + held, random, zone)
-                val before = (today ?: load(forYouFile, KeptMix.serializer()))?.copy(before = null)
+                val before = (today ?: load(forYouFile, KeptMix.serializer()))?.let { listOf(it.copy(before = emptyList())) + it.before }.orEmpty().take(LISTS_BEFORE)
                 (kept?.takeIf { picks.size < LEAST_ANEW }?.copy(by = settings.adventure, few = true) ?: KeptMix(day, picks.map(::stored), said = true, at = now, by = settings.adventure, before = before))
                     .also { save(forYouFile, KeptMix.serializer(), it) }
             }
@@ -317,14 +317,14 @@ class Suggestions(
         plays.takeLastWhile { it.startedAt >= at }.count { it.startedAt <= now && it.end != null && (it.counted || earlySkip(it)) && !othersChose(it) }
 
     /**
-     * Why the song at [path] in the library is in the [weekly] mix made last, or in the For you made [at], the last or the
-     * one before it, whatever day it is now: read as kept, never made here. Null when nothing says.
+     * Why the song at [path] in the library is in the [weekly] mix made last, or in the For you made [at], the last or one
+     * of the [LISTS_BEFORE] before it, whatever day it is now: read as kept, never made here. Null when nothing says.
      */
     suspend fun keptReason(weekly: Boolean, path: String, at: Long? = null): Reason? = withContext(compute) {
         lock.withLock {
             val library = read() ?: return@withLock null
             val last = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
-            val mix = listOf(last, last?.before).firstOrNull { it?.at == at }
+            val mix = (listOf(last) + last?.before.orEmpty()).firstOrNull { it?.at == at }
             val song = library.resolver.find(SongRef(path)) ?: return@withLock null
             stillTrue(listOf(song to mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why), library).single()
         }
@@ -639,7 +639,7 @@ class Suggestions(
      * For you or the weekly mix as kept: the day it is for (the weekly mix's: the day it was made), its songs by path with
      * their id hint, bucket and reason, whether it was made after a [quiet] week, whether its news was [told], and whether its
      * reasons were kept with it ([said]; 4.7.0 kept none). For For you alone: when it was made ([at]; 4.7.0 kept none), its
-     * mix in Settings then ([by]), the list [before] it, and [few] when too little was left to make another today.
+     * mix in Settings then ([by]), the lists [before] it, the newest first, and [few] when too little was left to make another today.
      */
     @Serializable
     private data class KeptMix(
@@ -650,7 +650,7 @@ class Suggestions(
         val said: Boolean = false,
         val at: Long? = null,
         val by: Adventure? = null,
-        val before: KeptMix? = null,
+        val before: List<KeptMix> = emptyList(),
         val few: Boolean = false,
     )
 
@@ -682,6 +682,9 @@ class Suggestions(
 
         /** A new For you shorter than this doesn't take the old one's place. */
         const val LEAST_ANEW: Int = 10
+
+        /** The For you lists before the last whose reasons are kept, as their queues may still play. */
+        const val LISTS_BEFORE: Int = 3
 
         /** Keep this mood looks at this many songs before its picks, for the artist and album rules. */
         const val MOOD_BEFORE: Int = 10

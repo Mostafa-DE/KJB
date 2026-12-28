@@ -135,10 +135,11 @@ private fun forYouSource(at: Long?): QueueSource = QueueSource(SourceKind.SUGGES
 private const val FOR_YOU_KEY = "for-you"
 
 /**
- * For you; null while it is worked out. While the app is on screen it is read again as each play ends, for its songs'
- * lines; those plays bring a new list only at the first read, as this comes on screen or the app comes back. Not then
- * either while For you's page is on a tab's stack, but for that [page]'s own opening, nor while For you plays or waits at a
- * song of its own that isn't its queue's end.
+ * For you; null while it is worked out. Read only while it shows: its layer on its way to the screen or on it, the app on
+ * screen. Then it is read again as each play ends, for its songs' lines; those plays bring a new list only at the first
+ * read, as this comes on screen, also from under a page, or the app comes back. Not then either while For you's page is on
+ * a tab's stack, but for that [page]'s own opening, nor while For you plays or waits at a song of its own that isn't its
+ * queue's end.
  */
 @Composable
 private fun rememberForYou(library: Library?, settings: SuggestionSettings?, page: Boolean = false): ForYou? {
@@ -148,9 +149,10 @@ private fun rememberForYou(library: Library?, settings: SuggestionSettings?, pag
     val nav = LocalNavigator.current
     val player = LocalUiGraph.current.player
     val today = rememberToday()
+    val shown = LocalLayerHeaded.current
     var opened by rememberSaveable { mutableStateOf(!page) }
-    return produceState<ForYou?>(null, library, settings?.never, settings?.notNow, settings?.adventure, today) {
-        if (library == null) return@produceState
+    return produceState<ForYou?>(null, library, settings?.never, settings?.notNow, settings?.adventure, today, shown) {
+        if (library == null || !shown) return@produceState
         lifecycle.asPlaysEnd(context) { first ->
             val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
             val plays = player.ui.value?.run {

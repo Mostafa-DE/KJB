@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.os.Looper
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -11,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -30,6 +32,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
+import app.lyrify.BuildConfig
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -40,6 +43,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
+import app.lyrify.lyrics.Removal
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -53,6 +57,7 @@ import app.lyrify.player.Suggested
 import app.lyrify.player.Transport
 import app.lyrify.settings.Adventure
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.stats.FakePlayLog
@@ -835,7 +840,6 @@ class ReasonLinesTest {
     }
 
     /** Library's card goes with its Play until tomorrow, a new list or not. */
-    @OptIn(ExperimentalTestApi::class)
     @Test
     fun theCardAndInsightsPlayTheirListByItsTimeAndThePlayedCardStaysAwayAlsoFromANewList() {
         shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
@@ -844,11 +848,8 @@ class ReasonLinesTest {
         waitFor("the queues read") { core.ready.value }
         var card by mutableStateOf(true)
         compose.setContent { Shell { if (card) rememberLibraryUi()?.let { BuiltForYouShelf(it) } else ForYouInsights() } }
-        val tile = SemanticsMatcher("For you's card") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith(text(R.string.suggest_for_you) + ", ") } == true }
-        val play = text(R.string.insights_play_song, text(R.string.suggest_for_you))
         waitFor("the card") { compose.onAllNodes(tile).fetchSemanticsNodes().size == 1 }
-        compose.onNode(tile).performCustomAccessibilityActionWithLabel(play)
-        waitFor("the card's list plays") { core.book.value.current?.source?.kind == SourceKind.SUGGESTIONS }
+        playTheCard()
         assertEquals("the card's", "for-you ${now - 7_200_000}", core.book.value.current!!.source.key)
         waitFor("the card gone") { compose.onAllNodes(tile).fetchSemanticsNodes().isEmpty() }
 
@@ -862,10 +863,127 @@ class ReasonLinesTest {
         compose.onAllNodes(tile).assertCountEquals(0)
 
         card = false
-        waitFor("Insights' row") { compose.onAllNodes(hasContentDescription(play)).fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithContentDescription(play).performClick()
-        waitFor("Insights' list plays") { core.book.value.current?.source?.kind == SourceKind.SUGGESTIONS }
+        playInsightsRow()
         assertEquals("Insights'", "for-you $clock", core.book.value.current!!.source.key)
+    }
+
+    private val tile get() = SemanticsMatcher("For you's card") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith(text(R.string.suggest_for_you) + ", ") } == true }
+    private val playForYou get() = text(R.string.insights_play_song, text(R.string.suggest_for_you))
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun playTheCard() {
+        compose.onNode(tile).performCustomAccessibilityActionWithLabel(playForYou)
+        waitFor("the card's list plays") { PlayerGraph.core(compose.activity).book.value.current?.source?.kind == SourceKind.SUGGESTIONS }
+    }
+
+    private fun playInsightsRow() {
+        waitFor("Insights' row") { compose.onAllNodes(hasContentDescription(playForYou)).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithContentDescription(playForYou).performClick()
+        waitFor("Insights' list plays") { PlayerGraph.core(compose.activity).book.value.current?.source?.kind == SourceKind.SUGGESTIONS }
+    }
+
+    // Library's card and Insights' row stay built under For you's page.
+
+    @Test
+    fun libraryCardPlaysTheListItsPageShowedWhenTheSongsWereHeardBeforeAStart() = assertCardPlaysItsPagesList { hear(20, from = now - 3_600_000) }
+
+    @Test
+    fun libraryCardPlaysTheListItsPageShowedWhenTheSongsWereSkippedOverLibrary() = assertCardPlaysItsPagesList {
+        repeat(20) {
+            play(seed, 3_000)
+            end(seed, 3_000, PlayEnd.NEXT)
+        }
+        waitFor("the skips logged") { log.plays.takeLast(20).all { it.end?.how == PlayEnd.NEXT } }
+        settle()
+    }
+
+    /** In the app's own shell: the card's first look, [songs], its page opened by a tap, Back, and the card's Play. */
+    private fun assertCardPlaysItsPagesList(songs: () -> Unit) {
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        forYouOfTwoHoursAgo(since = 0)
+        waitFor("the queues read") { PlayerGraph.core(compose.activity).ready.value }
+        compose.setContent { AppsShell() }
+        waitFor("the card") { compose.onAllNodes(tile).fetchSemanticsNodes().size == 1 }
+        settle()
+        songs()
+        assertEquals("on screen", now - 7_200_000, madeAt())
+        compose.onNode(tile).performClick()
+        waitFor("the page's new list") { madeAt() == clock && compose.onAllNodes(tile).fetchSemanticsNodes().isEmpty() }
+        settle()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("the card again") { compose.onAllNodes(tile).fetchSemanticsNodes().size == 1 }
+        settle()
+        assertEquals("no other list", clock, madeAt())
+        playTheCard()
+        assertEquals("for-you $clock", PlayerGraph.core(compose.activity).book.value.current!!.source.key)
+    }
+
+    @Composable
+    private fun AppsShell() {
+        val scope = rememberCoroutineScope()
+        val toasts = remember { ToastState() }
+        CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts)) {
+            AppShell(
+                settings = Settings(nav = NavSettings(setupDone = true, whatsNewSeen = BuildConfig.VERSION_CODE)),
+                onSettings = {},
+                ledger = LedgerState(),
+                counts = emptyMap(),
+                checks = 0,
+                ledgerRead = true,
+                track = null,
+                connected = false,
+                ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                aiActions = AiActions({}, {}, {}, {}, { "" }),
+                grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
+                versionName = "4.7",
+                checkActions = CheckActions({ _, _ -> error("not asked") }, { error("not asked") }, { error("not asked") }, { _, _ -> error("not asked") }),
+                checkAnswers = remember(scope) { CheckAnswers(scope) },
+                onRetryFailed = {},
+                onRemove = { Removal.REMOVED },
+                destination = null,
+                onDestinationOpened = {},
+            )
+        }
+    }
+
+    /** Insights' row and For you's page in the shell's own page layers, the row's first look done. */
+    private fun rowUnderItsPage(): Navigator {
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        forYouOfTwoHoursAgo(since = 0)
+        waitFor("the queues read") { PlayerGraph.core(compose.activity).ready.value }
+        val nav = Navigator(NavState.start(DockTab.INSIGHTS))
+        compose.setContent {
+            Shell(nav) {
+                val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+                val swipe = remember { BackSwipe() }
+                PagesBack(nav, pages, swipe, reduced = false)
+                PageLayers(pages, swipe, rtl = false, reduced = false, reachable = setOf(DockTab.INSIGHTS)) { if (it.stack.isEmpty()) ForYouInsights() else SuggestionPage(Page.ForYou) }
+            }
+        }
+        waitFor("the row") { compose.onAllNodes(hasContentDescription(playForYou)).fetchSemanticsNodes().size == 1 }
+        settle()
+        hear(20, from = now - 3_600_000)
+        compose.runOnUiThread { nav.open(Page.ForYou) }
+        waitFor("the page's new list") { madeAt() == now && more.any { heard(it) != null } }
+        settle()
+        return nav
+    }
+
+    @Test
+    fun insightsRowPlaysTheListForYousPageShowed() {
+        val nav = rowUnderItsPage()
+        compose.runOnUiThread { nav.back() }
+        settle()
+        playInsightsRow()
+        assertEquals("for-you $now", PlayerGraph.core(compose.activity).book.value.current!!.source.key)
+    }
+
+    @Test
+    fun insightsRowReadsNothingUnderForYousPage() {
+        rowUnderItsPage()
+        val asked = reads.get()
+        playThrough(1)
+        assertEquals("the page alone", asked + 1, reads.get())
     }
 
     private fun hold(song: Song) {

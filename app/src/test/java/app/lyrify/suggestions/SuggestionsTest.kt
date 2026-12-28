@@ -304,11 +304,11 @@ class SuggestionsTest {
     }
 
     @Test
-    fun `a queue of the For you before the last has its own list's reasons, and an older one none`() = runBlocking {
+    fun `a queue of one of the three For you lists before the last has its own list's reasons, and an older one none`() = runBlocking {
         fun reasonsBy(service: Suggestions, key: String, of: List<Pick>) = runBlocking { of.map { service.listReason(QueueSource(SourceKind.SUGGESTIONS, key, ""), library, it.song.path) } }
         val service = suggestions()
         val lists = ArrayList<ForYou>()
-        repeat(3) { round ->
+        repeat(5) { round ->
             lists += service.forYou()
             hear(20) { other(lists.last()) }
             assertEquals("list $round has its time", round + 1, lists.mapNotNull { it.at }.toSet().size)
@@ -318,9 +318,22 @@ class SuggestionsTest {
             assertEquals(list.picks.map { it.reason }, reasonsBy(service, "for-you ${list.at}", list))
             assertEquals("its New queue, after a start", list.picks.map { it.reason }, reasonsBy(suggestions(), "for-you ${list.at}#q12", list))
         }
-        assertEquals("the third from the end", List(FOR_YOU_SONGS) { null }, reasonsBy(service, "for-you ${lists[0].at}", lists[0]))
-        assertEquals("the file has one list before", 2, File(folder.root, "for-you.json").readText().split("\"before\":").size)
+        assertEquals("the fifth from the end", List(FOR_YOU_SONGS) { null }, reasonsBy(service, "for-you ${lists[0].at}", lists[0]))
+        assertEquals("the file: the last and three before, none with others of its own", 4 to 1, File(folder.root, "for-you.json").readText().let { it.split("\"songs\":").size - 1 to it.split("\"before\":").size - 1 })
         assertEquals("as 4.7.0 reads the file", lists.last().paths(), oldJson.decodeFromString<OldMix>(File(folder.root, "for-you.json").readText()).songs.map { it.path })
+    }
+
+    @Test
+    fun `a For you that plays keeps each song's line after Discover and Mix again`() = runBlocking {
+        val service = suggestions()
+        val playing = service.forYou()
+        assertTrue(playing.any { it.reason != null })
+        for (adventure in listOf(Adventure.DISCOVER, Adventure.MIX)) {
+            now += 60_000
+            settings.now.value = Settings(suggestions = SuggestionSettings(adventure = adventure))
+            assertEquals("$adventure: a new list", now, service.forYou(stays = true).at)
+        }
+        assertEquals(playing.picks.map { it.reason }, playing.map { service.listReason(QueueSource(SourceKind.SUGGESTIONS, "for-you ${playing.at}", ""), library, it.song.path) })
     }
 
     @Test
@@ -328,13 +341,13 @@ class SuggestionsTest {
         fun list(at: Long?, why: Reason) = """"day":"2026-11-22","said":true,${at?.let { """"at":$it,""" }.orEmpty()}"songs":[{"path":"${songs[1].path}","bucket":"FAMILIAR","why":${why.kept()}}]"""
         val file = File(folder.root, "for-you.json")
         suspend fun says(key: String) = suggestions().listReason(QueueSource(SourceKind.SUGGESTIONS, "for-you$key", ""), library, songs[1].path)
-        file.writeText("{${list(30, Reason.Favourite)},\"before\":{${list(20, Reason.LikedGenre("Genre 1"))}}}")
+        file.writeText("{${list(30, Reason.Favourite)},\"before\":[{${list(20, Reason.LikedGenre("Genre 1"))}}]}")
         assertEquals(listOf(Reason.Favourite, Reason.LikedGenre("Genre 1"), Reason.LikedGenre("Genre 1"), null, null), listOf(" 30", " 20", " 20#q4", "", " 10").map { says(it) })
-        file.writeText("{${list(30, Reason.Favourite)},\"before\":{${list(null, Reason.LikedGenre("Genre 1"))}}}")
+        file.writeText("{${list(30, Reason.Favourite)},\"before\":[{${list(null, Reason.LikedGenre("Genre 1"))}}]}")
         assertEquals("of 4.7.0", listOf(Reason.LikedGenre("Genre 1"), Reason.LikedGenre("Genre 1")), listOf("", "#q4").map { says(it) })
         // The list before is corrected by the plays like the last: this song was heard at least once.
         for ((since, line) in listOf(0L to null, now to Reason.NotSince(now))) {
-            file.writeText("{${list(30, Reason.Favourite)},\"before\":{${list(20, Reason.NotSince(since))}}}")
+            file.writeText("{${list(30, Reason.Favourite)},\"before\":[{${list(20, Reason.NotSince(since))}}]}")
             assertEquals("not played since $since", line, says(" 20"))
         }
         file.writeText("{${list(30, Reason.Favourite)}}")
