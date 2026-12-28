@@ -139,7 +139,7 @@ private fun rememberQueueWhy(queue: Queue, item: QueueItem): WhyRead? {
         val reason = mood?.takeIf { it.queueId == queue.id }?.reasons?.get(path)
         return WhyRead(reason?.let { moodWords(context, it, ui) }?.let { WhyLine(it, R.drawable.ic_graphic_eq) })
     }
-    return produceState<WhyRead?>(null, queue.id, item.uid, ui) {
+    return produceState<WhyRead?>(null, queue.id, item.uid, path, ui) {
         val reason = when {
             item.suggested != null -> suggestions.queueReason(queue.id, path)
             queue.suggests(item) -> suggestions.listReason(queue.source, library, path)
