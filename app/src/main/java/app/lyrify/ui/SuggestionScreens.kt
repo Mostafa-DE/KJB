@@ -38,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +106,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toJavaDayOfWeek
@@ -134,7 +134,7 @@ private fun forYouSource(): QueueSource = QueueSource(SourceKind.SUGGESTIONS, FO
 private const val FOR_YOU_KEY = "for-you"
 
 /**
- * Today's For you; null while it is worked out. While the app is on screen it is read again on each play logged, for its
+ * Today's For you; null while it is worked out. While the app is on screen it is read again as each play ends, for its
  * songs' lines only: a new day's list is made as this comes into the page, card or row, or as the library, the songs held
  * out or the mix change.
  */
@@ -146,13 +146,16 @@ private fun rememberForYou(library: Library?, settings: SuggestionSettings?): Li
     return produceState<List<Pick>?>(null, library, settings?.never, settings?.notNow, settings?.adventure) {
         if (library == null) return@produceState
         var stays = false
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            StatsGraph.counter(context).written.collect {
-                value = suggestions.forYou(stays)
-                stays = true
-            }
+        lifecycle.asPlaysEnd(context) {
+            value = suggestions.forYou(stays)
+            stays = true
         }
     }.value
+}
+
+/** [look] at once and as each play ends, while the app is on screen; one that ends during the first look is not missed. */
+private suspend fun Lifecycle.asPlaysEnd(context: Context, look: suspend () -> Unit) = repeatOnLifecycle(Lifecycle.State.STARTED) {
+    StatsGraph.counter(context).closed.onSubscription { look() }.collect { look() }
 }
 
 /** The Weekly mix plays as one list, "From Weekly mix". */
@@ -186,17 +189,17 @@ private fun onRepeatSource(): QueueSource = QueueSource(SourceKind.PICKED, ON_RE
 private const val ON_REPEAT_KEY = "on-repeat"
 
 /**
- * This week's mix; null while it is worked out. Read again on each play logged (how many of its songs were played),
- * as the day turns (a new mix on the mix day), and as the songs held out or the mix day change.
+ * This week's mix; null while it is worked out. Read again as each play ends (how many of its songs were played), while
+ * the app is on screen, as the day turns (a new mix on the mix day), and as the songs held out or the mix day change.
  */
 @Composable
 internal fun rememberWeekly(library: Library?, settings: SuggestionSettings?): WeeklyMix? {
     val suggestions = rememberSuggestions()
     val context = LocalContext.current
-    val written by remember(context) { StatsGraph.counter(context).written }.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val today = rememberToday()
-    return produceState<WeeklyMix?>(null, library, settings?.never, settings?.notNow, settings?.adventure, settings?.weeklyDay, written, today) {
-        if (library != null) value = suggestions.weekly()
+    return produceState<WeeklyMix?>(null, library, settings?.never, settings?.notNow, settings?.adventure, settings?.weeklyDay, today) {
+        if (library != null) lifecycle.asPlaysEnd(context) { value = suggestions.weekly() }
     }.value
 }
 

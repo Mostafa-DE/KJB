@@ -305,9 +305,12 @@ private fun scaled(raw: Map<String, Double>): Map<String, Double> {
     return raw.filterValues { it > 0 }.mapValues { it.value / top }
 }
 
+/** Whether the session of [play] is over at [at]: more than [SESSION_GAP_MS] since it was last heard. */
+private fun sessionOver(play: LoggedPlay, at: Long): Boolean = at - (play.startedAt + play.heardMs) > SESSION_GAP_MS
+
 /**
  * Which of [plays] (the oldest first) are part of a run: [Weights.runSkips] or more early skips one after the other, whoever
- * chose the songs, none more than [SESSION_GAP_MS] after the one before. Marked beforehand, as only a later play tells
+ * chose the songs, in one session ([sessionOver]). Marked beforehand, as only a later play tells
  * whether an early skip began one.
  */
 private fun searching(plays: List<LoggedPlay>, weights: Weights): BooleanArray {
@@ -316,7 +319,7 @@ private fun searching(plays: List<LoggedPlay>, weights: Weights): BooleanArray {
     for (i in plays.indices) {
         run = when {
             !earlySkip(plays[i], weights) || othersChose(plays[i]) -> 0
-            run > 0 && plays[i].startedAt - plays[i - 1].startedAt > SESSION_GAP_MS -> 1
+            run > 0 && sessionOver(plays[i - 1], plays[i].startedAt) -> 1
             else -> run + 1
         }
         if (run >= weights.runSkips) out.fill(true, i + 1 - weights.runSkips, i + 1)
@@ -332,7 +335,7 @@ class Lead(val songs: List<Song>, val searching: Boolean)
 
 /**
  * The songs that lead at [now] after [plays] (the oldest first): kept since the last run of early skips, or still playing
- * for [LEADS_AFTER_MS]. A pause of more than [SESSION_GAP_MS] or a song others chose ends the session. A play after now was
+ * for [LEADS_AFTER_MS]. A long pause ([sessionOver]) or a song others chose ends the session. A play after now was
  * logged while the clock was ahead, and says nothing.
  */
 fun leading(plays: List<LoggedPlay>, library: Library, now: Long, weights: Weights = Weights()): Lead {
@@ -342,7 +345,7 @@ fun leading(plays: List<LoggedPlay>, library: Library, now: Long, weights: Weigh
     val last = plays.indexOfLast { it.startedAt <= now }
     for (i in last downTo 0) {
         val play = plays[i]
-        if (kept.size == LEAD_SONGS || othersChose(play) || next - (play.startedAt + play.heardMs) > SESSION_GAP_MS) break
+        if (kept.size == LEAD_SONGS || othersChose(play) || sessionOver(play, next)) break
         next = play.startedAt
         skips = if (earlySkip(play, weights)) skips + 1 else 0
         if (skips >= weights.runSkips) return Lead(kept, searching = kept.isEmpty())

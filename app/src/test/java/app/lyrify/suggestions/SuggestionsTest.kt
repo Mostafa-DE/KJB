@@ -361,6 +361,58 @@ class SuggestionsTest {
     }
 
     @Test
+    fun `a list and its lines are the same whether or not the taste is built at each look`() = runBlocking {
+        log.plays += (30 until 45).flatMap { n -> List(3) { play(n, now - (90 + n + it) * day) } }
+        log.plays.sortBy { it.startedAt }
+        fun service(name: String) = Suggestions(
+            log, { library }, { emptyMap() }, settings, File(folder.root, "$name-day.json"), clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(7), weeklyFile = File(folder.root, "$name-week.json"),
+        )
+        var ways = listOf("plain", "built").map(::service)
+        suspend fun look(moment: String): List<Pick> {
+            val (plain, built) = ways.mapIndexed { i, way ->
+                if (i == 1) way.taste()
+                listOf(way.forYou(), way.weekly().made(), way.forYou(stays = true))
+            }
+            assertEquals(moment, built, plain)
+            return ways[0].forYou() + ways[0].weekly().made().picks
+        }
+        val made = look("made")
+        val quiet = made.first { it.reason is Reason.NotSince }.song
+        log.plays += play(songs.indexOf(quiet), now)
+        now += 10_000
+        assertTrue("its line taken back", look("a song heard").none { it.song == quiet && it.reason is Reason.NotSince })
+        hearAllBut(made.map { it.song })
+        assertEquals(made.map { it.song }, look("two hours on").map { it.song })
+        now += day
+        assertNotEquals("a new day and a new week", made.map { it.song }, look("over midnight").map { it.song })
+
+        // 4.7.0's own lists, by another run of KJB; a play then changes what a taste says.
+        for (name in listOf("plain", "built")) {
+            val kept = songs.take(20).map { OldPick(it.path, it.ref.mediaStoreId, Bucket.FAMILIAR) }
+            File(folder.root, "$name-day.json").writeText(oldJson.encodeToString(OldMix("2026-11-23", kept)))
+            File(folder.root, "$name-week.json").writeText(oldJson.encodeToString(OldMix("2026-11-23", kept)))
+        }
+        ways = listOf("plain", "built").map(::service)
+        val old = look("4.7.0's")
+        assertEquals(40, old.count { it.reason != null })
+        hearAllBut(emptyList())
+        assertEquals(old.map { it.song }, look("4.7.0's, two hours on").map { it.song })
+    }
+
+    @Test
+    fun `a kept list gives nothing while the log was never read, and stays once a later read fails`() = runBlocking {
+        val first = suggestions().forYou()
+        val week = weekly().weekly()
+        val (day, weekly) = suggestions() to weekly()
+        log.failing = true
+        assertEquals(emptyList<Pick>() to null, day.forYou() to weekly.weekly())
+        log.failing = false
+        assertEquals(first to week, day.forYou() to weekly.weekly())
+        log.failing = true
+        assertEquals(first to week, day.forYou() to weekly.weekly())
+    }
+
+    @Test
     fun `a reason this KJB does not know costs its line, never the list`() = runBlocking {
         val file = File(folder.root, "for-you.json")
         file.writeText(

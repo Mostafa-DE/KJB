@@ -474,13 +474,13 @@ private fun staleness(songs: List<Song>, taste: Taste, count: Int): Double =
 
 private const val SHORT = 100.0
 
-/** The freshest of [TRIES] arrangements of [count] songs drawn from [pools] by [wanted], with enough of [reserve] for all of them. */
+/** The freshest of [TRIES] arrangements of [count] songs drawn from [pools] by [wanted]; with a [reserve], each kind is drawn to its end, so no few artists use it up. */
 @Suppress("LongParameterList")
 private fun <K> freshest(pools: Map<K, List<Scored>>, wanted: Map<K, Int>, count: Int, before: List<Song>, startedAlbum: String?, taste: Taste, library: Library, random: Random, reserve: K? = null): List<Scored> {
     var best: List<Scored> = emptyList()
     var bestScore = Double.MAX_VALUE
     repeat(TRIES) {
-        val drawn = pools.mapValues { (kind, pool) -> draw(pool, (if (kind == reserve) count else wanted[kind] ?: 0) * 2 + EXTRA, random) }
+        val drawn = pools.mapValues { (kind, pool) -> draw(pool, if (reserve != null) pool.size else (wanted[kind] ?: 0) * 2 + EXTRA, random) }
         val arranged = arrange(drawn, wanted, before, startedAlbum, library, random, reserve)
         val score = staleness(arranged.map { it.song }, taste, count)
         if (score < bestScore) {
@@ -556,7 +556,7 @@ internal fun leaders(lead: List<Song>, queue: List<Song>, library: Library): Lis
  * genre of theirs, by the strongest of [leaders] that has it.
  */
 internal fun likeQueue(pools: Pools, library: Library, leaders: List<Leader>): Pools {
-    // The strongest come first, and the first of each name stays.
+    // The strongest leader last: of each name toMap keeps the last.
     fun <K> by(keys: (Song) -> Iterable<K>) = leaders.asReversed().flatMap { leader -> keys(leader.song).map { it to leader } }.toMap()
     val artists = by { song -> library.artistsOf(song).map(Artist::name) }
     val albums = by { listOfNotNull(albumKey(it)) }

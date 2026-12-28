@@ -157,7 +157,8 @@ sealed interface WeeklyMix {
  *
  * The plays are read whole once a day (a restore or an import may add old ones), and otherwise only from a while before
  * the latest one, so a play still going, written again as it closes, is read as it is now. The taste is built again
- * when the plays, the library or Favourites changed, at most every minute, and every few minutes as recency fades.
+ * when the plays, the library or Favourites changed, at most every minute, and every few minutes as recency fades; a
+ * list already made needs only the plays.
  */
 @Suppress("LongParameterList", "TooManyFunctions")
 class Suggestions(
@@ -202,14 +203,17 @@ class Suggestions(
      * The library and the taste now, the taste built again when it is due (see the class), or whenever the plays changed
      * when it must hold [exactly] the plays read (Suggestions health replays the plays against it).
      */
-    private suspend fun current(exactly: Boolean = false): Pair<Library, Taste>? {
-        val library = library() ?: return null
+    private suspend fun current(exactly: Boolean = false): Pair<Library, Taste>? = read()?.let { it to tasteTo(it, exactly) }
+
+    /** The library now, the plays read; null while the library is read or the play log was never read. */
+    private suspend fun read(): Library? = library()?.takeIf { read(clock()) }
+
+    private suspend fun tasteTo(library: Library, exactly: Boolean = false): Taste {
         val now = clock()
-        if (!read(now)) return null
         val liked = favourites().mapNotNull { (ref, at) -> library.resolver.find(ref)?.let { it.path to at } }.toMap()
         val old = built
         val same = builtFrom?.let { it.first === library && it.second == liked } == true
-        if (old != null && same && now - old.now < STALE_MS && (!playsChanged || (!exactly && now - old.now < REBUILD_MS))) return library to old
+        if (old != null && same && now - old.now < STALE_MS && (!playsChanged || (!exactly && now - old.now < REBUILD_MS))) return old
         val taste = Taste.of(
             plays, library, liked, now, zone(),
             interactions = quietly { interactions.since(now - INTEREST_MS) }.orEmpty(),
@@ -219,7 +223,7 @@ class Suggestions(
         built = taste
         builtFrom = library to liked
         playsChanged = false
-        return library to taste
+        return taste
     }
 
     /** The play log into [plays] ([Suggestions]); false while it was never read. */
@@ -258,13 +262,14 @@ class Suggestions(
      */
     suspend fun forYou(stays: Boolean = false): List<Pick> = withContext(compute) {
         lock.withLock {
-            val (library, taste) = current() ?: return@withLock emptyList()
+            val library = read() ?: return@withLock emptyList()
             val zone = zone()
             val now = clock()
             val settings = held()
             val held = settings.heldPaths(now, library)
             val day = dayOf(now, zone).date.toString()
-            val mix = today?.takeIf { stays || it.day == day } ?: loadMix(forYouFile, day, library, taste, zone) ?: run {
+            val mix = today?.takeIf { stays || it.day == day } ?: loadMix(forYouFile, day, library, zone) ?: run {
+                val taste = tasteTo(library)
                 val picks = forYou(taste, library, mixOf(settings.adventure, taste.outcomes), taste.recentPaths + held, random, zone)
                 KeptMix(day, picks.map(::stored), said = true).also { save(forYouFile, KeptMix.serializer(), it) }
             }
@@ -300,7 +305,7 @@ class Suggestions(
     /** Why the song at [path] in the library is in the For you, or the [weekly] mix, made last, whatever day it is now: read as kept, never made here. Null when nothing says. */
     suspend fun keptReason(weekly: Boolean, path: String): Reason? = withContext(compute) {
         lock.withLock {
-            val (library) = current() ?: return@withLock null
+            val library = read() ?: return@withLock null
             val mix = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
             val song = library.resolver.find(SongRef(path)) ?: return@withLock null
             stillTrue(listOf(song to mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why), library).single()
@@ -309,17 +314,18 @@ class Suggestions(
 
     /** [weekly] under the lock. */
     private suspend fun week(): WeeklyMix? {
-        val (library, taste) = current() ?: return null
+        val library = read() ?: return null
         val zone = zone()
         val now = clock()
         val settings = held()
         val held = settings.heldPaths(now, library)
         val made = dayOf(now, zone).date.with(TemporalAdjusters.previousOrSame(settings.weeklyDay.toJavaDayOfWeek()))
         val start = made.atStartOfDay(zone).toInstant().toEpochMilli()
-        val mix = thisWeek?.takeIf { it.day == made.toString() } ?: loadMix(weeklyFile, made.toString(), library, taste, zone) ?: run {
+        val mix = thisWeek?.takeIf { it.day == made.toString() } ?: loadMix(weeklyFile, made.toString(), library, zone) ?: run {
             if (plays.count { it.counted && it.startedAt < start } < WEEKLY_FIRST_PLAYS) return WeeklyMix.Waiting(plays.count { it.counted }, made.plusWeeks(1))
             val weekBefore = made.minusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val quiet = plays.count { it.counted && it.startedAt in weekBefore until start } < QUIET_WEEK_PLAYS
+            val taste = tasteTo(library)
             val usual = mixOf(settings.adventure, taste.outcomes)
             // About half to rediscover or new (For you has about a third); after a quiet week, mostly songs loved before.
             val share = if (quiet) Mix(QUIET_EXPLORE, QUIET_DISCOVER) else usual.copy(explore = max(usual.explore, WEEKLY_EXPLORE))
@@ -368,9 +374,10 @@ class Suggestions(
      * The mix for [day] kept in [file]; null for none. One a KJB made that kept no reasons (4.7.0) gets them once, by the
      * taste now, and keeps them.
      */
-    private fun loadMix(file: File?, day: String, library: Library, taste: Taste, zone: ZoneId): KeptMix? {
+    private suspend fun loadMix(file: File?, day: String, library: Library, zone: ZoneId): KeptMix? {
         val mix = load(file, KeptMix.serializer())?.takeIf { it.day == day } ?: return null
         if (mix.said) return mix
+        val taste = tasteTo(library)
         val songs = mix.songs.map { stored -> stored.copy(why = library.resolver.find(SongRef(stored.path, stored.id))?.let { reasonNow(it, stored.bucket, taste, library, zone) }?.kept()) }
         return mix.copy(songs = songs, said = true).also { save(file, KeptMix.serializer(), it) }
     }
