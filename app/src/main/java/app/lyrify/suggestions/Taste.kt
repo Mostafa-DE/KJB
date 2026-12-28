@@ -70,7 +70,7 @@ fun playValue(play: LoggedPlay, durationMs: Long, weights: Weights = Weights()):
         else -> play.heardMs.toDouble() / durationMs
     }.coerceIn(0.0, 1.0)
     if (share < weights.heardShare) return 0.0
-    return weights.heard * (if (start.by == StartedBy.PICKED) weights.picked else 1.0) * (if (start.by == StartedBy.SUGGESTED) weights.suggested else 1.0)
+    return weights.heard * (if (startedBy(play) == StartedBy.PICKED) weights.picked else 1.0) * (if (start.by == StartedBy.SUGGESTED) weights.suggested else 1.0)
 }
 
 /** Whether [play] was an early skip under [weights]: Next or a jump before [Weights.earlySkipMs]. */
@@ -78,6 +78,12 @@ fun earlySkip(play: LoggedPlay, weights: Weights = Weights()): Boolean {
     val end = play.end ?: return false
     return (end.how == PlayEnd.NEXT || end.how == PlayEnd.JUMP) && end.atMs < weights.earlySkipMs && play.start != null
 }
+
+/**
+ * How [play] began, as suggestions weigh it: a song in a Camp's queue came on by itself, as the log keeps this user's own
+ * taps there just as it keeps the others'.
+ */
+internal fun startedBy(play: LoggedPlay): StartedBy? = play.start?.let { if (it.by == StartedBy.PICKED && it.source == SourceKind.CAMP) StartedBy.AUTO else it.by }
 
 /** Whether others chose [play]'s song: its skip in a Camp or a Huddle queue says nothing of what this user likes. */
 private fun othersChose(play: LoggedPlay): Boolean = play.start?.source == SourceKind.CAMP || play.start?.source == SourceKind.HUDDLE
@@ -401,7 +407,7 @@ private fun songTastes(
         if (b.first == null) b.first = play.startedAt
         val skipped = earlySkip(play, weights)
         if (!skipped) b.last = play.startedAt
-        when (play.start?.by) {
+        when (startedBy(play)) {
             // A pick skipped at once was a mistap, not a choice.
             StartedBy.PICKED -> if (!skipped) {
                 b.picks++
@@ -472,9 +478,9 @@ internal fun follows(plays: List<LoggedPlay>, songOf: (LoggedPlay) -> Song?, wei
             val weight = when {
                 start == null -> FOLLOW_PLAIN
                 start.by == StartedBy.SUGGESTED -> 0.0
-                start.by == StartedBy.PICKED -> 1.0
+                startedBy(play) == StartedBy.PICKED -> 1.0
                 start.shuffled -> FOLLOW_SHUFFLED
-                start.by == StartedBy.AUTO -> FOLLOW_IN_ORDER
+                startedBy(play) == StartedBy.AUTO -> FOLLOW_IN_ORDER
                 else -> FOLLOW_SHUFFLED
             }
             if (weight > 0) table.getOrPut(previous.path) { HashMap() }.merge(song.path, weight, Double::plus)

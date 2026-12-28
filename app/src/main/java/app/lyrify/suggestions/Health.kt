@@ -122,7 +122,7 @@ fun health(plays: List<LoggedPlay>, taste: Taste, library: Library): Health {
         if (bucketAt[play.startedAt]?.let { it != Bucket.FAMILIAR } == true) discovered.putIfAbsent(songPath(play)!!, play.startedAt)
     }
     val lastPicked = HashMap<String, Long>()
-    window.forEach { play -> if (play.start?.by == StartedBy.PICKED && !earlySkip(play, taste.weights)) songPath(play)?.let { lastPicked[it] = play.startedAt } }
+    window.forEach { play -> if (startedBy(play) == StartedBy.PICKED && !earlySkip(play, taste.weights)) songPath(play)?.let { lastPicked[it] = play.startedAt } }
     val kept = discovered.count { (path, at) ->
         val favouriteAt = taste.songs[path]?.favouriteAt
         (favouriteAt != null && favouriteAt > at) || (lastPicked[path] ?: Long.MIN_VALUE) > at

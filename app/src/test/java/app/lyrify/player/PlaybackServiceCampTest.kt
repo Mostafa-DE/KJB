@@ -9,6 +9,7 @@ import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampLink
 import app.lyrify.huddle.CampMember
@@ -35,8 +36,13 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
+import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlayEnd
+import app.lyrify.stats.PlayEnded
 import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayEvents
+import app.lyrify.stats.StartedBy
+import app.lyrify.suggestions.playValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -336,6 +342,32 @@ class PlaybackServiceCampTest {
         assertEquals("none over yet: $told", 0, told.count { it is PlayEvent.Ended })
         assertTrue("heard as one play: $told", told.any { it is PlayEvent.Position && it.playId == (started.lastOrNull() ?: play).playId && it.playing })
         return started
+    }
+
+    @Test
+    fun `a song the Camp puts on counts as one heard, and a tap in a friend's list or on this phone's own as a pick`() {
+        val started = mutableListOf<PlayEvent.Started>()
+        val tracker = PlaybackService::class.java.getDeclaredField("tracker").apply { isAccessible = true }.get(service.get())
+        PlayTracker::class.java.getDeclaredField("events").apply { isAccessible = true }.let { events ->
+            val counter = events.get(tracker) as PlayEvents
+            events.set(tracker, PlayEvents { event -> (event as? PlayEvent.Started)?.let(started::add); counter.onEvent(event) })
+        }
+        fun counts(source: SourceKind): Double {
+            waitUntil("the tin roof plays from $source") { started.lastOrNull()?.let { it.song.path == tin.path && it.start?.source == source } == true }
+            val start = started.last()
+            return playValue(LoggedPlay(start.song, start.at, tin.durationMs, true, start.start, 180, PlayEnded(PlayEnd.FINISHED, tin.durationMs)), tin.durationMs)
+        }
+        core.switch { it.play(listOf(ferry.ref, tin.ref), 1, QueueSource(SourceKind.SONGS, "songs", ""), core.now()) }
+        assertEquals("its own list", 2.0, counts(SourceKind.SONGS), 1e-9)
+        core.switch { it.play(listOf(ferry.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), core.now()) }
+        core.switch { it.playAlong(tin.ref, 0, QueueSource(SourceKind.HUDDLE, "friend:f-kit", "Kit"), core.now()) }
+        assertEquals("a friend's list", 2.0, counts(SourceKind.HUDDLE), 1e-9)
+        plays(ferry, tin, at = 0)
+        waitUntil("the ferry plays") { playing() == ferry.path && engine.isPlaying }
+        hosts()
+        asked("the Camp's next song") { camp.control(CampAction.NEXT) }
+        assertEquals("the Camp", 1.0, counts(SourceKind.CAMP), 1e-9)
+        assertEquals("as the log keeps it", StartedBy.PICKED, started.last().start?.by)
     }
 
     @Test
