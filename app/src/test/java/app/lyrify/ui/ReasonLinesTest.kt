@@ -54,6 +54,7 @@ import app.lyrify.player.Transport
 import app.lyrify.settings.Adventure
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SuggestionSettings
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.PlayCounter
@@ -78,6 +79,7 @@ import app.lyrify.suggestions.kept
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -182,10 +184,30 @@ class ReasonLinesTest {
 
     @After
     fun putBackTheApp() {
-        runBlocking { Lyrify.settings(compose.activity).update { it.copy(suggestions = Settings().suggestions) } }
-        compose.runOnUiThread { PlayerGraph.core(compose.activity).change { QueueBook() } }
-        putBack.asReversed().forEach { it() }
-        scope.cancel()
+        try {
+            change { Settings().suggestions }
+        } finally {
+            compose.runOnUiThread { PlayerGraph.core(compose.activity).change { QueueBook() } }
+            putBack.asReversed().forEach { it() }
+            scope.cancel()
+        }
+    }
+
+    /** [work] off the main thread, whose looper runs on meanwhile: a change of the settings waits for the one before it, which the app may have begun on the main thread. */
+    private fun <T> done(work: suspend () -> T): T {
+        val result = scope.async { work() }
+        val end = System.nanoTime() + 30_000_000_000
+        while (!result.isCompleted && System.nanoTime() < end) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        check(result.isCompleted) { "nothing within 30 s" }
+        return runBlocking { result.await() }
+    }
+
+    private fun change(edit: (SuggestionSettings) -> SuggestionSettings) {
+        val store = Lyrify.settings(compose.activity)
+        done { store.update { it.copy(suggestions = edit(it.suggestions)) } }
     }
 
     /** The phone's zone set so that its day has [minutes] left, or as it is [later] minutes on. */
@@ -251,7 +273,7 @@ class ReasonLinesTest {
     private fun rows(): List<String> = listOf(said, quiet).mapNotNull { song -> compose.onAllNodes(row(song)).fetchSemanticsNodes().firstOrNull()?.let { song.title to it.boundsInRoot.top } }.sortedBy { it.second }.map { it.first }
 
     private fun showReasons(on: Boolean) {
-        runBlocking { Lyrify.settings(compose.activity).update { it.copy(suggestions = it.suggestions.copy(showReasons = on)) } }
+        change { it.copy(showReasons = on) }
         compose.waitForIdle()
     }
 
@@ -731,7 +753,10 @@ class ReasonLinesTest {
         assertEquals("Insights'", "for-you $clock", core.book.value.current!!.source.key)
     }
 
-    private fun hold(song: Song) = runBlocking { SuggestionsGraph.suggestions(compose.activity).notNow(song.ref) }
+    private fun hold(song: Song) {
+        val suggestions = SuggestionsGraph.suggestions(compose.activity)
+        done { suggestions.notNow(song.ref) }
+    }
 
     @Test
     fun forYousPageOpensWithANewListAndKeepsItWhileItIsOpenAlsoUnderAnotherPage() {
@@ -773,7 +798,7 @@ class ReasonLinesTest {
         compose.runOnUiThread { nav.open(Page.ForYou) }
         waitFor("opened again") { madeAt() == clock }
         clock += 60_000
-        runBlocking { Lyrify.settings(compose.activity).update { it.copy(suggestions = it.suggestions.copy(adventure = Adventure.DISCOVER)) } }
+        change { it.copy(adventure = Adventure.DISCOVER) }
         waitFor("another mix in Settings, the page open") { madeAt() == clock }
     }
 
