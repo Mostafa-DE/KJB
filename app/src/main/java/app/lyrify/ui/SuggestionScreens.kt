@@ -182,14 +182,13 @@ private fun rememberForYou(library: Library?, settings: SuggestionSettings?, pag
             before = false
             var list: ForYou? = null
             merge(StatsGraph.counter(context).closed, snapshotFlow { songs }).collect {
-                if (songs == null) return@collect
                 val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
                 val plays = player.ui.value?.run {
                     queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
                 }
                 val now = list?.let { suggestions.stillForYou(it) } ?: suggestions.forYou(stays = open || plays == true, newest = newest)
                 value = now
-                // Without a day nothing could be read, so there is no list to keep to yet.
+                // Without a day the library or the plays couldn't be read, so there is no list to keep to yet.
                 list = now.takeIf { it.day != null }
                 opened = true
             }
