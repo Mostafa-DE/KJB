@@ -272,6 +272,7 @@ class LibraryRepositoryTest {
             runCurrent()
         }
         assertEquals(4, source.reads)
-        assertEquals(listOf(false, true, true, true, true), states.map { it is LibraryState.Ready })
+        val first = listOf(lantern, clip)
+        assertEquals(listOf(null, first, first, listOf(lantern, bell), emptyList()), states.map { state -> (state as? LibraryState.Ready)?.library?.all?.sortedBy { listOf(lantern, clip, bell).indexOf(it) } })
     }
 }
