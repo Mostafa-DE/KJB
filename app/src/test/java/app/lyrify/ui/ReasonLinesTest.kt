@@ -71,6 +71,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.After
@@ -365,6 +366,9 @@ class ReasonLinesTest {
             assertNull(key, suggestions.listReason(source, library, quiet.path))
             assertNull("$key: a song not in it", suggestions.listReason(source, library, seed.path))
             assertEquals("$key as it was", old, file.readText())
+            assertTrue(file.delete())
+            assertNull("$key: none kept", suggestions.listReason(source, library, said.path))
+            assertFalse("$key: none made", file.exists())
         }
     }
 

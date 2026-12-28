@@ -300,6 +300,14 @@ class SuggestionsTest {
     }
 
     @Test
+    fun `the reason kept for a song moved to another folder since is found by its id`() = runBlocking {
+        File(folder.root, "for-you.json").writeText(
+            """{"day":"2026-11-21","said":true,"songs":[{"path":"${VOLUME}Old/Song 3.mp3","id":${songs[3].ref.mediaStoreId},"bucket":"FAMILIAR","why":{"type":"favourite"}}]}""",
+        )
+        assertEquals(Reason.Favourite, suggestions().keptReason(weekly = false, songs[3].path))
+    }
+
+    @Test
     fun `Why this tells of the user's skips only while they hold the song back`() = runBlocking {
         fun skip(n: Int, at: Long) = play(n, at, end = PlayEnded(PlayEnd.NEXT, 3_000)).copy(counted = false, heardMs = 3_000)
         log.plays += listOf(skip(41, now - day / 2), skip(42, now - 9 * day), skip(43, now - 40 * day), skip(43, now - 39 * day), skip(43, now - 38 * day))
