@@ -556,7 +556,7 @@ internal fun leaders(lead: List<Song>, queue: List<Song>, library: Library): Lis
  * genre of theirs, by the strongest of [leaders] that has it.
  */
 internal fun likeQueue(pools: Pools, library: Library, leaders: List<Leader>): Pools {
-    // The strongest come first, and the first of each name stays.
+    // The strongest leader last: of each name toMap keeps the last.
     fun <K> by(keys: (Song) -> Iterable<K>) = leaders.asReversed().flatMap { leader -> keys(leader.song).map { it to leader } }.toMap()
     val artists = by { song -> library.artistsOf(song).map(Artist::name) }
     val albums = by { listOfNotNull(albumKey(it)) }
