@@ -32,8 +32,10 @@ import app.lyrify.stats.PlayEvents
 import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.AUTOPLAY_SONGS
 import app.lyrify.suggestions.SuggestionsGraph
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
@@ -67,6 +69,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
 /** What the play counter and Remember my place are told by the real service, session and players, over made-up songs. */
@@ -324,10 +327,27 @@ class PlaybackServiceTest {
 
     private fun lastOf(vararg songs: Song, kind: SourceKind = SourceKind.PLAYLIST) = QueueBook().play(songs.map { it.ref }, songs.lastIndex, QueueSource(kind, "trip", "Road trip"), now = 1).book
 
-    private fun playsOn(ms: Long = 3_000) {
+    private fun playsOn() {
         player.play()
         waitFor("the music") { player.isPlaying }
-        pass(ms)
+        passSlowly()
+    }
+
+    /** 3 s on the phone, and half as long by the computer's clock: a pick that is slow to come is there too. */
+    private fun passSlowly() = repeat(100) { pass(30) }
+
+    /** How many answers suggestions gave from here on, none to add among them. */
+    private fun answers(): AtomicInteger {
+        val answers = AtomicInteger()
+        val counted = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = Dispatchers.Default.dispatch(context) {
+                block.run()
+                answers.incrementAndGet()
+            }
+        }
+        val suggestions = SuggestionsGraph.suggestions(app)
+        suggestions.javaClass.getDeclaredField("compute").apply { isAccessible = true }.set(suggestions, counted)
+        return answers
     }
 
     /** The suggestions that came after the song playing, while it still played. */
@@ -410,11 +430,13 @@ class PlaybackServiceTest {
         val (bell, lantern) = listOf(silence("Tide Bell", 60), silence("Paper Lantern", 60))
         leftOn(bell, lantern, book = lastOf(bell, lantern))
         comes()
+        val answers = answers()
         try {
             autoplay(on = false)
             // Those that came and went again count too.
             var most = 0
             scope.launch(Dispatchers.Unconfined) { core.book.collect { most = maxOf(most, suggested.size) } }
+            waitFor("suggestions' answer") { answers.get() > 0 }
             playsOn()
             assertEquals(0, most)
         } finally {
@@ -434,6 +456,9 @@ class PlaybackServiceTest {
         val (one, two) = listOf(silence("Quiet Orchard 1", 60), silence("Quiet Orchard 2", 60))
         leftOn(one, two, book = lastOf(one, two, kind = SourceKind.BOOK))
         comes()
+        val answers = answers()
+        player.play()
+        waitFor("suggestions' answer") { answers.get() > 0 }
         playsOn()
         assertEquals(listOf(one.path, two.path), queue.items.map { it.song.path })
     }
@@ -443,9 +468,12 @@ class PlaybackServiceTest {
         val songs = listOf(silence("Tide Bell", 60), silence("Ember Road", 60), silence("Paper Lantern", 60))
         leftOn(*songs.toTypedArray(), book = lastOf(*songs.toTypedArray()))
         comes()
+        val answers = answers()
         // The last song up to the front: the same song and as many, but two are still to come.
         core.change { it.move(it.currentId!!, 2, 0) }
         pass(500)
+        player.play()
+        waitFor("suggestions' answer") { answers.get() > 0 }
         playsOn()
         assertEquals(listOf(2, 0, 1).map { songs[it].path }, queue.items.map { it.song.path })
     }
@@ -495,7 +523,8 @@ class PlaybackServiceTest {
             player.play()
             waitFor("$how: its end") { ended && !player.playWhenReady }
             held.countDown()
-            pass(3_000)
+            if (songs.size == 1) passUntil { suggested.isNotEmpty() }
+            passSlowly()
             Triple(queue.current!!.song.path, player.playWhenReady, suggested)
         }
     }
@@ -505,8 +534,10 @@ class PlaybackServiceTest {
         val (bell, lantern) = listOf(silence("Tide Bell", 60), silence("Paper Lantern", 60))
         leftOn(bell, lantern, book = lastOf(bell, lantern))
         comes()
+        val answers = answers()
         player.seekToNext()
-        pass(3_000)
+        waitFor("suggestions' answer") { answers.get() > 0 }
+        passSlowly()
         assertEquals(bell.path to false, queue.current!!.song.path to player.playWhenReady)
         playsOn()
         assertEquals(listOf(bell.path, lantern.path), queue.items.map { it.song.path })
