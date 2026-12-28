@@ -1101,6 +1101,14 @@ class ReasonLinesTest {
             waitFor("$name: the next look") { madeAt() == clock }
             settle()
         }
+        openItsPage()
+        playThrough(20)
+        comeBack(::back)
+        goTo = Page.Album("made-up")
+        waitFor("an album over it") { compose.onAllNodes(tile).fetchSemanticsNodes().isEmpty() }
+        settle()
+        back()
+        waitFor("the next look, back from an album") { madeAt() == clock }
     }
 
     @Test
