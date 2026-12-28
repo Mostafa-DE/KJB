@@ -104,7 +104,7 @@ import kotlin.time.TimeSource
 /** How long iOS may take to export a song of these tests, or to begin with a longer one: a two second song is mostly encoded in under a second, but 19 s and nearly a minute were seen on a busy Mac. */
 private val ENCODED = 2.minutes
 
-/** How long iOS may take to pass on and to encode its first song: up to 80 s were seen on GitHub's Mac, and once it wasn't done in [ENCODED]. */
+/** How long iOS may take to pass on and to encode its first songs. On GitHub's Mac that took 1.3 to 79.7 s in 78 runs, over 30 s in 18 and over 60 s in 5; in the next one the first song alone ran out of [ENCODED]. */
 private val STARTED = 5.minutes
 
 /** Imports into a library folder of its own. On CI only, on the simulator, which has no Music library: its list is for a real iPhone (I6). */
