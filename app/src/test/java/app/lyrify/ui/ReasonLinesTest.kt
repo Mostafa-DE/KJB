@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.content.ComponentName
 import android.os.Looper
+import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -602,11 +603,15 @@ class ReasonLinesTest {
         forYouOfTwoHoursAgo(since = 0)
         val nav = Navigator(NavState.start(DockTab.LIBRARY)).apply { open(Page.ForYou) }
         compose.setContent { Shell(nav) { SuggestionPage(Page.ForYou) } }
-        waitFor("the page") { heard(said) != null }
+        fun date() = DateUtils.formatDateTime(compose.activity, System.currentTimeMillis(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY)
+        fun dated(date: String) = compose.onAllNodes(SemanticsMatcher("the date's line") { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith(date) } == true }, useUnmergedTree = true).fetchSemanticsNodes().size
+        val yesterday = date()
+        waitFor("the page") { heard(said) != null && dated(yesterday) == 1 }
         assertEquals(now - 7_200_000, madeAt())
         TimeZone.setDefault(TimeZone.getTimeZone(TimeZone.getDefault().id.let { zoneOfTomorrow(it) }))
         compose.mainClock.advanceTimeBy(5 * 60_000)
         waitFor("the new day's list") { madeAt() == now }
+        waitFor("its date") { dated(date()) == 1 && dated(yesterday) == 0 }
     }
 
     /** The zone ten minutes ahead of [id], "GMT+hh:mm". */
