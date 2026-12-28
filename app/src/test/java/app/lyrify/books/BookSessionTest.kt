@@ -775,6 +775,21 @@ class BookSessionTest {
     }
 
     @Test
+    fun `a part heard to its end as music, the sleep timer stopping there, leaves the book at the next one once its folder is a book again`() = runTest {
+        for (crossfade in listOf(0, 6)) {
+            val run = Wired(this, InMemory(BookState().withPlace(book, BookPlace(0, 300_000), now = 1)), positionMs = 595_000, crossfade = crossfade, known = asMusic)
+            run.timer.value = sleepAfter(1)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(10_000)
+            assertEquals("crossfade $crossfade", Triple(1, 0L, false), run.stands)
+            run.known = library
+            run.rig.run(100)
+            run.close()
+            assertEquals("crossfade $crossfade", BookPlace(1, 0), run.store.state.value.placeOf(book))
+        }
+    }
+
+    @Test
     fun `a part that came by itself before books json and its marks are read leaves the kept place`() = runTest {
         for (crossfade in listOf(0, 6)) {
             val storage = InMemory(BookState().withPlace(book, BookPlace(0, 595_000), now = 1), fails = true)
