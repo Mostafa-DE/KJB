@@ -17,6 +17,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
@@ -693,6 +695,40 @@ class ReasonLinesTest {
             card = false
             waitFor("Insights' row") { compose.onAllNodes(SemanticsMatcher("the row") { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text(R.string.suggest_for_you) } == true }, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         }
+    }
+
+    /** Library's card goes with its Play until tomorrow, a new list or not. */
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theCardAndInsightsPlayTheirListByItsTimeAndThePlayedCardStaysAwayAlsoFromANewList() {
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        forYouOfTwoHoursAgo(since = 0)
+        val core = PlayerGraph.core(compose.activity)
+        waitFor("the queues read") { core.ready.value }
+        var card by mutableStateOf(true)
+        compose.setContent { Shell { if (card) rememberLibraryUi()?.let { BuiltForYouShelf(it) } else ForYouInsights() } }
+        val tile = SemanticsMatcher("For you's card") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith(text(R.string.suggest_for_you) + ", ") } == true }
+        val play = text(R.string.insights_play_song, text(R.string.suggest_for_you))
+        waitFor("the card") { compose.onAllNodes(tile).fetchSemanticsNodes().size == 1 }
+        compose.onNode(tile).performCustomAccessibilityActionWithLabel(play)
+        waitFor("the card's list plays") { core.book.value.current?.source?.kind == SourceKind.SUGGESTIONS }
+        assertEquals("the card's", "for-you ${now - 7_200_000}", core.book.value.current!!.source.key)
+        waitFor("the card gone") { compose.onAllNodes(tile).fetchSemanticsNodes().isEmpty() }
+
+        compose.runOnUiThread { core.change { QueueBook() } }
+        clock += 7_200_000
+        hear(20, from = clock - 3_600_000)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitFor("a new list") { madeAt() == clock }
+        settle()
+        compose.onAllNodes(tile).assertCountEquals(0)
+
+        card = false
+        waitFor("Insights' row") { compose.onAllNodes(hasContentDescription(play)).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithContentDescription(play).performClick()
+        waitFor("Insights' list plays") { core.book.value.current?.source?.kind == SourceKind.SUGGESTIONS }
+        assertEquals("Insights'", "for-you $clock", core.book.value.current!!.source.key)
     }
 
     private fun hold(song: Song) = runBlocking { SuggestionsGraph.suggestions(compose.activity).notNow(song.ref) }
