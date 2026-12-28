@@ -305,9 +305,8 @@ fun bookSpeeds(core: PlayerCore, library: StateFlow<LibraryState>, store: BookSt
  * place, unless the person picked the part, the kept place's part was taken out of the queue or, till the queue's end, the
  * queue has the parts in another order ([playedOut]). A part the player skipped to by itself, or came to after a song, is
  * kept only once it is heard ([unheard]), and the part it left is kept where it was last heard; the part after one taken
- * out of the queue is kept at the next save, heard or not, and at once when it follows a song that played to its end. A
- * folder marked as a book again, or no more, is followed as the [library] changes. A place the player went to inside a
- * part is the queue's too at once ([savePlace]). Main thread.
+ * out of the queue is kept at the next save, heard or not. A folder marked as a book again, or no more, is followed as
+ * the [library] changes. A place the player went to inside a part is the queue's too at once ([savePlace]). Main thread.
  */
 class BookDriver(
     private val port: ExtrasPort,
@@ -384,11 +383,10 @@ class BookDriver(
      * A song started. Music or another book after a book keeps that book where it was last seen, or at its next part
      * when its part played to its end. A part that followed the one before by itself is kept at once, one the player
      * skipped to only once it is heard, the one before it where it was last heard, but the one after a part taken out of
-     * the queue at the next save, or at once after a song played to its end. Music counts as heard once the library and
-     * `books.json` are read. A jump in the book (Continue, a chapter) is kept at the next save, never at once, as the player
-     * may not stand at its place yet. After a song of its own queue the book goes on from its kept place, or with the part
-     * after the song, when the kept place's part was taken out of the queue, or the part before the song played to its end
-     * and the queue has another order ([playedOut]).
+     * the queue at the next save. Music counts as heard once the library and `books.json` are read. A jump in the book
+     * (Continue, a chapter) is kept at the next save, never at once, as the player may not stand at its place yet. After a
+     * song of its own queue the book goes on from its kept place, or with the part after the song, when the kept place's part was taken
+     * out of the queue, or the part before the song played to its end and the queue has another order ([playedOut]).
      */
     fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
         val before = told
