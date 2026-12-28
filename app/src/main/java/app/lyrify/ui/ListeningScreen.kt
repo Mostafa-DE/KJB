@@ -124,6 +124,8 @@ private fun InsightsPage(onBack: (() -> Unit)?, onOpen: (Page) -> Unit) {
     val list = rememberLazyListState()
     // The cards that came on screen, so none arrives twice; kept while the page is.
     val arrived = remember { HashSet<String>() }
+    // Seen now: For you's page may be gone by the time the stats are read and the row is there.
+    val fromForYou = remember { Kept(forYouPages > 0) }
     var picture by rememberSaveable { mutableStateOf<Picture?>(null) }
     var counting by rememberSaveable { mutableStateOf(false) }
     if (onBack == null) ReselectToTop(nav.state.reselectsOf(DockTab.INSIGHTS)) { list.animateScrollToItem(0) }
@@ -159,7 +161,7 @@ private fun InsightsPage(onBack: (() -> Unit)?, onOpen: (Page) -> Unit) {
         val reduced = LocalReducedMotion.current
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 28.dp)) {
             if (page == null) return@LazyColumn
-            insightsCards(page, list, arrived, settings, onOpen, sheets::openSong, { picture = it }, reduced)
+            insightsCards(page, list, arrived, fromForYou, settings, onOpen, sheets::openSong, { picture = it }, reduced)
         }
     }
     picture?.let { kind -> page?.let { PictureSheet(kind, it, settings) { picture = null } } }
@@ -213,6 +215,7 @@ private fun LazyListScope.insightsCards(
     page: InsightsPage,
     list: LazyListState,
     arrived: MutableSet<String>,
+    fromForYou: Kept<Boolean>,
     settings: Settings,
     onOpen: (Page) -> Unit,
     onSong: (SongRef) -> Unit,
@@ -226,7 +229,7 @@ private fun LazyListScope.insightsCards(
             when (key) {
                 InsightsCardKind.STORIES -> StoriesRow(page, rowMotion(reduced))
                 InsightsCardKind.EMPTY -> EmptyState(EmptyArt.Icon(R.drawable.ic_bar_chart), stringResource(R.string.stats_empty_title), rowMotion(reduced), text = stringResource(R.string.stats_empty_text))
-                InsightsCardKind.FOR_YOU -> ForYouInsights(rowMotion(reduced))
+                InsightsCardKind.FOR_YOU -> ForYouInsights(rowMotion(reduced), fromForYou)
                 InsightsCardKind.PRIVATE -> Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = rowMotion(reduced).padding(start = ScreenPadding + 8.dp, end = ScreenPadding + 8.dp, top = 20.dp),

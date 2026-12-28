@@ -441,6 +441,12 @@ val LocalContainer = compositionLocalOf<Container?> { null }
  */
 val LocalLayerHeaded = compositionLocalOf { true }
 
+/**
+ * Whether any of the layer around this is drawn: a kept root also while a back swipe takes it or it leaves, a tab's page
+ * ([TabPages]) also while only a part of it shows.
+ */
+val LocalLayerDrawn = compositionLocalOf { true }
+
 /** Where a layer lies: a page or a view [COVERED] by a view, on [TOP], or in a [WINDOW] of its own over them all. */
 enum class LayerPlace { COVERED, TOP, WINDOW }
 

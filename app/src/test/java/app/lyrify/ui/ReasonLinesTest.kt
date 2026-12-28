@@ -28,6 +28,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -37,6 +39,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import app.lyrify.BuildConfig
@@ -91,6 +95,7 @@ import app.lyrify.suggestions.Suggestions
 import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.suggestions.Weights
 import app.lyrify.suggestions.kept
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1167,8 +1172,8 @@ class ReasonLinesTest {
     /** Its row waits for the stats, here until For you's page is long gone. */
     @Test
     fun backFromForYousPageInsightsOverLibraryHasThePagesListHoweverLongItsStatsTake() {
-        var held = CountDownLatch(0)
-        inPlace(StatsGraph, "stats", PlayStats(log, library = { held.await(20, TimeUnit.SECONDS); (LibraryGraph.repository(compose.activity).state.value as? LibraryState.Ready)?.library }))
+        var read = CompletableDeferred(Unit)
+        inPlace(StatsGraph, "stats", PlayStats(log, library = { (LibraryGraph.repository(compose.activity).state.value as? LibraryState.Ready)?.library }, favourites = { read.await(); emptyList() }))
         val nav = rowInItsLayers { ListeningPage(Page.Listening) }
         hear(20, from = now - 3_600_000)
         compose.runOnUiThread {
@@ -1184,18 +1189,22 @@ class ReasonLinesTest {
             settle()
             val pages = madeAt()
             playThrough(20)
-            held = CountDownLatch(1)
+            read = CompletableDeferred()
             way()
             waitFor("For you's page gone") { dated(clock) == 0 }
             settle()
             assertFalse("$name: the stats still read", row())
-            held.countDown()
+            read.complete(Unit)
             waitFor("$name: the row") { row() }
             settle()
             assertEquals("$name: back", pages, madeAt())
-            awayAndBack()
-            waitFor("$name: the next look") { madeAt() == clock }
+            val cards = compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            cards.performScrollToNode(hasText(text(R.string.insights_private)))
+            waitFor("$name: the row off the screen") { !row() }
+            cards.performScrollToIndex(0)
+            waitFor("$name: the row again") { row() }
             settle()
+            assertEquals("$name: the next look, scrolled back to it", clock, madeAt())
         }
     }
 

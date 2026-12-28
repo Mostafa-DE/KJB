@@ -573,8 +573,9 @@ class TabHold(val label: String, val menu: @Composable ColumnScope.(index: Int, 
 
 /**
  * The tabs' pages, one per tab of [state] ([TabPager.keys]), each drawn by [page] for its tab and told whether it is the
- * one shown ([LocalTabCurrent]). They follow the finger left and right unless [swipe] is off (a page selecting songs),
- * and stay composed once the pager has settled in ([keptBeyond]): their lists keep their place and their rows.
+ * one shown ([LocalTabCurrent]) and whether it is drawn ([LocalLayerDrawn]). They follow the finger left and right unless
+ * [swipe] is off (a page selecting songs), and stay composed once the pager has settled in ([keptBeyond]): their lists keep
+ * their place and their rows.
  */
 @Composable
 fun <K : Any> TabPages(state: TabPager<K>, modifier: Modifier = Modifier, swipe: Boolean = true, page: @Composable (K) -> Unit) {
@@ -619,7 +620,8 @@ fun <K : Any> TabPages(state: TabPager<K>, modifier: Modifier = Modifier, swipe:
     ) { at ->
         // The page's tab read there too, never from a list handed down a moment before (a page's content can be the
         // previous composition's for a frame, its index already the new tabs').
-        state.keys.getOrNull(at)?.let { tab -> CompositionLocalProvider(LocalTabCurrent provides (at == state.pager.currentPage), LocalSidewaysRows provides rows) { page(tab) } }
+        val drawn by remember(state, at) { derivedStateOf { abs(state.position - at) < 1f } }
+        state.keys.getOrNull(at)?.let { tab -> CompositionLocalProvider(LocalTabCurrent provides (at == state.pager.currentPage), LocalLayerDrawn provides (LocalLayerDrawn.current && drawn), LocalSidewaysRows provides rows) { page(tab) } }
     }
 }
 

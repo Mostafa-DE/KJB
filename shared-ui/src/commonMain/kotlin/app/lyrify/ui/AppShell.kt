@@ -349,7 +349,7 @@ private fun KeptRoot(root: PageLayer, moves: Transition<PageLayer>, swipe: BackS
                 if (under) drawRect(Color.Black, alpha = backPeek(swipe.progress, swipe.fromLeft, size.width).dim)
             },
     ) {
-        CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides back, LocalLayerHeaded provides headed) { content(root) }
+        CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides back, LocalLayerHeaded provides headed, LocalLayerDrawn provides drawn) { content(root) }
     }
 }
 

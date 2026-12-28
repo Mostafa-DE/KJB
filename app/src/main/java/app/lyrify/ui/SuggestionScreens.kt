@@ -140,25 +140,27 @@ private fun forYouSource(at: Long?): QueueSource = QueueSource(SourceKind.SUGGES
 private const val FOR_YOU_KEY = "for-you"
 
 /** For you's pages drawn now, one on its way off the screen too ([rememberForYou]). Main thread only. */
-private var forYouPages = 0
+internal var forYouPages = 0
+    private set
 
 /**
- * For you; null while it is worked out. Read only while it shows: its layer on its way to the screen or on it, the app on
- * screen. The list on screen is never replaced: as a play ends, a song is held out or the library is read again, songs and
- * lines only leave it. A new one comes at the first look, as this comes on screen, also from under a page, or the app comes
- * back; not as it comes back from For you's own page, which had the list on it, nor as the phone turns. The songs heard
- * since bring none while For you's page is on a tab's stack (but for that [page]'s own opening), nor while For you plays
- * or waits at a song of its own that isn't its queue's end.
+ * For you; null while it is worked out. Read only while its layer is drawn ([LocalLayerDrawn]) and the app is on screen.
+ * The list on screen is never replaced: as a play ends, a song is held out or the library is read again, songs and lines
+ * only leave it. A new one comes at the first look, as this comes on screen, also from under a page, or the app comes back;
+ * not as it comes back from For you's own page, which had the list on it ([fromForYou]: noted before the look, as Insights'
+ * stats may outlast that page), nor as the phone turns. The songs heard since bring none while For you's page is on a
+ * tab's stack (but for that [page]'s own opening), nor while For you plays or waits at a song of its own that isn't its
+ * queue's end.
  */
 @Composable
-private fun rememberForYou(library: Library?, settings: SuggestionSettings?, page: Boolean = false): ForYou? {
+private fun rememberForYou(library: Library?, settings: SuggestionSettings?, page: Boolean = false, fromForYou: Kept<Boolean>? = null): ForYou? {
     val suggestions = rememberSuggestions()
     val context = LocalContext.current
     val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val nav = LocalNavigator.current
     val player = LocalUiGraph.current.player
-    val shown = LocalLayerHeaded.current
+    val shown = LocalLayerDrawn.current
     val songs by rememberUpdatedState(library?.let { Triple(it, settings?.never, settings?.notNow) })
     var opened by rememberSaveable { mutableStateOf(!page) }
     var turned by rememberSaveable { mutableStateOf(false) }
@@ -171,8 +173,9 @@ private fun rememberForYou(library: Library?, settings: SuggestionSettings?, pag
     }
     return produceState<ForYou?>(null, shown) {
         if (!shown) return@produceState
-        var before = turned || (!page && forYouPages > 0)
+        var before = turned || (!page && forYouPages > 0) || fromForYou?.value == true
         turned = false
+        fromForYou?.value = false
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var inSight = before
             before = false
@@ -550,14 +553,15 @@ internal fun SuggestionSettings.hiddenTillNextMix(next: LocalDate, zone: ZoneId)
  * For you on the Insights page, one item of its list right under your time (agreed with lane in1, which calls it), as
  * the Insights mockup draws it: on suggestions' teal ground, four of its covers, the compass mark, how many songs and
  * where they come from, and a teal Play; a tap on the row opens For you. Nothing while there is no mix; the Library
- * card's on/off and Hide are the card's only, so For you stays findable here.
+ * card's on/off and Hide are the card's only, so For you stays findable here. [fromForYou]: Insights came back from
+ * For you's page, true until the row's first look.
  */
 @Composable
-fun ForYouInsights(modifier: Modifier = Modifier) {
+fun ForYouInsights(modifier: Modifier = Modifier, fromForYou: Kept<Boolean>? = null) {
     val nav = LocalNavigator.current
     val ui = rememberLibraryUi() ?: return
     val playback = rememberPlayback()
-    val picks = rememberForYou(ui.library, ui.settings.suggestions) ?: return
+    val picks = rememberForYou(ui.library, ui.settings.suggestions, fromForYou = fromForYou) ?: return
     if (picks.isEmpty()) return
     val refs = picks.map { it.song.ref }
     val source = forYouSource(picks.at)
