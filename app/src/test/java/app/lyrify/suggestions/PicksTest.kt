@@ -376,6 +376,34 @@ class PicksTest {
         assertEquals(10, picks.count { it.bucket == Bucket.FAMILIAR })
     }
 
+    @Test
+    fun `For you draws the same songs as before from the same seed`() {
+        // Each song by its place in the library, as drawn before Autoplay's places came (4.7.1).
+        val drawn = listOf(taste, full).flatMap { of ->
+            Adventure.entries.map { forYou(of, library, startOf(it), emptySet(), Random(7), amman) } +
+                listOf(
+                    forYou(of, library, startOf(Adventure.MIX), emptySet(), Random(11), amman, WEEKLY_SONGS),
+                    // Fewer songs than asked for, so one kind fills in for the others.
+                    forYou(of, library, startOf(Adventure.MIX), songs.drop(25).mapTo(HashSet()) { it.path }, Random(3), amman),
+                )
+        }
+        assertEquals(
+            """
+            22F 13F 40R 3F 31F 21F 14F 56D 2F 23F 10F 51R 0F 24F 12F 32F 1F 54R 20F 30F
+            4F 12F 38D 21F 43R 1F 34F 24F 46D 14F 30F 53R 20F 10F 32F 9D 22F 50R 33F 13F
+            4F 19D 44R 34F 69D 2F 12F 40R 36D 0F 22F 17D 41R 32F 75D 3F 11F 50R 48D 31F
+            24F 51R 30F 6D 22F 11F 33F 9D 20F 44R 34F 3F 14F 50R 32F 26D 0F 12F 31F 28D 2F 54R 13F 23F 1F 55D 10F 40R 4F 21F
+            13F 5D 24F
+            22F 13F 52R 3F 21F 31F 14F 75D 1F 23F 11F 42R 2F 24F 10F 32F 0F 51R 12F 20F
+            22F 14F 5D 30F 41R 20F 1F 13F 62D 23F 3F 40R 32F 24F 11F 9D 33F 51R 21F 4F
+            4F 18D 43R 31F 72D 1F 12F 52R 35D 3F 21F 74D 53R 34F 68D 22F 57F 44R 16D 32F
+            57F 21F 17D 33F 53R 22F 0F 15D 32F 54R 1F 23F 14F 37D 2F 44R 20F 30F 4F 11F 29D 31F 42R 13F 24F 34F 76D 12F 43R 3F
+            13F 6D 24F
+            """.trimIndent(),
+            drawn.joinToString("\n") { picks -> picks.joinToString(" ") { "${songs.indexOf(it.song)}${it.bucket.name.first()}" } },
+        )
+    }
+
     // Autoplay
 
     @Test
