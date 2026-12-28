@@ -358,6 +358,17 @@ class SkipsTest {
     }
 
     @Test
+    fun `the same pause between skips makes them a run for the rests and a search for what leads, or neither`() = runBlocking {
+        for ((apart, together) in listOf(30 * minute + 3_000 to true, 31 * minute to false)) {
+            val plays = (0 until weights.skipDaysOut).flatMap { listOf(TARGET, 4, 6).mapIndexed { i, n -> skip(n, evening + it * day + i * apart) } }
+            val service = service(FakePlayLog((before + plays).sortedBy { it.startedAt }), { plays.last().startedAt + minute })
+            val taste = service.taste()!!
+            val run = listOf(TARGET, 4, 6).map { !taste.songs.getValue(songs[it].path).heldOut }
+            assertEquals("skips ${apart / 1_000} s apart", List(3) { together } to together, run to service.lead()!!.searching)
+        }
+    }
+
+    @Test
     fun `a song KJB put on or a jump carries a run as the user's own skips do`() {
         val others = mapOf("KJB's" to { at: Long -> skip(8, at, by = StartedBy.SUGGESTED) }, "a jump" to { at: Long -> skip(8, at, how = PlayEnd.JUMP) })
         for ((name, other) in others) {
