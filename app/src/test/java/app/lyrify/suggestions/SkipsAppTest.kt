@@ -218,7 +218,7 @@ class SkipsAppTest {
         }
     }
 
-    /** The song at [index] of the queue plays for [seconds], told as the player tells it: every 5 s, and [left] at its end. */
+    /** The song at [index] of the queue plays for [seconds], told every 5 s as the player does, then is [left] or paused: a pause is in the log at once, a song playing only every 15 s. */
     private fun plays(index: Int, seconds: Int, left: Boolean = true) {
         core.change { it.jump(it.currentId!!, index, clock).book }
         val counter = StatsGraph.counter(app)
@@ -226,11 +226,21 @@ class SkipsAppTest {
         val song = queue.current!!.song
         val id = ++playId
         counter.onEvent(PlayEvent.Started(id, song, clock, 200_000, PlayStart(StartedBy.NEXT, SourceKind.PLAYLIST, false, null)))
-        (0..seconds step 5).forEach { counter.onEvent(PlayEvent.Position(id, song, clock + it * 1_000L, it * 1_000L, playing = true)) }
+        (0..seconds step 5).forEach { counter.onEvent(PlayEvent.Position(id, song, clock + it * 1_000L, it * 1_000L, playing = left || it < seconds)) }
         clock += seconds * 1_000L
         if (left) counter.onEvent(PlayEvent.Ended(id, song, clock, seconds * 1_000L, PlayEnd.NEXT))
         playing = if (left) null else song to seconds * 1_000L
-        until("${song.path} in the log") { StatsGraph.log(app).all()!!.any { it.song == song && it.heardMs >= seconds / 15 * 15_000L && (it.end != null) == left } }
+        until("${song.path} in the log") { StatsGraph.log(app).all()!!.any { it.song == song && it.heardMs == seconds * 1_000L && (it.end != null) == left } }
+    }
+
+    /** The song kept goes on from 25 s to 30 s, and is paused there. */
+    private fun goesOn() {
+        val (song, at) = playing!!
+        val counter = StatsGraph.counter(app)
+        counter.onEvent(PlayEvent.Position(playId, song, clock, at, playing = true))
+        clock += 5_000
+        counter.onEvent(PlayEvent.Position(playId, song, clock, 30_000, playing = false))
+        playing = song to 30_000L
     }
 
     /** Three songs Next is pressed on at once: the search. */
@@ -283,9 +293,7 @@ class SkipsAppTest {
         looked()
         settled()
         assertEquals("25 s in, nothing changes", before, waiting)
-        // The same play goes on to 30 s.
-        val counter = StatsGraph.counter(app)
-        counter.onEvent(PlayEvent.Position(playId, found, clock + 5_000, 30_000, playing = true))
+        goesOn()
         until("picked again") { waiting.none { it.suggested != null && it in before } }
         assertEquals(found, queue.current!!.song)
         assertEquals("the user's own song stays, and the new ones come after it", before.last(), waiting.first())
@@ -293,9 +301,11 @@ class SkipsAppTest {
         assertTrue("${genres(waiting)}", genres(waiting.drop(1)).getValue("Genre 1") >= 15)
         // Once a search: the next song kept changes nothing.
         val after = waiting
-        counter.onEvent(PlayEvent.Ended(playId, found, clock + 200_000, 200_000, PlayEnd.FINISHED))
+        val counter = StatsGraph.counter(app)
+        counter.onEvent(PlayEvent.Position(playId, found, clock, 30_000, playing = true))
+        clock += 170_000
+        counter.onEvent(PlayEvent.Ended(playId, found, clock, 200_000, PlayEnd.FINISHED))
         playing = null
-        clock += 200_000
         plays(queue.index + 1, 45, left = false)
         looked(found)
         settled()
@@ -515,7 +525,7 @@ class SkipsAppTest {
         settled()
         val (mixed, own) = waiting.partition { it.suggested != null }
         assertTrue("set-up: suggestions wait", mixed.isNotEmpty())
-        StatsGraph.counter(app).onEvent(PlayEvent.Position(playId, found, clock + 5_000, 30_000, playing = true))
+        goesOn()
         until("picked again") { waiting.none { it in mixed } && waiting.any { it.suggested == Suggested.SMART_SHUFFLE } }
         assertEquals(own, waiting.filter { it.suggested == null })
     }
@@ -588,9 +598,11 @@ class SkipsAppTest {
             core.change { it.play((10..12).map { n -> wideSong(2, n).ref }, at, QueueSource(SourceKind.PLAYLIST, "trip", "Road trip"), clock).book }
             settled()
             val none = queue.items
-            listOf(Adventure.FAMILIAR, Adventure.DISCOVER).forEach(::choose)
-            settled()
-            assertEquals("Autoplay $autoplay", none, queue.items)
+            val come = came {
+                listOf(Adventure.FAMILIAR, Adventure.DISCOVER).forEach(::choose)
+                settled()
+            }
+            assertEquals("Autoplay $autoplay", 0 to none, come to queue.items)
         }
     }
 
