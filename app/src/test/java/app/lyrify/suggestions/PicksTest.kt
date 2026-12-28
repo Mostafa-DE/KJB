@@ -540,6 +540,20 @@ class PicksTest {
         assertEquals(lengths.map { it.first to List(5) { AUTOPLAY_SONGS } }, lengths)
     }
 
+    @Test
+    fun `Autoplay is a whole batch when every song is close and those loved are by two artists only`() {
+        fun by(artist: String, n: Int, id: Long) = (0 until n).map { song("Music/$artist/Song $it.mp3", title = "$artist $it", artist = artist, genre = genres[0], id = id + it) }
+        val loved = by("Halden", 200, 10_000) + by("Kestrel", 200, 11_000)
+        val large = Library.of(loved + (0 until 60).flatMap { a -> by("Plain $a", 4, 12_000L + a * 4) }, Settings())
+        val plays = loved.flatMapIndexed { i, song -> List(8) { play(song, now - (4 + it * 2) * day - i * 240_000L) } }.sortedBy { it.startedAt }
+        val devoted = Taste.of(plays, large, emptyMap(), now, amman)
+        val lead = loved.first()
+        val lengths = Adventure.entries.map { adventure ->
+            adventure to (1..5).map { seed -> autoplay(devoted, large, startOf(adventure), listOf(lead), setOf(lead.path), Random(seed), amman, lead = listOf(lead), close = closeShare(adventure, startOf(adventure))).size }
+        }
+        assertEquals(Adventure.entries.map { it to List(5) { AUTOPLAY_SONGS } }, lengths)
+    }
+
     /** What Autoplay says of each of [songs], none ever played, after [lead]. */
     private fun saidAfter(lead: List<Song>, songs: List<Song>): Map<String, Reason?> {
         val small = Library.of(lead + songs, Settings())

@@ -474,13 +474,13 @@ private fun staleness(songs: List<Song>, taste: Taste, count: Int): Double =
 
 private const val SHORT = 100.0
 
-/** The freshest of [TRIES] arrangements of [count] songs drawn from [pools] by [wanted]; with a [reserve], each kind is drawn deep enough for all of them. */
+/** The freshest of [TRIES] arrangements of [count] songs drawn from [pools] by [wanted]; with a [reserve], each kind is drawn to its end, so no few artists use it up. */
 @Suppress("LongParameterList")
 private fun <K> freshest(pools: Map<K, List<Scored>>, wanted: Map<K, Int>, count: Int, before: List<Song>, startedAlbum: String?, taste: Taste, library: Library, random: Random, reserve: K? = null): List<Scored> {
     var best: List<Scored> = emptyList()
     var bestScore = Double.MAX_VALUE
     repeat(TRIES) {
-        val drawn = pools.mapValues { (kind, pool) -> draw(pool, (if (reserve != null) count else wanted[kind] ?: 0) * 2 + EXTRA, random) }
+        val drawn = pools.mapValues { (kind, pool) -> draw(pool, if (reserve != null) pool.size else (wanted[kind] ?: 0) * 2 + EXTRA, random) }
         val arranged = arrange(drawn, wanted, before, startedAlbum, library, random, reserve)
         val score = staleness(arranged.map { it.song }, taste, count)
         if (score < bestScore) {
