@@ -120,9 +120,9 @@ class WhatsNewTest {
         assertEquals(listOf(TryIt.PLAYER, null, null), own.cards.map { it.tryIt })
         assertEquals(
             listOf(
-                "Skip a few songs, then stay with one: Autoplay and Smart shuffle go on with songs like that one. A song you skip isn't disliked, it just rests for a while.",
+                "Skip a few songs, then stay with one: Autoplay goes on with songs like that one, and Smart shuffle mixes some in. A song you skip isn't disliked, KJB just doesn't suggest it for a while.",
                 "Why this? now tells you what really brought a song up. When nothing stood out, it says so. No playing to the crowd.",
-                "A finished audiobook stays finished. Swipe back right after a flick and the menu closes. Backups got small fixes, so make a new one after this update. Rock on \uD83E\uDD18",
+                "A finished audiobook stays finished. Going back right after a flick now closes a song's menu. Backups got small fixes, so make a new one after this update. Rock on \uD83E\uDD18",
             ),
             own.cards.map { sharedWords(it.text) },
         )
@@ -477,7 +477,7 @@ class WhatsNewTest {
             key(card) {
                 Shell(playing = "Music/Made up/Made-up Wren.mp3") {
                     nav = LocalNavigator.current
-                    WhatsNewSheet(listOf(Release(27, "4.7", listOf(card)))) {}
+                    WhatsNewSheet(listOf(Release(28, "4.7.1", listOf(card)))) {}
                 }
             }
         }
