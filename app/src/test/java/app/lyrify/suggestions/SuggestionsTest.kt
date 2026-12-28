@@ -316,6 +316,16 @@ class SuggestionsTest {
     }
 
     @Test
+    fun `a song played once right after the date its line tells of is no longer said to be unplayed since, however much came later`() = runBlocking {
+        val then = now - 90 * day
+        log.plays += listOf(play(41, then), play(41, then + 1), play(42, then + 2))
+        log.plays.sortBy { it.startedAt }
+        val list = mapOf(41 to then, 42 to then + 2).map { (n, at) -> """{"path":"${songs[n].path}","bucket":"REDISCOVER","why":${Reason.NotSince(at).kept()}}""" }
+        File(folder.root, "for-you.json").writeText("""{"day":"2026-11-22","said":true,"songs":$list}""")
+        assertEquals(listOf(null, Reason.NotSince(then + 2)), suggestions().forYou().map { it.reason })
+    }
+
+    @Test
     fun `a list 4_7_0 made gets its lines once and keeps them, and 4_7_0 opens a list made here`() = runBlocking {
         val file = File(folder.root, "for-you.json")
         file.writeText(oldJson.encodeToString(OldMix("2026-11-22", songs.take(20).map { OldPick(it.path, it.ref.mediaStoreId, Bucket.FAMILIAR) })))
@@ -548,6 +558,19 @@ class SuggestionsTest {
         reasonsFile.writeText("not json")
         assertEquals(batch.map { null }, feeding().says().first)
         assertEquals(AUTOPLAY_SONGS, feeding().feed(auto, Repeat.OFF, autoplay = true).single().songs.size)
+    }
+
+    @Test
+    fun `why a song came into a queue is still known once its file moved, as for the lists`() = runBlocking {
+        val auto = queueOf(1, 2, 3, start = 2).current!!
+        val service = feeding()
+        val batch = service.feed(auto, Repeat.OFF, autoplay = true).single().songs.map { fed -> songs.first { it.ref == fed.second } }
+        val said = batch.map { service.queueReason(auto.id, it.path) }
+        assertTrue(said.toString(), said.any { it != null })
+        fun moved(song: Song) = song("Music/Moved/${song.title}.mp3", title = song.title, artist = song.artist, album = song.album, genre = song.genre, id = song.ref.mediaStoreId, addedAt = 1L)
+        val after = feeding(Library.of(songs.map { if (it in batch) moved(it) else it }, Settings()))
+        assertEquals("before the queue takes the new path", said, batch.map { after.queueReason(auto.id, it.path) })
+        assertEquals(said, batch.map { after.queueReason(auto.id, moved(it).path) })
     }
 
     @Test

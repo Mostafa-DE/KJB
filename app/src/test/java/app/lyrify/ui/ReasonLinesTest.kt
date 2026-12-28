@@ -48,10 +48,13 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlayCounter
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEnded
+import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayStart
 import app.lyrify.stats.StartedBy
+import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.MoodGraph
 import app.lyrify.suggestions.MoodKeeper
 import app.lyrify.suggestions.MoodNow
@@ -63,6 +66,7 @@ import app.lyrify.suggestions.SimilarArtistSource
 import app.lyrify.suggestions.Suggestions
 import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.suggestions.Weights
+import app.lyrify.suggestions.kept
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -109,14 +113,19 @@ class ReasonLinesTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val now = System.currentTimeMillis()
 
+    /** The suggestions' clock. */
+    @Volatile
+    private var clock = now
+
     private val log = FakePlayLog()
+    private val source = FakeLibrarySource()
 
     /** Said, and not: two rows alike but for their line. */
-    private val said = made("Copper Sky", artist = "Kestrel", genre = "Indie folk")
+    private val said = made("Copper Sky", artist = "Kestrel", genre = "Indie folk", id = 7)
     private val quiet = made("Paper Moss", artist = "Halden", genre = "Indie folk")
     private val seed = made("Harbour Glass", artist = "Mira Solen", genre = "Indie folk")
 
-    private fun made(title: String, artist: String, genre: String?): Song = song("Music/KJB test/Made up/$title.mp3", title = title, artist = artist, genre = genre)
+    private fun made(title: String, artist: String, genre: String?, id: Long? = null, folder: String = "Made up"): Song = song("Music/KJB test/$folder/$title.mp3", title = title, artist = artist, genre = genre, id = id)
 
     private val putBack = ArrayList<() -> Unit>()
 
@@ -142,10 +151,12 @@ class ReasonLinesTest {
         val app = compose.activity.application
         val made = Suggestions(
             log, { (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library }, { mapOf(quiet.ref to 0L) }, Lyrify.settings(compose.activity),
-            forYouFile = File(folder.root, "for-you.json"), clock = { now }, similar = alike, weeklyFile = File(folder.root, "weekly-mix.json"), queueReasonsFile = File(folder.root, "queue-reasons.json"),
+            forYouFile = File(folder.root, "for-you.json"), clock = { clock }, similar = alike, weeklyFile = File(folder.root, "weekly-mix.json"), queueReasonsFile = File(folder.root, "queue-reasons.json"),
         )
         inPlace(SuggestionsGraph, "suggestions", made)
-        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(seed, said, quiet))), flowOf(Settings()), scope))
+        inPlace(StatsGraph, "counter", PlayCounter(log, MutableStateFlow(50), scope))
+        source.result = SongsRead.Songs(listOf(seed, said, quiet))
+        val library = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
         putBack += { LibraryGraph.putRepository(library) }
         inPlace(PlayerGraph, "connection", null)
         waitFor("the library read") { LibraryGraph.repository(compose.activity).state.value is LibraryState.Ready }
@@ -170,6 +181,28 @@ class ReasonLinesTest {
         shadowOf(Looper.getMainLooper()).idle()
         met()
     }
+
+    private fun <T> assertSoon(what: String, expected: T, now: () -> T) {
+        val end = System.nanoTime() + 10_000_000_000
+        while (now() != expected && System.nanoTime() < end) {
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.waitForIdle()
+        }
+        assertEquals(what, expected, now())
+    }
+
+    /** [song] heard whole from now on, through the app's play counter. */
+    private fun playThrough(song: Song) {
+        val counter = StatsGraph.counter(compose.activity)
+        counter.onEvent(PlayEvent.Started(1, song.ref, clock, song.durationMs, PlayStart(StartedBy.PICKED, SourceKind.SUGGESTIONS, false, null)))
+        counter.onEvent(PlayEvent.Position(1, song.ref, clock, 0, playing = true))
+        clock += song.durationMs
+        counter.onEvent(PlayEvent.Ended(1, song.ref, clock, song.durationMs, PlayEnd.FINISHED))
+    }
+
+    /** The two songs' titles from the top. */
+    private fun rows(): List<String> = listOf(said, quiet).mapNotNull { song -> compose.onAllNodes(row(song)).fetchSemanticsNodes().firstOrNull()?.let { song.title to it.boundsInRoot.top } }.sortedBy { it.second }.map { it.first }
 
     private fun showReasons(on: Boolean) {
         runBlocking { Lyrify.settings(compose.activity).update { it.copy(suggestions = it.suggestions.copy(showReasons = on)) } }
@@ -247,6 +280,48 @@ class ReasonLinesTest {
         page(Page.ForYou)
         waitFor("the page") { heard(quiet) != null }
         assertSheetSaysNothingStoodOut()
+    }
+
+    @Test
+    fun aSongPlayedThroughWhileForYouIsOpenLosesItsUntrueLineInItsRowAndItsSheet() {
+        val file = File(folder.root, "for-you.json")
+        file.writeText(file.readText().replace(""""${quiet.path}","bucket":"DISCOVER"""", """"${quiet.path}","bucket":"REDISCOVER","why":${Reason.NotSince(now - 20 * DAY).kept()}"""))
+        val kept = file.readText()
+        page(Page.ForYou)
+        waitFor("the lines") { heard(quiet)?.contains(", Not played since ") == true && heard(said) != null }
+        val (quietBefore, saidBefore, order) = Triple(heard(quiet)!!, heard(said), rows())
+
+        playThrough(quiet)
+
+        assertSoon("its row", quietBefore.substringBefore(", Not played since ")) { heard(quiet) }
+        assertEquals("the other row", saidBefore, heard(said))
+        assertEquals(order, rows())
+        assertEquals("the list", kept, file.readText())
+        assertSheetSaysNothingStoodOut()
+    }
+
+    @Test
+    fun forYouOpenPastMidnightKeepsItsSongsAsOnePlaysAndOnlyItsLineChanges() {
+        val file = File(folder.root, "for-you.json")
+        val kept = file.readText()
+        var open by mutableStateOf(true)
+        compose.setContent { Shell { if (open) SuggestionPage(Page.ForYou) } }
+        waitFor("the line") { heard(said)?.endsWith(", $newFrom") == true && heard(quiet) != null }
+        val (before, order) = heard(said)!! to rows()
+        clock += DAY
+
+        playThrough(said)
+
+        val moreFrom = text(R.string.suggest_reason_more_from, "Kestrel")
+        assertSoon("its row", before.removeSuffix(newFrom) + moreFrom) { heard(said) }
+        assertEquals(order, rows())
+        assertEquals("the list", kept, file.readText())
+        assertSheetSays(moreFrom)
+
+        open = false
+        compose.waitForIdle()
+        open = true
+        waitFor("the new day's list, once opened again") { file.readText().startsWith("""{"day":"${Instant.ofEpochMilli(clock).atZone(ZoneId.systemDefault()).toLocalDate()}"""") }
     }
 
     @Test
@@ -436,6 +511,25 @@ class ReasonLinesTest {
         upNext(Suggested.AUTOPLAY)
         assertLines(follows)
         assertSheetSays(follows, "queue_song_more")
+    }
+
+    /** The library is read first, then the queue takes the file's new path (PlayerCore.followLibrary). */
+    @Test
+    fun aSongWhoseFileMovesWhileItWaitsInUpNextKeepsItsLine() {
+        val file = File(folder.root, "queue-reasons.json")
+        file.writeText(file.readText().replace(""""path":"${said.path}"""", """"path":"${said.path}","id":7"""))
+        upNext(Suggested.AUTOPLAY)
+        waitFor("the line") { heard(said)?.endsWith(", $follows") == true }
+        val moved = made(said.title, said.artist!!, said.genre, id = 7, folder = "Moved")
+        source.result = SongsRead.Songs(listOf(seed, moved, quiet))
+        source.stampNow = "v1:2"
+        source.signals.tryEmit(Unit)
+        waitFor("the library read again") { (LibraryGraph.repository(compose.activity).state.value as? LibraryState.Ready)?.library?.resolver?.find(said.ref)?.path == moved.path }
+        compose.runOnUiThread { PlayerGraph.core(compose.activity).upkeep { book -> book.refresh { if (it.path == said.path) moved.ref else it } } }
+        compose.waitForIdle()
+
+        why(said, "queue_song_more")
+        assertSoon("its row and its Why this?", 2) { nodes(follows).fetchSemanticsNodes().size }
     }
 
     @Test

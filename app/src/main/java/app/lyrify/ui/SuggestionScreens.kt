@@ -131,12 +131,21 @@ private fun forYouSource(): QueueSource = QueueSource(SourceKind.SUGGESTIONS, FO
 
 private const val FOR_YOU_KEY = "for-you"
 
-/** Today's For you; null while it is worked out. */
+/**
+ * Today's For you; null while it is worked out. Read again on each play logged, for its songs' lines only: a new day's list
+ * is made as this comes on screen, or as the library, the songs held out or the mix change.
+ */
 @Composable
 private fun rememberForYou(library: Library?, settings: SuggestionSettings?): List<Pick>? {
     val suggestions = rememberSuggestions()
+    val context = LocalContext.current
     return produceState<List<Pick>?>(null, library, settings?.never, settings?.notNow, settings?.adventure) {
-        if (library != null) value = suggestions.forYou()
+        if (library == null) return@produceState
+        var stays = false
+        StatsGraph.counter(context).written.collect {
+            value = suggestions.forYou(stays)
+            stays = true
+        }
     }.value
 }
 

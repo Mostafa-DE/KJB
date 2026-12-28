@@ -250,9 +250,9 @@ class Suggestions(
     /**
      * Today's For you: worked out once a day (the phone's day) and kept, so it stays the same all day whatever is played;
      * songs held out since leave it at once. Each song with the reason it came for when the list was made, while that is
-     * true ([asOf]).
+     * true ([stillTrue]). [stays]: the list read last, also once its day is over.
      */
-    suspend fun forYou(): List<Pick> = withContext(compute) {
+    suspend fun forYou(stays: Boolean = false): List<Pick> = withContext(compute) {
         lock.withLock {
             val (library, taste) = current() ?: return@withLock emptyList()
             val zone = zone()
@@ -260,7 +260,7 @@ class Suggestions(
             val settings = held()
             val held = settings.heldPaths(now, library)
             val day = dayOf(now, zone).date.toString()
-            val mix = today?.takeIf { it.day == day } ?: loadMix(forYouFile, day, library, taste, zone) ?: run {
+            val mix = today?.takeIf { stays || it.day == day } ?: loadMix(forYouFile, day, library, taste, zone) ?: run {
                 val picks = forYou(taste, library, mixOf(settings.adventure, taste.outcomes), taste.recentPaths + held, random, zone)
                 KeptMix(day, picks.map(::stored), said = true).also { save(forYouFile, KeptMix.serializer(), it) }
             }
@@ -339,7 +339,7 @@ class Suggestions(
         val mine = taste.songs[path]
         val going = plays.lastOrNull()?.takeIf { it.end == null }
         return reasonIn(kept)?.asOf(mine, zone()) { at ->
-            mine?.lastPlayedAt != at && plays.any { it.startedAt > at && it !== going && !earlySkip(it) && library.resolver.find(it.song)?.path == path }
+            mine?.lastPlayedAt != at && plays.asReversed().asSequence().takeWhile { it.startedAt > at }.any { it !== going && !earlySkip(it) && library.resolver.find(it.song)?.path == path }
         }
     }
 
@@ -388,7 +388,7 @@ class Suggestions(
         val before = queueReasons()
         val paths = picks.mapTo(HashSet()) { it.song.ref.path }
         val others = before.queues.firstOrNull { it.id == queueId }?.songs.orEmpty().filter { it.path !in paths }
-        val songs = (others + picks.mapNotNull { pick -> pick.reason?.let { QueueReason(pick.song.ref.path, it.kept()) } }).takeLast(REASONS_KEPT)
+        val songs = (others + picks.mapNotNull { pick -> pick.reason?.let { QueueReason(pick.song.ref.path, pick.song.ref.mediaStoreId, it.kept()) } }).takeLast(REASONS_KEPT)
         val after = KeptReasons((before.queues.filter { it.id != queueId } + QueueReasons(queueId, songs)).filter { it.songs.isNotEmpty() }.takeLast(QUEUES_KEPT))
         if (after == before) return@withLock
         queueReasons = after
@@ -400,9 +400,10 @@ class Suggestions(
     /** Why a suggestion put the song at [path] into queue [queueId]; null when nothing stood out, or it is no longer known. */
     suspend fun queueReason(queueId: String, path: String): Reason? = withContext(compute) {
         lock.withLock {
-            val kept = queueReasons().queues.firstOrNull { it.id == queueId }?.songs?.firstOrNull { it.path == path }?.why ?: return@withLock null
-            val (library, taste) = current() ?: return@withLock reasonIn(kept)
-            stillTrue(kept, path, library, taste)
+            val songs = queueReasons().queues.firstOrNull { it.id == queueId }?.songs ?: return@withLock null
+            val (library, taste) = current() ?: return@withLock reasonIn(songs.firstOrNull { it.path == path }?.why)
+            // The latest: a song that moved and came again is there under both its paths.
+            stillTrue(songs.lastOrNull { it.path == path || library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why, path, library, taste)
         }
     }
 
@@ -567,8 +568,9 @@ class Suggestions(
     @Serializable
     private data class QueueReasons(val id: String, val songs: List<QueueReason>)
 
+    /** [id]: the song's id hint, by which it is found once its file moved. */
     @Serializable
-    private data class QueueReason(val path: String, val why: JsonElement)
+    private data class QueueReason(val path: String, val id: Long? = null, val why: JsonElement)
 
     private companion object {
         /** The play log is read whole this often; in between only from [REREAD_MS] before the latest play. */
