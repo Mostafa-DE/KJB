@@ -231,6 +231,7 @@ class SuggestionsTest {
         val service = suggestions()
         val first = service.forYou()
         val other = other(first)
+        var seen = first
         for (what in listOf<Pair<String, () -> Unit>>(
             "20 songs" to { hear(25) { other } },
             "another mix" to { settings.now.value = Settings(suggestions = SuggestionSettings(adventure = Adventure.DISCOVER)) },
@@ -238,11 +239,58 @@ class SuggestionsTest {
             "midnight" to { now += day },
         )) {
             what.second()
-            val seen = service.forYou(inSight = true)
+            seen = service.stillForYou(seen)
+            assertEquals("${what.first}, the newest too", seen, service.forYou(newest = true))
             assertEquals(what.first, first.at to first.day, seen.at to seen.day)
             assertEquals(what.first, first.paths() - settings.now.value.suggestions.notNow.map { it.song.path }.toSet(), seen.paths())
         }
         assertEquals("the next look", now, service.forYou().at)
+    }
+
+    @Test
+    fun `a For you in sight stays its own list whatever others are made, and asking for it makes and changes nothing`() = runBlocking {
+        val file = File(folder.root, "for-you.json")
+        var here: Library? = library
+        val service = Suggestions(log, { here }, { emptyMap() }, settings, file, clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(7))
+        val first = service.forYou()
+        val other = other(first)
+        hear(20) { other }
+        val second = service.forYou()
+        assertNotEquals(first.at, second.at)
+        val kept = file.readText()
+        assertEquals("another made since", first, service.stillForYou(first))
+        assertTrue(service.notNow(first[0].song.ref))
+        val less = service.stillForYou(first)
+        assertEquals("a Not now", first.paths().drop(1), less.paths())
+        assertTrue(service.allow(first[0].song.ref))
+        assertEquals("allowed again", first, service.stillForYou(less))
+        assertEquals("the newest is as it was", second.at to kept, service.forYou(newest = true).at to file.readText())
+
+        repeat(4) {
+            hear(20) { other }
+            service.forYou()
+        }
+        assertFalse("no longer kept", """"at":${first.at}""" in file.readText())
+        assertTrue(service.notNow(first[1].song.ref))
+        assertEquals("no longer kept", first.at to first.paths() - first[1].song.path, service.stillForYou(first).let { it.at to it.paths() })
+        here = null
+        assertEquals("the library not there", first, service.stillForYou(first))
+    }
+
+    @Test
+    fun `a list of 4_7_0 in sight stays past midnight when another is made, less the songs held out`() = runBlocking {
+        File(folder.root, "for-you.json").writeText(oldJson.encodeToString(OldMix("2026-11-22", songs.take(20).map { OldPick(it.path, it.ref.mediaStoreId, Bucket.FAMILIAR) })))
+        val service = suggestions()
+        val old = service.forYou()
+        assertNull(old.at)
+        now += day
+        assertEquals("the new day's", now, service.forYou().at)
+        assertEquals(old, service.stillForYou(old))
+        assertTrue(service.notNow(songs[0].ref))
+        val less = service.stillForYou(old)
+        assertEquals(null to songs.subList(1, 20), less.at to less.map { it.song })
+        assertTrue(service.allow(songs[0].ref))
+        assertEquals("allowed again", old, service.stillForYou(less))
     }
 
     @Test

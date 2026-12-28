@@ -145,10 +145,11 @@ internal var forYouPages = 0
 
 /**
  * For you; null while it is worked out. Read only while its layer is drawn ([LocalLayerDrawn]) and the app is on screen.
- * The list on screen is never replaced: as a play ends, a song is held out or the library is read again, songs and lines
- * only leave it. A new one comes at the first look, as this comes on screen, also from under a page, or the app comes back;
- * not as it comes back from For you's own page, which had the list on it ([fromForYou]: noted before the look, as Insights'
- * stats may outlast that page), nor as the phone turns. The songs heard since bring none while For you's page is on a
+ * The list on screen is never replaced: from its first look on, this keeps to the list it shows, also when another For you
+ * drawn beside it (under a back swipe) made a newer one. As a play ends, a song is held out or the library is read again,
+ * songs and lines only leave it. A new one comes at the first look, as this comes on screen, also from under a page, or the
+ * app comes back; but the newest there is as it comes back from For you's own page, which had the list on it ([fromForYou]:
+ * noted before the look, as Insights' stats may outlast that page), and as the phone turns. The songs heard since bring none while For you's page is on a
  * tab's stack (but for that [page]'s own opening), nor while For you plays or waits at a song of its own that isn't its
  * queue's end.
  */
@@ -177,16 +178,19 @@ private fun rememberForYou(library: Library?, settings: SuggestionSettings?, pag
         turned = false
         fromForYou?.value = false
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var inSight = before
+            val newest = before
             before = false
+            var list: ForYou? = null
             merge(StatsGraph.counter(context).closed, snapshotFlow { songs }).collect {
                 if (songs == null) return@collect
                 val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
                 val plays = player.ui.value?.run {
                     queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
                 }
-                value = suggestions.forYou(stays = open || plays == true, inSight = inSight)
-                inSight = true
+                val now = list?.let { suggestions.stillForYou(it) } ?: suggestions.forYou(stays = open || plays == true, newest = newest)
+                value = now
+                // Without a day nothing could be read, so there is no list to keep to yet.
+                list = now.takeIf { it.day != null }
                 opened = true
             }
         }

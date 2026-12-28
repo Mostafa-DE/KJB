@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -41,6 +42,7 @@ import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import app.lyrify.BuildConfig
@@ -53,12 +55,14 @@ import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibrarySource
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.lyrics.Removal
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -68,9 +72,11 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.Transport
 import app.lyrify.settings.Adventure
+import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.LoggedPlay
@@ -130,6 +136,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
+import kotlin.random.Random
 import kotlinx.datetime.toKotlinDayOfWeek
 
 /**
@@ -167,6 +174,9 @@ class ReasonLinesTest {
     /** Run once the log was read whole, before the suggestions have it. */
     @Volatile
     private var onceRead: () -> Unit = {}
+
+    /** The app's Suggestions as a start of KJB makes them, over what is kept in [folder]. */
+    private lateinit var suggestionsAtAStart: () -> Suggestions
 
     private val log = FakePlayLog()
     private val source = FakeLibrarySource()
@@ -207,11 +217,14 @@ class ReasonLinesTest {
         val plays = object : PlayLogStore by log {
             override suspend fun all() = log.all().also { onceRead() }
         }
-        val made = Suggestions(
-            plays, { reads.incrementAndGet(); onRead(); (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library }, { mapOf(quiet.ref to 0L) }, Lyrify.settings(compose.activity),
-            forYouFile = File(folder.root, "for-you.json"), clock = { clock }, similar = alike, weeklyFile = File(folder.root, "weekly-mix.json"), queueReasonsFile = File(folder.root, "queue-reasons.json"),
-        )
-        inPlace(SuggestionsGraph, "suggestions", made)
+        val settings = Lyrify.settings(compose.activity)
+        suggestionsAtAStart = {
+            Suggestions(
+                plays, { reads.incrementAndGet(); onRead(); (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library }, { mapOf(quiet.ref to 0L) }, settings,
+                forYouFile = File(folder.root, "for-you.json"), clock = { clock }, similar = alike, weeklyFile = File(folder.root, "weekly-mix.json"), queueReasonsFile = File(folder.root, "queue-reasons.json"),
+            )
+        }
+        inPlace(SuggestionsGraph, "suggestions", suggestionsAtAStart())
         inPlace(StatsGraph, "counter", PlayCounter(log, MutableStateFlow(50), scope))
         source.result = SongsRead.Songs(listOf(seed, said, quiet))
         val library = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
@@ -855,13 +868,17 @@ class ReasonLinesTest {
 
     /** [songs] songs heard whole one after the other, through the app's play counter. */
     private fun playThrough(songs: Int) {
+        playToTheEnd(songs)
+        settle()
+    }
+
+    private fun playToTheEnd(songs: Int) {
         val all = log.plays.size + songs
         repeat(songs) {
             play(seed, seed.durationMs)
             end(seed, seed.durationMs, PlayEnd.FINISHED)
         }
         waitFor("the plays logged") { log.plays.size == all && log.plays.last().end != null }
-        settle()
     }
 
     /** Library's card (it stays there behind the other tabs) and Insights' row. */
@@ -997,11 +1014,15 @@ class ReasonLinesTest {
     }
 
     private fun halfASwipe() {
+        swipeHalfway()
+        settle()
+    }
+
+    private fun swipeHalfway() {
         compose.runOnUiThread {
             compose.activity.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
             compose.activity.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
         }
-        settle()
     }
 
     /** The ways back from For you's page, all of them one to the person. */
@@ -1076,6 +1097,19 @@ class ReasonLinesTest {
         assertEquals("the library being read", now - 7_200_000, madeAt())
         read.countDown()
         waitFor("the first look") { madeAt() == now }
+    }
+
+    @Test
+    fun aLookWhileThePlaysCouldNotBeReadHasNoListAndTheOneAfterHas() {
+        forYouOfTwoHoursAgo(since = 0)
+        inPlace(SuggestionsGraph, "suggestions", suggestionsAtAStart())
+        log.failing = true
+        compose.setContent { Shell { ForYouInsights() } }
+        settle()
+        compose.onAllNodes(hasContentDescription(playForYou)).assertCountEquals(0)
+        log.failing = false
+        playThrough(1)
+        assertTrue("its list once a play ended", rowsSongs(20))
     }
 
     @Test
@@ -1304,6 +1338,228 @@ class ReasonLinesTest {
         assertEquals("the next look", clock, madeAt())
     }
 
+    // Under a back swipe two roots are drawn, here each with a For you: Library's card, and Insights' row.
+
+    @Test
+    fun aBackSwipeFromInsightsOverLibraryGivenUpLeavesTheRowItsListWhateverComesAfter() = assertASwipeGivenUpLeavesEachItsList(playForYouRow) { toInsights { goTo = Page.Listening } }
+
+    @Test
+    fun aBackSwipeFromInsightsBackFromForYousPageGivenUpLeavesTheRowThePagesList() = assertASwipeGivenUpLeavesEachItsList(playForYouRow) {
+        toInsights { goTo = Page.Listening }
+        goTo = Page.ForYou
+        waitFor("the page") { dated(clock) == 1 }
+        settle()
+        comeBack(::back)
+    }
+
+    @Test
+    fun aBackSwipeFromTheBarsInsightsToLibraryGivenUpLeavesTheRowItsListWhateverComesAfter() = assertASwipeGivenUpLeavesEachItsList(playForYouRow) { toInsights { tabTo = DockTab.INSIGHTS } }
+
+    @Test
+    fun aBackSwipeFromLibraryToInsightsGivenUpLeavesTheCardItsListWhateverComesAfter() = assertASwipeGivenUpLeavesEachItsList(::playTheCard) {
+        toInsights { tabTo = DockTab.INSIGHTS }
+        tabTo = DockTab.LIBRARY
+        waitFor("Library") { compose.onAllNodes(tile).fetchSemanticsNodes().size == 1 }
+        settle()
+    }
+
+    /** Insights reads its page from the plays, so its row is there once that is done. */
+    private fun toInsights(go: () -> Unit) {
+        go()
+        waitFor("Insights' row") { compose.onAllNodes(hasContentDescription(playForYou)).fetchSemanticsNodes().size == 1 }
+        settle()
+    }
+
+    private val playForYouRow = {
+        compose.onNodeWithContentDescription(playForYou).performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("Insights' list plays") { PlayerGraph.core(compose.activity).book.value.current?.source?.kind == SourceKind.SUGGESTIONS }
+    }
+
+    /** There by [go], 20 songs, the swipe given up, which made the other root a new list; then all that asks again, and [play]. */
+    private fun assertASwipeGivenUpLeavesEachItsList(play: () -> Unit, go: () -> Unit) {
+        insightsInTheShell()
+        cardInItsShell()
+        go()
+        val shown = listed()
+        playThrough(20)
+        swipe(givenUp = true)
+        assertEquals("the other root's first look", clock, madeAt())
+        playThrough(1)
+        hold(said)
+        libraryNow(listOf(seed, said, quiet) + more.drop(1))
+        play()
+        assertEquals("for-you ${now - 7_200_000}" to shown - said.path - more[0].path, queue())
+    }
+
+    /** Insights on the shell's bar and, over it, the made-up plays: 5 more this month, so that its page has cards. */
+    private fun insightsInTheShell() {
+        insightsOnBar = true
+        // The stats read it off the main thread, where the activity can't be asked for.
+        val app = compose.activity.application
+        inPlace(StatsGraph, "stats", PlayStats(log, library = { (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library }))
+        hear(5, from = now - 3 * 3_600_000)
+    }
+
+    // Whatever is done, in any order: a For you that stayed on screen from one step to the next has the list it had, or that
+    // list less some songs. The seeds are taken for steps that draw two lists at once and then change one.
+
+    @Test
+    fun aForYouThatStaysOnScreenKeepsItsListThroughSeed267() = assertEachListStaysThroughTheStepsOf(seed = 267)
+
+    @Test
+    fun aForYouThatStaysOnScreenKeepsItsListThroughSeed25() = assertEachListStaysThroughTheStepsOf(seed = 25)
+
+    @Test
+    fun aForYouThatStaysOnScreenKeepsItsListThroughSeed1() = assertEachListStaysThroughTheStepsOf(seed = 1)
+
+    @Test
+    fun aForYouThatStaysOnScreenKeepsItsListThroughSeed329() = assertEachListStaysThroughTheStepsOf(seed = 329)
+
+    @Test
+    fun aForYouThatStaysOnScreenKeepsItsListThroughSeed399() = assertEachListStaysThroughTheStepsOf(seed = 399)
+
+    private fun assertEachListStaysThroughTheStepsOf(seed: Int) {
+        insightsInTheShell()
+        cardInItsShell()
+        val begun = System.nanoTime()
+        val walked = ArrayList<String>()
+        val replaced = try {
+            walk(Random(seed), walked) { System.nanoTime() < begun + 10_000_000_000 }
+        } catch (e: Throwable) {
+            throw AssertionError("seed $seed, after $walked: ${e.message}", e)
+        }
+        println("For you on screen: seed $seed, ${walked.size} steps in ${(System.nanoTime() - begun) / 1_000_000} ms")
+        assertNull("a list on screen replaced, seed $seed, after $walked", replaced)
+    }
+
+    /** Up to [WALK] steps by [random], put down in [steps], while [goesOn]: what a list on screen was replaced by; null for nothing. */
+    private fun walk(random: Random, steps: MutableList<String>, goesOn: () -> Boolean): String? {
+        var at = NavState.start(DockTab.LIBRARY)
+        var swiping = false
+        var songs = true
+        var seen = listsShown()
+        while (steps.size < WALK && goesOn()) {
+            clock += 60_000
+            val top = at.pages.lastOrNull()
+            val step = listOf(
+                6 to "a song ends", 4 to "20 songs", 1 to "midnight", 2 to "another mix", 2 to "a song held out", 1 to "the phone turned",
+            ).plus(
+                if (swiping) {
+                    listOf(2 to "the swipe given up", 1 to "the swipe let go")
+                } else {
+                    listOf(
+                        (if (at.back() != null) 8 else 0) to "a swipe begun", (if (at.back() != null) 2 else 0) to "Back", 3 to "the bar",
+                        (if (at.tab != DockTab.INSIGHTS && top != Page.Listening) 5 else 0) to "Insights opened", (if (top != Page.ForYou) 3 else 0) to "For you's page opened",
+                        (if (top != album) 1 else 0) to "an album opened", 1 to "KJB left and opened again", (if (at.tab == DockTab.LIBRARY && top == null) 1 else 0) to "another of Library's tabs",
+                    )
+                },
+            ).flatMap { (share, what) -> List(share) { what } }.random(random)
+            steps += step
+            fun open(page: Page) {
+                goTo = page
+                at = at.open(page)
+            }
+            when (step) {
+                "a song ends" -> playToTheEnd(1)
+                "20 songs" -> {
+                    clock += 7_200_000
+                    hear(20, from = clock - 3_600_000)
+                }
+                "midnight" -> clock += DAY
+                "another mix" -> random.nextInt(2).let { other -> change { it.copy(adventure = (Adventure.entries - it.adventure)[other]) } }
+                "a song held out" -> random.nextInt(20).let { n -> hold(seen.values.firstOrNull()?.songs?.let { it.getOrNull(n % it.size.coerceAtLeast(1)) } ?: more[n].path) }
+                "the phone turned" -> {
+                    swiping = false
+                    turn()
+                }
+                "a swipe begun" -> {
+                    swiping = true
+                    swipeHalfway()
+                }
+                "the swipe given up" -> {
+                    swiping = false
+                    compose.runOnUiThread { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+                }
+                "the swipe let go", "Back" -> {
+                    swiping = false
+                    back()
+                    at = at.back()!!
+                }
+                "the bar" -> {
+                    val to = (listOf(DockTab.LIBRARY, DockTab.INSIGHTS, DockTab.PLAYLISTS) - at.tab)[random.nextInt(2)]
+                    tabTo = to
+                    at = at.select(to)
+                    if (to == DockTab.LIBRARY && at.pages.isEmpty()) songs = true
+                }
+                "Insights opened" -> open(Page.Listening)
+                "For you's page opened" -> open(Page.ForYou)
+                "an album opened" -> open(album)
+                "KJB left and opened again" -> awayAndBack()
+                "another of Library's tabs" -> {
+                    songs = !songs
+                    compose.onNodeWithText(sharedWords(if (songs) "library_tab_songs" else "library_tab_albums")).performSemanticsAction(SemanticsActions.OnClick)
+                }
+            }
+            rest()
+            if (!swiping && (at.pages.lastOrNull() == Page.Listening || at.tab == DockTab.INSIGHTS && at.pages.isEmpty())) {
+                waitFor("Insights' row") { compose.onAllNodes(hasContentDescription(playForYou)).fetchSemanticsNodes().isNotEmpty() }
+                rest()
+            }
+            val before = seen
+            seen = listsShown()
+            for ((node, list) in seen) {
+                // A turned phone has everything drawn anew, by the list there was or the newest.
+                val had = when (step) {
+                    "KJB left and opened again" -> null
+                    "the phone turned" -> before.values.firstOrNull { it.reader == list.reader && list.key != "for-you ${madeAt()}" }
+                    else -> before[node]
+                } ?: continue
+                if (list.key != had.key || list.songs != had.songs.filter { it in list.songs }) return "${list.reader} had ${had.key} ${had.songs}, now ${list.key} ${list.songs}"
+            }
+        }
+        return null
+    }
+
+    private val album = Page.Album("made-up")
+
+    /** A For you on screen: the words of what plays it, and the queue's key and songs its Play starts. */
+    private data class Listed(val reader: String, val key: String, val songs: List<String>)
+
+    /** Each For you on screen, if only in part, by the node of its Play, which is pressed to say what it would play ([asked]). */
+    private fun listsShown(): Map<Int, Listed> {
+        val plays = compose.onAllNodes(tile or hasContentDescription(playForYou) or hasContentDescription(sharedWords("lib_play"))).fetchSemanticsNodes().filter { !it.boundsInRoot.isEmpty }
+        val lists = LinkedHashMap<Int, Listed>()
+        compose.runOnUiThread {
+            for (node in plays) {
+                val asks = ArrayList<Pair<String, List<String>>>()
+                asked = asks
+                val ofTheCard = node.config.getOrNull(SemanticsActions.CustomActions)?.firstOrNull { it.label == playForYou }
+                if (ofTheCard != null) ofTheCard.action() else node.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+                asked = null
+                asks.firstOrNull { (key) -> key.startsWith("for-you") }?.let { (key, songs) -> lists[node.id] = Listed(node.config[SemanticsProperties.ContentDescription].first(), key, songs) }
+            }
+        }
+        return lists
+    }
+
+    /** Until every look at For you asked for is over and on screen: an ask made after them is answered after them. */
+    private fun rest() {
+        val suggestions = SuggestionsGraph.suggestions(compose.activity)
+        var quiet = 0
+        repeat(200) {
+            if (quiet == 3) return
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.waitForIdle()
+            val asks = reads.get()
+            done { suggestions.keptReason(weekly = false, path = "", at = 0) }
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.waitForIdle()
+            quiet = if (reads.get() == asks + 1) quiet + 1 else 0
+        }
+        error("For you is looked at without end")
+    }
+
     @Test
     fun behindLibrarysOtherTabsTheCardIsNotReadAndItsLookWaitsForSongs() {
         cardInItsShell()
@@ -1338,6 +1594,32 @@ class ReasonLinesTest {
         settle()
         compose.onNodeWithText(sharedWords("library_tab_songs")).assertIsSelected()
         assertEquals("never off the screen", now - 7_200_000, madeAt())
+    }
+
+    /** A finger that ends on half a pixel can leave the pages at rest a pixel before the next tab, all of Songs off the screen. */
+    @Test
+    fun songsAPixelFromTheScreenIsBehindTheNextTabAndComingBackIsAFirstLook() {
+        cardInItsShell()
+        val pages = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.PageRight) and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+        val songs = compose.onNodeWithText(sharedWords("library_tab_songs"))
+        val rests = (0 until 60).any { n ->
+            songs.performClick()
+            compose.waitForIdle()
+            pages.performTouchInput {
+                down(Offset(1_000f, height * 0.7f))
+                repeat(12) { moveBy(Offset(-40f - (n + it) % 13, 0f)) }
+                moveBy(Offset(-40.5f, 0f))
+                up()
+            }
+            compose.waitForIdle()
+            pages.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].value().let { it > 0.99f && it < 1f }
+        }
+        assertTrue("at rest a pixel before the next tab", rests)
+        playThrough(20)
+        assertEquals("behind it", now - 7_200_000, madeAt())
+        songs.performClick()
+        settle()
+        assertEquals("Songs' look", clock, madeAt())
     }
 
     /** Whether the phone is turned over the card, or over another page with the card under it: only a list on screen stays. */
@@ -1431,6 +1713,11 @@ class ReasonLinesTest {
     private var tabTo by mutableStateOf<DockTab?>(null)
     private var viewTo by mutableStateOf<FullScreen?>(null)
 
+    private var insightsOnBar = false
+
+    /** What a Play pressed asks the player for, instead of playing it ([listsShown]); null while it plays. */
+    private var asked: MutableList<Pair<String, List<String>>>? = null
+
     /** One and the same for each activity: what an old one saved is found again by it. */
     private val shell: @Composable () -> Unit = { AppsShell() }
 
@@ -1438,9 +1725,23 @@ class ReasonLinesTest {
     private fun AppsShell() {
         val scope = rememberCoroutineScope()
         val toasts = remember { ToastState() }
-        CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts)) {
+        val app = rememberAndroidUiGraph(toasts)
+        val graph = remember(app) {
+            object : UiGraph by app {
+                override val player = object : PlayerUiPort by app.player {
+                    override fun play(songs: List<SongRef>, start: Int, source: QueueSource) {
+                        asked?.add(source.key to songs.map { it.path }) ?: app.player.play(songs, start, source)
+                    }
+                }
+                override val settings = object : SettingsStore by app.settings {
+                    override suspend fun update(change: (Settings) -> Settings): Boolean = asked != null || app.settings.update(change)
+                }
+            }
+        }
+        val dock = DisplaySettings.DEFAULT_DOCK.map { if (it.tab == DockTab.INSIGHTS) it.copy(shown = insightsOnBar) else it }
+        CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
             AppShell(
-                settings = Settings(nav = NavSettings(setupDone = true, whatsNewSeen = BuildConfig.VERSION_CODE)),
+                settings = Settings(nav = NavSettings(setupDone = true, whatsNewSeen = BuildConfig.VERSION_CODE), display = DisplaySettings(dock = dock)),
                 onSettings = {},
                 ledger = LedgerState(),
                 counts = emptyMap(),
@@ -1522,6 +1823,8 @@ class ReasonLinesTest {
         val suggestions = SuggestionsGraph.suggestions(compose.activity)
         done { suggestions.notNow(song.ref) }
     }
+
+    private fun hold(path: String) = hold((listOf(said, quiet, seed) + more).first { it.path == path })
 
     @Test
     fun forYousPageOpensWithANewListAndKeepsItWhileItIsOpenAlsoUnderAnotherPage() {
@@ -1796,5 +2099,8 @@ class ReasonLinesTest {
     private companion object {
         const val DAY = 86_400_000L
         const val NOT_SINCE = ", Not played since "
+
+        /** The steps of one seed ([assertEachListStaysThroughTheStepsOf]). */
+        const val WALK = 30
     }
 }

@@ -620,7 +620,7 @@ fun <K : Any> TabPages(state: TabPager<K>, modifier: Modifier = Modifier, swipe:
     ) { at ->
         // The page's tab read there too, never from a list handed down a moment before (a page's content can be the
         // previous composition's for a frame, its index already the new tabs').
-        val drawn by remember(state, at) { derivedStateOf { abs(state.position - at) < 1f } }
+        val drawn by remember(state, at) { derivedStateOf { abs(state.position - at) < 1f - RESTING_SLACK } }
         state.keys.getOrNull(at)?.let { tab -> CompositionLocalProvider(LocalTabCurrent provides (at == state.pager.currentPage), LocalLayerDrawn provides (LocalLayerDrawn.current && drawn), LocalSidewaysRows provides rows) { page(tab) } }
     }
 }
@@ -698,6 +698,9 @@ private val TAB_FLING = 100.dp
 
 /** How far off a whole tab restored pages may be and still count as on it. */
 private const val LANDING_SLACK = 0.001f
+
+/** How far off a whole tab the pages may rest: Compose's pager can settle a pixel off when a finger ends on half a one. */
+private const val RESTING_SLACK = 0.005f
 
 /** The pages settling on a tab: as Compose's pager settles, without overshoot. */
 private val TabSettle = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 1f)

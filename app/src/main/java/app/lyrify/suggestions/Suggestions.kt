@@ -256,10 +256,11 @@ class Suggestions(
     /**
      * For you: made when it is looked at and kept until the phone's day turns, its mix is changed in Settings, or
      * [FOR_YOU_SONGS] songs were heard or skipped since. For those songs alone it waits while it [stays], and at the first
-     * look after KJB starts. Nothing replaces the list [inSight]. Songs held out since leave it at once. Each song with the
-     * reason it came for when the list was made, which stays as said; only two are ever taken back ([stillTrue]).
+     * look after KJB starts. The [newest] is the list made last, whatever came since. Songs held out since leave it at once.
+     * Each song with the reason it came for when the list was made, which stays as said; only two are ever taken back
+     * ([stillTrue]). A look only: what shows a list keeps to that one by [stillForYou].
      */
-    suspend fun forYou(stays: Boolean = false, inSight: Boolean = false): ForYou = withContext(compute) {
+    suspend fun forYou(stays: Boolean = false, newest: Boolean = false): ForYou = withContext(compute) {
         lock.withLock {
             val library = read() ?: return@withLock ForYou(emptyList())
             val zone = zone()
@@ -267,8 +268,8 @@ class Suggestions(
             val settings = held()
             val held = settings.heldPaths(now, library)
             val day = dayOf(now, zone).date.toString()
-            val kept = today?.takeIf { inSight || it.day == day } ?: loadMix(forYouFile, day, library, zone)
-            val anew = !inSight && kept?.at != null && (kept.by != settings.adventure || (today != null && !stays && !kept.few && playedSince(kept.at, now) >= FOR_YOU_SONGS))
+            val kept = today?.takeIf { newest || it.day == day } ?: loadMix(forYouFile, day, library, zone)
+            val anew = !newest && kept?.at != null && (kept.by != settings.adventure || (today != null && !stays && !kept.few && playedSince(kept.at, now) >= FOR_YOU_SONGS))
             val mix = kept?.takeUnless { anew } ?: run {
                 // With the play of a moment ago too: a song just skipped doesn't come back.
                 val taste = tasteTo(library, exactly = true)
@@ -281,6 +282,22 @@ class Suggestions(
             ForYou(picksOf(mix, library, held), mix.at, LocalDate.parse(mix.day))
         }
     }
+
+    /**
+     * The For you on screen, [shown], as it stands now: the same list, whichever was made since, without the songs gone or
+     * held out and the lines no longer true. Makes none and changes nothing. A list no longer kept ([LISTS_BEFORE]) goes by
+     * what is shown of it.
+     */
+    suspend fun stillForYou(shown: ForYou): ForYou = withContext(compute) {
+        lock.withLock {
+            val library = read() ?: return@withLock shown
+            val mix = today?.madeAt(shown.at) ?: KeptMix(shown.day.toString(), shown.picks.map(::stored))
+            shown.copy(picks = picksOf(mix, library, held().heldPaths(clock(), library)))
+        }
+    }
+
+    /** The list made [at]: this one or one of those before it; null for none. */
+    private fun KeptMix.madeAt(at: Long?): KeptMix? = (listOf(this) + before).firstOrNull { it.at == at }
 
     /**
      * This week's mix (KJB 4.2): made once on the mix day (Settings > Suggestions) and kept all week, whatever is played;
@@ -318,7 +335,7 @@ class Suggestions(
         lock.withLock {
             val library = read() ?: return@withLock null
             val last = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
-            val mix = (listOf(last) + last?.before.orEmpty()).firstOrNull { it?.at == at }
+            val mix = last?.madeAt(at)
             val song = library.resolver.find(SongRef(path)) ?: return@withLock null
             stillTrue(listOf(song to mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why), library).single()
         }
