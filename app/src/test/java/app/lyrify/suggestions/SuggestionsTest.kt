@@ -307,7 +307,12 @@ class SuggestionsTest {
         fun skip(n: Int) = play(n, now + n * 1_000L, end = PlayEnded(PlayEnd.NEXT, 3_000)).copy(counted = false, heardMs = 3_000)
         log.plays += listOf(play(1, now), play(2, now + 1, by = StartedBy.SUGGESTED), play(3, now + 2, by = StartedBy.SUGGESTED), play(44, now + 3, by = StartedBy.SUGGESTED), play(45, now + 4), skip(42), skip(43))
         now += 120_000
-        assertSaid("once heard", mapOf(1 to Reason.Picked(3, november), 2 to Reason.Played(3, november), 41 to null, 43 to null, 44 to Reason.MoreFrom("Artist 8")))
+        val since = mapOf(1 to Reason.Picked(3, november), 2 to Reason.Played(3, november), 41 to null, 43 to null, 44 to Reason.MoreFrom("Artist 8"))
+        assertSaid("once heard", since)
+
+        log.plays += play(42, now, by = StartedBy.SUGGESTED, end = null)
+        now += 120_000
+        assertSaid("while song 42 plays, only skipped before", since)
     }
 
     @Test
