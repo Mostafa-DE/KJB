@@ -25,6 +25,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import app.lyrify.settings.Adventure
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.stats.PlayEnd
@@ -313,11 +314,11 @@ class SkipsAppTest {
         found()
         assertTrue(done { suggestions.allow(song.song) })
         core.change { it.putBack(removed.queueId, removed.item, removed.at, removed.order) }
-        assertEquals(song.uid, waiting.first().uid)
+        assertEquals("put back next", song.uid, waiting.firstOrNull()?.uid)
         assertEquals(1, queue.items.count { it.song == song.song })
         core.change { it.move(it.currentId!!, queue.index + 1, queue.items.lastIndex) }
         found()
-        assertEquals("picked again once more", song.uid, waiting.first().uid)
+        assertEquals("still next, the others picked once more", song.uid, waiting.firstOrNull()?.uid)
     }
 
     @Test
@@ -335,6 +336,60 @@ class SkipsAppTest {
         assertEquals(own, waiting.filter { it.suggested == null })
     }
 
+    /** Familiar, Mix or Discover chosen, as its sheet writes it. */
+    private fun choose(adventure: Adventure) = assertTrue(done { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(adventure = adventure)) } })
+
+    @Test
+    fun `Familiar, Mix or Discover chosen picks Autoplay's waiting songs again, twice in a row by the last one`() = withAutoplay {
+        val playing = queue.current
+        /** Up next is new and has as many of the queue's genre as the setting asks. */
+        fun follows(said: String, others: Int, choice: () -> Unit) {
+            val before = waiting
+            choice()
+            until("$said, picked again") { waiting.none { it in before } && genres(waiting)["Genre 2"] == AUTOPLAY_SONGS - others }
+            val after = waiting
+            settled()
+            assertEquals("$said, once", after, waiting)
+            assertEquals(AUTOPLAY_SONGS, after.size)
+            assertEquals("the song playing", playing, queue.current)
+        }
+        follows("Familiar", others = 1) { choose(Adventure.FAMILIAR) }
+        follows("Discover", others = 6) { choose(Adventure.DISCOVER) }
+        follows("Mix", others = 3) { choose(Adventure.MIX) }
+        follows("Familiar, then Discover", others = 6) {
+            assertTrue(done { listOf(Adventure.FAMILIAR, Adventure.DISCOVER).all { chosen -> Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(adventure = chosen)) } } })
+        }
+        // What the user placed stays.
+        core.change { it.move(it.currentId!!, it.current!!.items.lastIndex, it.current!!.index + 1) }
+        val before = waiting
+        choose(Adventure.MIX)
+        until("Mix, picked again") { waiting.drop(1).none { it in before } }
+        assertEquals(before.first(), waiting.firstOrNull())
+    }
+
+    @Test
+    fun `Familiar, Mix or Discover chosen picks Smart shuffle's waiting songs again, and with nothing waiting none come`() = withAutoplay {
+        core.change { it.play((0 until 14).map { n -> wideSong(2, n).ref }, 0, QueueSource(SourceKind.PLAYLIST, "walk", "Long walk"), clock).book.cycleShuffle(Random(7)).cycleShuffle(Random(7)) }
+        until("Smart shuffle's songs") { waiting.any { it.suggested == Suggested.SMART_SHUFFLE } }
+        settled()
+        val (mixed, own) = waiting.partition { it.suggested != null }
+        // Autoplay off keeps no Smart shuffle song from being picked again.
+        assertTrue(done { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = false)) } })
+        choose(Adventure.DISCOVER)
+        until("picked again") { waiting.none { it in mixed } && waiting.any { it.suggested == Suggested.SMART_SHUFFLE } }
+        assertEquals(own, waiting.filter { it.suggested == null })
+        // At the queue's end with Autoplay off, and before its end with Autoplay on.
+        listOf(2 to false, 0 to true).forEach { (at, autoplay) ->
+            assertTrue(done { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = autoplay)) } })
+            core.change { it.play((10..12).map { n -> wideSong(2, n).ref }, at, QueueSource(SourceKind.PLAYLIST, "trip", "Road trip"), clock).book }
+            settled()
+            val none = queue.items
+            listOf(Adventure.FAMILIAR, Adventure.DISCOVER).forEach(::choose)
+            settled()
+            assertEquals("Autoplay $autoplay", none, queue.items)
+        }
+    }
+
     @Test
     fun `nothing waiting is taken out in a live Camp, with Keep this mood on, or when the found song is skipped too`() = withAutoplay {
         @Suppress("UNCHECKED_CAST")
@@ -350,6 +405,10 @@ class SkipsAppTest {
         try {
             live.value = "made-up camp"
             stays("in a live Camp")
+            val shared = waiting
+            listOf(Adventure.DISCOVER, Adventure.MIX).forEach(::choose)
+            settled()
+            assertEquals("another setting in a live Camp", shared, waiting)
         } finally {
             live.value = null
         }
