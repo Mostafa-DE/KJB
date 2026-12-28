@@ -176,8 +176,8 @@ class SkipsTest {
     }
 
     @Test
-    fun `two skips on one evening, which held a song out before, are one day and long over`() {
-        val skips = oneEvening(evening, next(TARGET), { heard(8, it) }, { skip(TARGET, it + 5 * minute) })
+    fun `skips on one evening, as many as hold a song out on days of their own, are one day and long over`() {
+        val skips = (0 until weights.skipDaysOut).flatMap { listOf(skip(TARGET, evening + it * 10 * minute), heard(8, evening + it * 10 * minute + minute)) }
         assertOffered(TARGET, skips, evening + rest(1) + hour)
     }
 
@@ -356,11 +356,12 @@ class SkipsTest {
 
     @Test
     fun `For you is never empty for rests alone, the longest rested first, and what is held out stays out`() = runBlocking {
-        val few = Library.of(songs.take(8), Settings())
+        val few = Library.of(songs.take(9), Settings())
         val at = evening + 5 * day
         val rested = listOf(6, 1, 0, 7, 2, 5)
         val skips = rested.mapIndexed { i, n -> skip(n, evening + i * 12 * hour) } + skip(4, evening + hour) + (0 until weights.skipDaysOut).map { skip(3, evening + it * day + 2 * hour) }
-        val log = FakePlayLog((skips + goneHeard(60, at - minute)).sortedBy { it.startedAt })
+        // Song 8 was played lately, which is no rest.
+        val log = FakePlayLog((skips + skip(8, at - hour) + goneHeard(60, at - minute)).sortedBy { it.startedAt })
         val service = service(log, { at }, library = few, held = SuggestionSettings().never(songs[4].ref, at))
         assertEquals(rested.map { songs[it].title }, service.forYou().map { it.song.title })
     }
