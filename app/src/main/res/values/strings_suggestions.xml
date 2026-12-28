@@ -61,7 +61,7 @@
     <!-- Why this? -->
     <string name="suggest_why_from">%1$s, from %2$s</string>
     <string name="suggest_why_counted">What counted most</string>
-    <string name="suggest_why_nothing">Nothing stood out for this one.</string>
+    <string name="suggest_why_nothing">KJB has no clear reason to show for this one.</string>
     <string name="suggest_why_rests">You skipped it, so it rests until %1$s.</string>
     <string name="suggest_why_left_out">You skipped it on a few days, so it is left out until you play it.</string>
     <string name="suggest_mix_now">Your mix right now</string>

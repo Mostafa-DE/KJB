@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -10,12 +11,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -30,6 +34,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Queue
@@ -51,6 +56,7 @@ import app.lyrify.suggestions.MoodGraph
 import app.lyrify.suggestions.MoodKeeper
 import app.lyrify.suggestions.MoodNow
 import app.lyrify.suggestions.MoodReason
+import app.lyrify.suggestions.Reason
 import app.lyrify.suggestions.ReasonKind
 import app.lyrify.suggestions.SimilarArtist
 import app.lyrify.suggestions.SimilarArtistSource
@@ -65,6 +71,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -216,9 +223,9 @@ class ReasonLinesTest {
         nodes(text(R.string.suggest_why_nothing)).assertCountEquals(0)
     }
 
-    private fun assertSheetSaysNothingStoodOut(more: String = "lib_more_for") {
-        why(quiet, more)
-        waitFor("nothing stood out") { nodes(text(R.string.suggest_why_nothing)).fetchSemanticsNodes().size == 1 }
+    private fun assertSheetSaysNothingStoodOut(more: String = "lib_more_for", song: Song = quiet) {
+        why(song, more)
+        waitFor("nothing stood out") { nodes("KJB has no clear reason to show for this one.").fetchSemanticsNodes().size == 1 }
     }
 
     private fun page(page: Page.SuggestionPages) = compose.setContent { Shell { SuggestionPage(page) } }
@@ -289,7 +296,7 @@ class ReasonLinesTest {
 
     @Test
     fun aSongYouSkippedSaysInItsSheetThatItRestsAndNeverInItsRow() {
-        val skip = now - 2 * DAY
+        val skip = now - DAY / 2
         log.plays += LoggedPlay(said.ref, skip, 3_000, false, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.NEXT, 3_000))
         page(Page.ForYou)
         assertLines(newFrom)
@@ -300,11 +307,64 @@ class ReasonLinesTest {
 
     @Test
     fun thePlayersWhyThisSaysTheSameForASongOfAListOfSuggestions() {
-        for ((key, kind) in listOf("for-you" to newFrom, "weekly-mix" to newFrom, "more-like SONG ${seed.path}" to "Indie folk")) {
+        for ((key, kind) in listOf("for-you" to newFrom, "weekly-mix" to newFrom, "more-like SONG TOGETHER,ARTIST,GENRE,YEARS ${seed.path}" to "Indie folk")) {
             shownIn = QueueSource(SourceKind.SUGGESTIONS, key, "Made up")
-            if (key == "for-you") compose.setContent { Shell { shownIn?.let { source -> key(source.key) { PlayersWhy(source) } } } }
+            if (key == "for-you") compose.setContent { Shell { shownIn?.let { source -> key(source.key) { PlayersWhy(source, said) } } } }
             waitFor("$key's reason") { nodes(kind).fetchSemanticsNodes().size == 1 }
             nodes(text(R.string.suggest_why_nothing)).assertCountEquals(0)
+        }
+    }
+
+    /** Two things brought [quiet] with the genre and one without it, so only the row's own parts say which reason it had. */
+    @Test
+    fun moreLikeThisWithAPartTurnedOffSaysTheSameInThePlayer() {
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        compose.setContent { Shell { shownIn?.let { source -> PlayersWhy(source, quiet) } ?: SuggestionPage(Page.MoreLike(SeedKind.SONG, seed.path)) } }
+        waitFor("the page") { heard(said) != null && heard(quiet) != null }
+        val likes = listOf(R.string.suggest_reason_like_artist, R.string.suggest_like_title).map { text(it, "Mira Solen") }
+        assertTrue(heard(quiet), likes.none { heard(quiet)!!.endsWith(it) })
+        compose.onNode(SemanticsMatcher("the genre's chip") { it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox && it.config.getOrNull(SemanticsProperties.Text)?.any { words -> words.text == "Indie folk" } == true }).performClick()
+        waitFor("the list without the genre") { heard(said) == null && heard(quiet) != null }
+        val line = likes.single { heard(quiet)!!.endsWith(", $it") }
+        val core = PlayerGraph.core(compose.activity)
+        waitFor("the queues read") { core.ready.value }
+        // The header holds its Play twice, with its word and without; the first is the one shown.
+        compose.onAllNodes(hasContentDescription(sharedWords("lib_play"))).onFirst().performClick()
+        waitFor("the list plays") { core.book.value.current?.source?.kind == SourceKind.SUGGESTIONS }
+        shownIn = core.book.value.current!!.source
+        waitFor("the row's own reason in the player") { nodes(line).fetchSemanticsNodes().size == 1 }
+    }
+
+    /** 4.7.0 did not keep which parts were on. */
+    @Test
+    fun moreLikeThisPlayedBefore471HasNoClearReasonInThePlayer() {
+        shownIn = QueueSource(SourceKind.SUGGESTIONS, "more-like SONG ${seed.path}", "Made up")
+        compose.setContent { Shell { shownIn?.let { source -> PlayersWhy(source, said) } } }
+        waitFor("no clear reason") { nodes("KJB has no clear reason to show for this one.").fetchSemanticsNodes().size == 1 }
+    }
+
+    @Test
+    fun aSuggestedSongInAQueueOf470HasNoClearReasonAndNoLine() {
+        upNext(Suggested.AUTOPLAY, id = "a queue of 4.7.0")
+        waitFor("the rows") { heard(said) != null }
+        assertTrue(heard(said), heard(said)!!.replace(said.title, quiet.title).replace(said.artist!!, quiet.artist!!) == heard(quiet))
+        assertSheetSaysNothingStoodOut("queue_song_more", song = said)
+    }
+
+    /** A queue of yesterday's For you or last week's mix, still playing: a look at a song never makes the new list. */
+    @Test
+    fun thePlayersWhyThisReadsTheListKeptLastAndNeverMakesTheNewOne() = runBlocking {
+        val library = (LibraryGraph.repository(compose.activity).state.value as LibraryState.Ready).library
+        val suggestions = SuggestionsGraph.suggestions(compose.activity)
+        for ((key, name) in listOf("for-you" to "for-you.json", "weekly-mix" to "weekly-mix.json")) {
+            val file = File(folder.root, name)
+            val old = file.readText().replace(Regex(""""day":"[^"]*""""), """"day":"${LocalDate.now().minusDays(8)}"""")
+            file.writeText(old)
+            val source = QueueSource(SourceKind.SUGGESTIONS, key, "Made up")
+            assertEquals(key, Reason.NewFrom("Kestrel"), suggestions.listReason(source, library, said.path))
+            assertNull(key, suggestions.listReason(source, library, quiet.path))
+            assertNull("$key: a song not in it", suggestions.listReason(source, library, seed.path))
+            assertEquals("$key as it was", old, file.readText())
         }
     }
 
@@ -312,20 +372,20 @@ class ReasonLinesTest {
 
     /** Why this? as the player's chips open it for [said], a song of the list [source] plays. */
     @Composable
-    private fun PlayersWhy(source: QueueSource) {
+    private fun PlayersWhy(source: QueueSource, said: Song) {
         val item = QueueItem(1, said.ref, sourceIndex = 0)
         val queue = Queue("made-up queue", source, listOf(item))
         val why = rememberWhyThis(PlayerUi(QueueBook(listOf(queue), queue.id), queue, item, said, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null))
         LaunchedEffect(Unit) { why.open() }
     }
 
-    /** Up next with [seed] playing, then [said] and [quiet] put in by [by]. */
-    private fun upNext(by: Suggested) {
+    /** Up next with [seed] playing, then [said] and [quiet] put in by [by], in queue [id]. */
+    private fun upNext(by: Suggested, id: String = "made-up queue") {
         val core = PlayerGraph.core(compose.activity)
         waitFor("the queues read") { core.ready.value }
         val items = listOf(QueueItem(1, seed.ref), QueueItem(2, said.ref, suggested = by), QueueItem(3, quiet.ref, suggested = by))
-        compose.runOnUiThread { core.change { QueueBook(queues = listOf(Queue("made-up queue", QueueSource(SourceKind.SONGS, "made-up", "Made up"), items)), currentId = "made-up queue") } }
-        compose.setContent { Shell { OneQueuePage("made-up queue") } }
+        compose.runOnUiThread { core.change { QueueBook(queues = listOf(Queue(id, QueueSource(SourceKind.SONGS, "made-up", "Made up"), items)), currentId = id) } }
+        compose.setContent { Shell { OneQueuePage(id) } }
         waitFor("the rows") { heard(quiet) != null }
     }
 

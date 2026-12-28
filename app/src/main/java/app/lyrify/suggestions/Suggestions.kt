@@ -292,6 +292,15 @@ class Suggestions(
         }
     }
 
+    /** Why the song at [path] is in the For you, or the [weekly] mix, made last, whatever day it is now: read as kept, never made here. Null when nothing says. */
+    suspend fun keptReason(weekly: Boolean, path: String): Reason? = withContext(compute) {
+        lock.withLock {
+            val library = library() ?: return@withLock null
+            val mix = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
+            reasonIn(mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why)
+        }
+    }
+
     /** [weekly] under the lock. */
     private suspend fun week(): WeeklyMix? {
         val (library, taste) = current() ?: return null
