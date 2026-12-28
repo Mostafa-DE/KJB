@@ -303,7 +303,7 @@ fun startOf(adventure: Adventure): Mix = when (adventure) {
  * First guesses, in one place: how many of 20 Autoplay songs are close to the ones that lead (Smart shuffle takes the same
  * share), and how long a song plays before it leads.
  */
-private val CLOSE_OF_20 = mapOf(Adventure.FAMILIAR to 18, Adventure.MIX to 10, Adventure.DISCOVER to 10)
+private val CLOSE_OF_20 = mapOf(Adventure.FAMILIAR to 18, Adventure.MIX to 15, Adventure.DISCOVER to 10)
 internal const val LEADS_AFTER_MS: Long = 30_000
 
 /** The share of close songs for [adventure]: its start, less what [mix] has moved toward rediscoveries and new songs. */

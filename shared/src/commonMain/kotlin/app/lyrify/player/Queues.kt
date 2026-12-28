@@ -207,7 +207,7 @@ data class QueueBook(
     fun addTo(queueId: String, songs: List<SongRef>): Added? {
         val queue = queue(queueId) ?: return null
         val all = songs.distinctBy { it.path }
-        val held = queue.items
+        val held = queue.items.placed(all.mapTo(HashSet()) { it.path })
         val have = queue.items.map { it.song.path }.toSet()
         val add = all.filterNot { it.path in have }
         if (add.isEmpty()) return Added(edit(queueId) { it.copy(items = held) }, queueId, added = 0, already = all.size, uids = emptyList())
@@ -286,7 +286,7 @@ data class QueueBook(
         val queue = queue(queueId) ?: return this
         if (from == to || from !in queue.items.indices || to !in queue.items.indices) return this
         val currentUid = queue.current?.uid
-        val items = queue.items.placed(setOf(queue.items[from].song.path)).toMutableList().apply { add(to, removeAt(from)) }
+        val items = queue.items.toMutableList().apply { add(to, removeAt(from)) }
         return edit(queueId) { it.copy(items = items, index = items.indexOfFirst { item -> item.uid == currentUid }.coerceAtLeast(0)) }
     }
 
@@ -337,7 +337,7 @@ data class QueueBook(
             next >= last -> next
             else -> maxOf(last, queue.index + 1).let { p -> p + queue.items.drop(p).takeWhile { it.playNext || it.suggested == Suggested.MOOD }.size }
         }
-        val items = queue.items.take(place) + item + queue.items.drop(place)
+        val items = (queue.items.take(place) + item + queue.items.drop(place)).placed(back)
         val unshuffled = queue.unshuffled?.let { uids ->
             if (i < 0) uids else uids.toMutableList().apply { add(uids.indexOfFirst { it in after }.takeIf { it >= 0 } ?: (uids.indexOfLast { it in before } + 1), item.uid) }
         }
@@ -574,7 +574,7 @@ data class QueueBook(
      */
     fun unsuggest(queueId: String, by: Suggested, evenPlaced: Boolean = true): QueueBook {
         val queue = queue(queueId) ?: return this
-        val gone = queue.items.drop(queue.index + 1).filter { it.suggested == by && (evenPlaced || !it.placed) }.mapTo(HashSet()) { it.uid }
+        val gone = queue.items.drop(queue.index).filter { it.suggested == by && (evenPlaced || !it.placed) }.mapTo(HashSet()) { it.uid }
         return if (gone.isEmpty()) this else removeUids(queueId, gone)
     }
 

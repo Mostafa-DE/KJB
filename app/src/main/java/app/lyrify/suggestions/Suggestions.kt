@@ -452,7 +452,7 @@ class Suggestions(
             val settings = held()
             val avoid = inQueue + taste.recentPaths + settings.heldPaths(clock(), library)
             val mix = mixOf(settings.adventure, taste.outcomes)
-            autoplay(taste, library, mix, queue, avoid, random, zone(), lead = emptyList(), close = closeShare(settings.adventure, mix))
+            autoplay(taste, library, mix, queue, avoid, random, zone(), lead = leading(plays, library, clock()).songs, close = closeShare(settings.adventure, mix))
         }
     }
 
@@ -705,7 +705,7 @@ class SuggestionsPart : ServicePart {
             val feeds = suggestions.feed(left, repeat, autoplay, ended, without = gone)
             var changed = false
             core.upkeep { book ->
-                changed = false
+                changed = book.current?.copy(positionMs = queue.positionMs, updatedAt = queue.updatedAt) != queue
                 if (changed) book else feeds.fold(book) { fed, feed -> fed.unsuggest(feed.queueId, feed.by, evenPlaced = false).suggest(feed.queueId, feed.songs, feed.by) }
             }
             if (!changed) return
