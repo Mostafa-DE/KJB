@@ -939,7 +939,7 @@ class PlayerExtrasRowTest {
         val port = FakeExtrasPort()
         val core = PlayerGraph.core(compose.activity)
         val library = Library.of(listOf(seed, tale), Settings())
-        val driver = BookDriver(port, { PlayingBook(book, 0) }, books, goTo = { start -> core.upkeep { it.toPlace(start, library, now = 5).book } }, core::savePlace, core::started) { 5 }
+        val driver = BookDriver(port, { PlayingBook(book, 0) }, books, goTo = { start -> core.upkeep { it.toPlace(start, library, now = 5).book } }, core::savePlace, core::started, MutableStateFlow(LibraryState.Ready(library))) { 5 }
         fun placed() = core.change { QueueBook().play(listOf(tale.ref), 0, bookSource(book), now = 1).book.place(0, 5_000) }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         try {

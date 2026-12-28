@@ -2200,6 +2200,8 @@ class AppShellTest {
     private fun toItsInfo() {
         compose.onNode(hasText("Song info")).performScrollTo().performClick()
         compose.waitUntil("its info shows", 10_000) { said(hasText("Edit tags")) && !said(sheetContent) }
+        // Read from the play log on another thread, which waitForIdle doesn't wait for; without them there is too little to scroll.
+        compose.waitUntil("its plays show", 10_000) { said(hasText("Not played yet")) }
         compose.waitForIdle()
     }
 
