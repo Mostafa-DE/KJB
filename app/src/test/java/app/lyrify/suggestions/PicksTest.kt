@@ -86,7 +86,7 @@ class PicksTest {
     }
 
     @Test
-    fun `a song skipped a lot is in no pool, and friends never rescue it`() {
+    fun `a song skipped with Next on 4 days is in no pool, and friends never rescue it`() {
         val skipped = of(6, 0, 0)
         val skips = List(4) { play(skipped, now - (10 + it) * day, how = PlayEnd.NEXT, leftAtMs = 3_000) }
         val friends = List(5) { FriendPlay("f$it", skipped.title, skipped.artist, null, null, now - day, favourite = true) }

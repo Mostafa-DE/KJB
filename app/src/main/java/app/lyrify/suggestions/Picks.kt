@@ -30,7 +30,7 @@ private const val DISCOVER_MAX_PLAYS = 1
 /** A song not played for this long has gone quiet. */
 private const val QUIET_MS: Long = 60 * 86_400_000L
 
-/** The bucket of a song with [counted] plays before [at], the last of any kind at [lastPlayedAt]. */
+/** The bucket of a song with [counted] plays before [at], the last that was no early skip at [lastPlayedAt]. */
 fun bucketAt(counted: Int, lastPlayedAt: Long?, at: Long): Bucket = when {
     counted <= DISCOVER_MAX_PLAYS -> Bucket.DISCOVER
     lastPlayedAt == null || at - lastPlayedAt >= QUIET_MS -> Bucket.REDISCOVER
@@ -129,7 +129,7 @@ class Weighed(private val otherwise: () -> Reason? = { null }) {
     /** What [part] gave. KJB itself reads only [all] and [reason]; by this the tests check that the parts add up to [all]. */
     operator fun get(part: Part): Double = given().filter { it.part == part }.sumOf { it.amount }
 
-    /** Adds what [part] gave; a part with [words] is added once. */
+    /** Adds what [part] gave. Callers add a part with [words] once at most; nothing here checks it. */
     fun add(part: Part, amount: Double, words: ((ZoneId) -> Reason?)? = null): Weighed {
         all += amount
         if (amount > 0) last = Gave(part, amount, words, last)
