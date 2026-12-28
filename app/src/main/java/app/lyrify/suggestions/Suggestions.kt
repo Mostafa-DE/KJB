@@ -457,11 +457,14 @@ class Suggestions(
         }
     }
 
-    /** What the log's end says leads now ([leading]); null while the library is read, or when the log cannot be. */
-    suspend fun lead(): Lead? = withContext(compute) {
+    /**
+     * What the log says leads now ([leading]), by the plays that began up to [upTo]; null while the library is read, or when
+     * the log cannot be.
+     */
+    suspend fun lead(upTo: Long = Long.MAX_VALUE): Lead? = withContext(compute) {
         val library = library() ?: return@withContext null
         val now = clock()
-        quietly { log.since(now - REREAD_MS) }?.let { leading(it, library, now) }
+        quietly { log.since(now - REREAD_MS) }?.let { plays -> leading(plays.filter { it.startedAt <= upTo }, library, now) }
     }
 
     /** More like this for [seed] from [bases], without the songs held out. */
@@ -663,8 +666,9 @@ class SuggestionsPart : ServicePart {
         val due = MutableStateFlow<Due?>(null)
         scope.launch {
             var searching = false
-            counter.closed.collectLatest {
-                val lead = suggestions.lead() ?: return@collectLatest
+            counter.closed.collectLatest { closed ->
+                // However late this runs, the song after it does not end the search unseen.
+                val lead = suggestions.lead(upTo = closed.startedAt) ?: return@collectLatest
                 searching = lead.searching || (searching && lead.songs.isNotEmpty())
                 if (!searching) return@collectLatest
                 counter.written.first { suggestions.lead()?.songs?.isNotEmpty() == true }

@@ -9,6 +9,7 @@ import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.library.FakeLibrarySource
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
@@ -50,6 +51,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
@@ -221,22 +224,49 @@ class SkipsAppTest {
         assertEquals(after.drop(1), waiting)
     }
 
+    /** The app's suggestions with [value] in the place of what they were made with as [name], given that. */
+    private fun put(name: String, value: (Any) -> Any) {
+        val suggestions = SuggestionsGraph.suggestions(app)
+        val field = suggestions.javaClass.getDeclaredField(name).apply { isAccessible = true }
+        field.set(suggestions, value(field.get(suggestions)!!))
+    }
+
     /** [change] on the main thread as each of the next [times] pickings draws its first song; how many pickings have drawn. */
     private fun asDrawn(times: Int = 1, change: () -> Unit): AtomicInteger {
-        val suggestions = SuggestionsGraph.suggestions(app)
         val own = Random(7)
         val picking = AtomicBoolean(false)
         val pickings = AtomicInteger()
-        fun put(name: String, value: Any) = suggestions.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(suggestions, value)
         // Each picking asks for the zone right before it draws.
-        put("zone", { picking.set(true); ZoneId.systemDefault() })
-        put("random", object : Random() {
-            override fun nextBits(bitCount: Int): Int {
-                if (picking.getAndSet(false) && pickings.incrementAndGet() <= times) runBlocking(Dispatchers.Main) { change() }
-                return own.nextBits(bitCount)
+        put("zone") { { picking.set(true); ZoneId.systemDefault() } }
+        put("random") {
+            object : Random() {
+                override fun nextBits(bitCount: Int): Int {
+                    if (picking.getAndSet(false) && pickings.incrementAndGet() <= times) runBlocking(Dispatchers.Main) { change() }
+                    return own.nextBits(bitCount)
+                }
             }
-        })
+        }
         return pickings
+    }
+
+    @Test
+    fun `a search is noticed even when the third skip is looked at only after the song kept`() = withAutoplay {
+        repeat(2) { plays(queue.index + 1, 5) }
+        settled()
+        val looks = CountDownLatch(1)
+        put("library") { library ->
+            {
+                looks.await(20, TimeUnit.SECONDS)
+                @Suppress("UNCHECKED_CAST")
+                (library as () -> Library?)()
+            }
+        }
+        plays(queue.index + 1, 5)
+        plays(queue.index + 1, 45, left = false)
+        val before = waiting
+        looks.countDown()
+        until("picked again") { waiting.none { it in before } }
+        assertEquals(AUTOPLAY_SONGS, waiting.size)
     }
 
     @Test
