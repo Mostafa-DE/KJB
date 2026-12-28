@@ -339,6 +339,17 @@ class ReasonLinesTest {
     }
 
     @Test
+    fun upNextNamesTheSongThatLedAndHasNoLineOnceThatSongHasLeftThePhone() {
+        val led = """{"type":"queue","name":"Kestrel","song":"${seed.path}"}"""
+        File(folder.root, "queue-reasons.json").writeText(
+            """{"queues":[{"id":"made-up queue","songs":[{"path":"${said.path}","why":$led},{"path":"${quiet.path}","why":{"type":"queue","name":"Halden","song":"Music/Gone.mp3"}}]}]}""",
+        )
+        upNext(Suggested.AUTOPLAY)
+        assertLines("More Kestrel, like Harbour Glass")
+        assertSheetSaysNothingStoodOut("queue_song_more")
+    }
+
+    @Test
     @Config(qualifiers = "w320dp-h640dp-xhdpi")
     fun upNextOnANarrowPhone() {
         upNext(Suggested.SMART_SHUFFLE)

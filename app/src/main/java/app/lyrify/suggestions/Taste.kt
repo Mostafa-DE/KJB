@@ -319,6 +319,36 @@ private fun searching(plays: List<LoggedPlay>, weights: Weights): BooleanArray {
 }
 
 /**
+ * What this session's plays say of the moment: the [songs] kept in it that lead, the last kept first; and whether the user
+ * is [searching], a run of early skips with nothing kept since.
+ */
+class Lead(val songs: List<Song>, val searching: Boolean)
+
+/**
+ * The songs that lead at [now] after [plays] (the oldest first): kept since the last run of early skips, or still playing
+ * for [LEADS_AFTER_MS]. A pause of more than [SESSION_GAP_MS] or a song others chose ends the session.
+ */
+fun leading(plays: List<LoggedPlay>, library: Library, now: Long, weights: Weights = Weights()): Lead {
+    val kept = ArrayList<Song>()
+    var skips = 0
+    var next = now
+    for (i in plays.indices.reversed()) {
+        val play = plays[i]
+        if (kept.size == LEAD_SONGS || othersChose(play) || next - (play.startedAt + play.heardMs) > SESSION_GAP_MS) break
+        next = play.startedAt
+        skips = if (earlySkip(play, weights)) skips + 1 else 0
+        if (skips >= weights.runSkips) return Lead(kept, searching = kept.isEmpty())
+        val song = library.resolver.find(play.song)?.takeIf { music(library, it) && it !in kept } ?: continue
+        val playing = i == plays.lastIndex && play.start != null && play.end == null && play.heardMs >= LEADS_AFTER_MS
+        if (playing || (heardOf(play, song.durationMs, weights)?.weight ?: 0.0) > 0) kept += song
+    }
+    return Lead(kept, searching = false)
+}
+
+/** At most this many songs lead, each half as much as the one kept after it. */
+private const val LEAD_SONGS = 4
+
+/**
  * Each song's [SongTaste] from [plays] (the oldest first), Repeat one laps past [Weights.lapsPerDay] a day counting
  * nothing; each play a suggestion started goes into [outcomes], with the bucket its song was in then.
  */

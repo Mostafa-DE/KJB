@@ -81,9 +81,9 @@ sealed interface Reason {
     @Serializable @SerialName("genre")
     data class LikedGenre(val genre: String) : Reason
 
-    /** "More Mira Solen, like your queue": an artist or a genre of the queue it plays after. */
+    /** "More Mira Solen, like Copper Sky": an artist or a genre of the [song] that led; without one, "like your queue". */
     @Serializable @SerialName("queue")
-    data class LikeQueue(val name: String) : Reason
+    data class LikeQueue(val name: String, val song: String? = null) : Reason
 
     /** "2 friends love this". */
     @Serializable @SerialName("friends")
@@ -153,8 +153,8 @@ private const val ROUNDING = 1e-9
 /** A suggested song, the bucket it came from, and why it came; null when nothing stood out. */
 data class Pick(val song: Song, val bucket: Bucket, val reason: Reason?)
 
-/** A candidate: [song] from [bucket], as it is [weighed] by now (more is likelier). */
-data class Scored(val song: Song, val weighed: Weighed, val bucket: Bucket) {
+/** A candidate: [song] from [bucket], as it is [weighed] by now (more is likelier); [close] to the songs that lead ([likeQueue]). */
+data class Scored(val song: Song, val weighed: Weighed, val bucket: Bucket, val close: Boolean = false) {
     val weight: Double = weighed.all
 }
 
@@ -299,6 +299,16 @@ fun startOf(adventure: Adventure): Mix = when (adventure) {
     Adventure.DISCOVER -> Mix(0.5, 0.6)
 }
 
+/**
+ * First guesses, in one place: how many of 20 Autoplay songs are close to the ones that lead (Smart shuffle takes the same
+ * share), and how long a song plays before it leads.
+ */
+private val CLOSE_OF_20 = mapOf(Adventure.FAMILIAR to 18, Adventure.MIX to 15, Adventure.DISCOVER to 10)
+internal const val LEADS_AFTER_MS: Long = 30_000
+
+/** The share of close songs for [adventure]: its start, less what [mix] has moved toward rediscoveries and new songs. */
+fun closeShare(adventure: Adventure, mix: Mix): Double = CLOSE_OF_20.getValue(adventure) / 20.0 - (mix.explore - startOf(adventure).explore)
+
 /** Each outcome moves the mix this much: slowly. */
 private const val MIX_STEP = 0.01
 
@@ -401,25 +411,41 @@ private fun shares(mix: Mix, count: Int): Map<Bucket, Int> {
     return mapOf(Bucket.FAMILIAR to count - rediscover - discover, Bucket.REDISCOVER to rediscover, Bucket.DISCOVER to discover)
 }
 
+/** Where Autoplay's songs come from: [CLOSE] to the ones that lead, or not close and loved, quiet or new. */
+private enum class Place { LOVED, CLOSE, QUIET, NEW }
+
+/** The candidates in these pools by [Place]. */
+private fun Pools.places(): Map<Place, List<Scored>> {
+    val (close, others) = Bucket.entries.flatMap(::of).partition { it.close }
+    val kinds = others.groupBy { it.bucket }
+    return mapOf(
+        Place.LOVED to kinds[Bucket.FAMILIAR].orEmpty(),
+        Place.CLOSE to close,
+        Place.QUIET to kinds[Bucket.REDISCOVER].orEmpty(),
+        Place.NEW to kinds[Bucket.DISCOVER].orEmpty(),
+    )
+}
+
 /**
- * Up to [count] songs from [drawn] (per bucket, in their drawn order), as many of each as [wanted] says, the buckets
- * interleaved by share, each song fitting the freshness rules after [before] and the songs placed so far.
+ * Up to [count] songs from [drawn] (per bucket or [Place], in their drawn order), as many of each as [wanted] says, the
+ * kinds interleaved by share, each song fitting the freshness rules after [before] and the songs placed so far. Past what
+ * is wanted, [reserve] comes first.
  */
 @Suppress("LongParameterList")
-private fun arrange(drawn: Map<Bucket, List<Scored>>, wanted: Map<Bucket, Int>, before: List<Song>, startedAlbum: String?, library: Library, random: Random): List<Scored> {
+private fun <K> arrange(drawn: Map<K, List<Scored>>, wanted: Map<K, Int>, before: List<Song>, startedAlbum: String?, library: Library, random: Random, reserve: K?): List<Scored> {
     val total = wanted.values.sum()
     val left = drawn.mapValues { it.value.toMutableList() }
-    val taken = HashMap<Bucket, Int>()
+    val taken = HashMap<K, Int>()
     val placed = ArrayList<Scored>()
     val songs = before.toMutableList()
     while (placed.size < total) {
         val step = placed.size + 1
-        val order = Bucket.entries.filter { (left[it]?.isNotEmpty() == true) }
+        val order = left.keys.filter { left.getValue(it).isNotEmpty() }
             .sortedByDescending { (wanted[it] ?: 0).toDouble() * step / total - (taken[it] ?: 0) + random.nextDouble() * TIE }
-            .sortedBy { (taken[it] ?: 0) >= (wanted[it] ?: 0) }
-        val next = order.firstNotNullOfOrNull { bucket -> left.getValue(bucket).firstOrNull { fits(it.song, songs, startedAlbum, library) } } ?: break
-        left.getValue(next.bucket).remove(next)
-        taken.merge(next.bucket, 1, Int::plus)
+            .sortedBy { if ((taken[it] ?: 0) < (wanted[it] ?: 0)) 0 else if (it == reserve) 1 else 2 }
+        val (kind, next) = order.firstNotNullOfOrNull { kind -> left.getValue(kind).firstOrNull { fits(it.song, songs, startedAlbum, library) }?.let { kind to it } } ?: break
+        left.getValue(kind).remove(next)
+        taken.merge(kind, 1, Int::plus)
         placed += next
         songs += next.song
     }
@@ -440,14 +466,14 @@ private fun staleness(songs: List<Song>, taste: Taste, count: Int): Double =
 
 private const val SHORT = 100.0
 
-/** The freshest of [TRIES] arrangements of [count] songs drawn from [pools] by [wanted]. */
+/** The freshest of [TRIES] arrangements of [count] songs drawn from [pools] by [wanted], with enough of [reserve] for all of them. */
 @Suppress("LongParameterList")
-private fun freshest(pools: Pools, wanted: Map<Bucket, Int>, count: Int, before: List<Song>, startedAlbum: String?, taste: Taste, library: Library, random: Random): List<Scored> {
+private fun <K> freshest(pools: Map<K, List<Scored>>, wanted: Map<K, Int>, count: Int, before: List<Song>, startedAlbum: String?, taste: Taste, library: Library, random: Random, reserve: K? = null): List<Scored> {
     var best: List<Scored> = emptyList()
     var bestScore = Double.MAX_VALUE
     repeat(TRIES) {
-        val drawn = Bucket.entries.associateWith { bucket -> draw(pools.of(bucket), (wanted[bucket] ?: 0) * 2 + EXTRA, random) }
-        val arranged = arrange(drawn, wanted, before, startedAlbum, library, random)
+        val drawn = pools.mapValues { (kind, pool) -> draw(pool, (if (kind == reserve) count else wanted[kind] ?: 0) * 2 + EXTRA, random) }
+        val arranged = arrange(drawn, wanted, before, startedAlbum, library, random, reserve)
         val score = staleness(arranged.map { it.song }, taste, count)
         if (score < bestScore) {
             best = arranged
@@ -460,14 +486,14 @@ private fun freshest(pools: Pools, wanted: Map<Bucket, Int>, count: Int, before:
 /** Each draw takes this many more than wanted, so the rules have room. */
 private const val EXTRA = 4
 
-/** [wanted] with the shortfall of buckets whose pool is too small given to the others, familiar first. */
-private fun filled(wanted: Map<Bucket, Int>, pools: Pools): Map<Bucket, Int> {
-    val out = wanted.mapValues { (bucket, n) -> min(n, pools.of(bucket).size) }.toMutableMap()
+/** [wanted] with the shortfall of kinds whose pool is too small given to the others, in [pools]' order: the loved first. */
+private fun <K> filled(wanted: Map<K, Int>, pools: Map<K, List<Scored>>): Map<K, Int> {
+    val out = wanted.mapValues { (kind, n) -> min(n, pools.getValue(kind).size) }.toMutableMap()
     var missing = wanted.values.sum() - out.values.sum()
-    for (bucket in listOf(Bucket.FAMILIAR, Bucket.REDISCOVER, Bucket.DISCOVER)) {
-        val room = pools.of(bucket).size - out.getValue(bucket)
+    for ((kind, pool) in pools) {
+        val room = pool.size - out.getValue(kind)
         val add = min(room, missing)
-        out[bucket] = out.getValue(bucket) + add
+        out[kind] = out.getValue(kind) + add
         missing -= add
     }
     return out
@@ -479,7 +505,7 @@ private fun filled(wanted: Map<Bucket, Int>, pools: Pools): Map<Bucket, Int> {
  */
 @Suppress("LongParameterList")
 fun forYou(taste: Taste, library: Library, mix: Mix, avoid: Set<String>, random: Random, zone: ZoneId, count: Int = FOR_YOU_SONGS): List<Pick> {
-    val pools = pools(taste, library, avoid)
+    val pools = pools(taste, library, avoid).let { Bucket.entries.associateWith(it::of) }
     return freshest(pools, filled(shares(mix, count), pools), count, emptyList(), null, taste, library, random).map { it.pick(zone) }.ifEmpty {
         library.songs.filter { it.path !in avoid && music(library, it) && taste.songs[it.path]?.let { mine -> !mine.heldOut && taste.now < mine.restsUntil } == true }
             .sortedBy { taste.songs[it.path]?.lastSkipAt }
@@ -501,17 +527,50 @@ const val WEEKLY_FIRST_PLAYS: Int = 20
 /** A week with fewer plays than this is quiet: the next mix leans on the songs loved before. */
 const val QUIET_WEEK_PLAYS: Int = 5
 
-/** Autoplay leans this much more toward a song by an artist of the queue, and [LIKE_GENRE] toward one of its genres. */
+/**
+ * Autoplay leans this much more toward a song by an artist of the songs that lead, and [LIKE_GENRE] toward one of their
+ * genres, or of an album of theirs by other artists.
+ */
 private const val LIKE_ARTIST = 2.0
 private const val LIKE_GENRE = 1.0
 
-/** Each of [library]'s candidates in [pools] weighed for Autoplay after a queue of [artists] and [genres]: more when it has one of them. */
-internal fun likeQueue(pools: Pools, library: Library, artists: Set<String>, genres: Set<String>): Pools {
+/** A song the picks stay close to, how much it leads, and the path a reason names; null when the queue leads. */
+internal class Leader(val song: Song, val weight: Double, val said: String?)
+
+/** Who leads: the songs of [lead] with an artist, album or genre, each half as much as the one before; else all of [queue]. */
+internal fun leaders(lead: List<Song>, queue: List<Song>, library: Library): List<Leader> =
+    lead.filter { library.artistsOf(it).isNotEmpty() || albumKey(it) != null || genreNames(it.genre).isNotEmpty() }
+        .mapIndexed { i, song -> Leader(song, 1.0 / (1 shl i), song.path) }
+        .ifEmpty { queue.map { Leader(it, 1.0, null) } }
+
+/**
+ * [library]'s candidates in [pools] weighed again by the songs that lead: more, and close, with an artist, an album or a
+ * genre of theirs, by the strongest of [leaders] that has it.
+ */
+internal fun likeQueue(pools: Pools, library: Library, leaders: List<Leader>): Pools {
+    // The strongest come first, and the first of each name stays.
+    fun <K> by(keys: (Song) -> Iterable<K>) = leaders.asReversed().flatMap { leader -> keys(leader.song).map { it to leader } }.toMap()
+    val artists = by { song -> library.artistsOf(song).map(Artist::name) }
+    val albums = by { listOfNotNull(albumKey(it)) }
+    val genres = by { genreNames(it.genre) }
+    val names = HashMap<String?, Set<String>>()
     val like = { scored: Scored ->
         val (song, weighed) = scored
-        library.artistsOf(song).firstOrNull { it.name in artists }?.let { weighed.add(Part.QUEUE_ARTIST, scored.weight * LIKE_ARTIST) { _ -> Reason.LikeQueue(it.name) } }
-        genreOf(song)?.takeIf { it in genres }?.let { weighed.add(Part.QUEUE_GENRE, scored.weight * LIKE_GENRE) { _ -> Reason.LikeQueue(it) } }
-        scored.copy()
+        val artist = library.artistsOf(song).filter { it.name in artists }.maxByOrNull { artists.getValue(it.name).weight }
+        val album = albumKey(song)?.let(albums::get)
+        val genre = names.getOrPut(song.genre) { genreNames(song.genre) }.mapNotNull(genres::get).maxByOrNull { it.weight }
+        if (artist != null) {
+            val leader = artists.getValue(artist.name)
+            weighed.add(Part.QUEUE_ARTIST, scored.weight * LIKE_ARTIST * leader.weight) { Reason.LikeQueue(artist.name, leader.said) }
+        } else if (album != null) {
+            weighed.add(Part.OTHER, scored.weight * LIKE_GENRE * album.weight)
+        }
+        if (genre != null) {
+            // Of two tags that share a genre, the one that names it alone.
+            val said = listOf(song, genre.song).firstOrNull { genreNames(it.genre).size == 1 } ?: song
+            weighed.add(Part.QUEUE_GENRE, scored.weight * LIKE_GENRE * genre.weight) { genreOf(said)?.let { Reason.LikeQueue(it, genre.said) } }
+        }
+        scored.copy(close = artist != null || album != null || genre != null)
     }
     return Pools(pools.familiar.map(like), pools.rediscover.map(like), pools.discover.map(like))
 }
@@ -520,24 +579,29 @@ internal fun likeQueue(pools: Pools, library: Library, artists: Set<String>, gen
 private const val QUEUE_TAIL = 20
 
 /**
- * Autoplay: [count] songs like [queue]'s (its artists and genres weigh more), to play after it. The first is a song that
- * often follows the queue's last song, when there is one and it fits; each with why it came.
+ * Autoplay: [count] songs to play after [queue], [close] of them close to the songs that [lead] (with none, to the queue's
+ * last ones), the others quiet or new ones that are not. The first is a song that often follows the queue's last song, when
+ * there is one and it fits, and takes a close one's place; loved songs fill in for what is missing. Each with why it came.
  */
 @Suppress("LongParameterList")
-fun autoplay(taste: Taste, library: Library, mix: Mix, queue: List<Song>, avoid: Set<String>, random: Random, zone: ZoneId, count: Int = AUTOPLAY_SONGS): List<Pick> {
+fun autoplay(
+    taste: Taste, library: Library, mix: Mix, queue: List<Song>, avoid: Set<String>, random: Random, zone: ZoneId, count: Int = AUTOPLAY_SONGS,
+    lead: List<Song> = emptyList(), close: Double = closeShare(Adventure.MIX, mix),
+): List<Pick> {
     val tail = queue.takeLast(QUEUE_TAIL)
-    val artists = tail.flatMap { library.artistsOf(it).map(Artist::name) }.toSet()
-    val genres = tail.mapNotNull(::genreOf).toSet()
     val last = queue.lastOrNull()
     val follow = last?.let { taste.follows[it.path] }.orEmpty()
         .firstOrNull { it.weight >= FOLLOW_MIN && it.path !in avoid }
         ?.let { library.song(it.path) }
         ?.takeIf { music(library, it) && !heldBySkips(taste.songs[it.path], taste.now) && fits(it, tail, null, library) }
-    val pools = likeQueue(pools(taste, library, avoid + listOfNotNull(follow?.path)), library, artists, genres)
+    val pools = likeQueue(pools(taste, library, avoid + listOfNotNull(follow?.path)), library, leaders(lead, tail, library)).places()
     val first = if (follow != null && last != null) Pick(follow, bucketOf(taste, follow.path), Reason.Follows(last.path)) else null
     val rest = count - (if (first != null) 1 else 0)
+    val others = (count * (1 - close)).roundToInt().coerceAtMost(rest)
+    val new = (others * mix.discover).roundToInt()
+    val wanted = mapOf(Place.LOVED to 0, Place.CLOSE to rest - others, Place.QUIET to others - new, Place.NEW to new)
     val before = tail + listOfNotNull(first?.song)
-    return listOfNotNull(first) + freshest(pools, filled(shares(mix, rest), pools), rest, before, null, taste, library, random).map { it.pick(zone) }
+    return listOfNotNull(first) + freshest(pools, filled(wanted, pools), rest, before, null, taste, library, random, reserve = Place.LOVED).map { it.pick(zone) }
 }
 
 /** Autoplay's batch: this many songs once the queue's own end, the next batch only when its last song plays (user 2026-11-22). */
@@ -553,11 +617,14 @@ data class Insert(val after: Int, val pick: Pick)
  * Smart shuffle: suggestions to put among [upcoming] (the queue's songs after [playing], in order), so about
  * [Mix.explore] of the next [SMART_WINDOW] songs are suggestions, never two in a row: one after every so many of the
  * queue's own songs, unless one already waits close ahead. Each is a rediscovery or a new song (a song that often
- * follows the one before it first), fitting the freshness rules with the songs around it; [startedAlbum] is the
- * album the user started, whose songs may run.
+ * follows the one before it first), [close] of them close to the songs that [lead] (with none, to the queue's around),
+ * fitting the freshness rules with the songs around it; [startedAlbum] is the album the user started, whose songs may run.
  */
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
-fun smartInserts(taste: Taste, library: Library, mix: Mix, playing: Song?, upcoming: List<Upcoming>, avoid: Set<String>, random: Random, zone: ZoneId, startedAlbum: String? = null): List<Insert> {
+fun smartInserts(
+    taste: Taste, library: Library, mix: Mix, playing: Song?, upcoming: List<Upcoming>, avoid: Set<String>, random: Random, zone: ZoneId, startedAlbum: String? = null,
+    lead: List<Song> = emptyList(), close: Double = closeShare(Adventure.MIX, mix),
+): List<Insert> {
     val gap = mix.oneIn - 1
     val window = upcoming.take(SMART_WINDOW)
     val slots = ArrayList<Int>()
@@ -577,16 +644,21 @@ fun smartInserts(taste: Taste, library: Library, mix: Mix, playing: Song?, upcom
         }
     }
     if (slots.isEmpty()) return emptyList()
-    val pools = pools(taste, library, avoid)
+    val around = listOfNotNull(playing) + window.filterNot { it.suggested }.map { it.song }
+    val pools = likeQueue(pools(taste, library, avoid), library, leaders(lead, around, library))
     val rediscover = (slots.size * (1 - mix.discover)).roundToInt()
     val wanted = mapOf(Bucket.REDISCOVER to rediscover, Bucket.DISCOVER to slots.size - rediscover)
-    val drawn = Bucket.entries.associateWith { bucket -> draw(pools.of(bucket), (wanted[bucket] ?: 0) * 2 + EXTRA, random).toMutableList() }
+    fun drawn(close: Boolean) = wanted.mapValues { (bucket, n) -> draw(pools.of(bucket).filter { it.close == close }, n * 2 + EXTRA, random).toMutableList() }
+    val near = drawn(close = true)
+    val far = drawn(close = false)
+    // Mostly one song is asked for at a time, so a part of a place is drawn, not rounded.
+    var closeLeft = (slots.size * close + random.nextDouble()).toInt()
     val sequence = listOfNotNull(playing) + upcoming.map { it.song }
     val offset = if (playing != null) 1 else 0
     val used = HashSet<String>()
     val out = ArrayList<Insert>()
     val taken = HashMap<Bucket, Int>()
-    for (slot in slots) {
+    for ((n, slot) in slots.withIndex()) {
         val prev = sequence[slot + offset]
         val before = buildList {
             addAll(sequence.subList(0, offset))
@@ -600,11 +672,14 @@ fun smartInserts(taste: Taste, library: Library, mix: Mix, playing: Song?, upcom
         val follow = taste.follows[prev.path].orEmpty().firstOrNull { it.weight >= FOLLOW_MIN && it.path !in avoid }
             ?.let { library.song(it.path) }?.takeIf { music(library, it) && !heldBySkips(taste.songs[it.path], taste.now) && fitsHere(it) }
         val pick = if (follow != null) {
+            closeLeft--
             Pick(follow, bucketOf(taste, follow.path), Reason.Follows(prev.path))
         } else {
             val order = listOf(Bucket.REDISCOVER, Bucket.DISCOVER).sortedByDescending { (wanted[it] ?: 0) - (taken[it] ?: 0) + random.nextDouble() * TIE }
-            val chosen = order.firstNotNullOfOrNull { bucket -> drawn.getValue(bucket).firstOrNull { fitsHere(it.song) } } ?: continue
-            drawn.getValue(chosen.bucket).remove(chosen)
+            val from = if (random.nextInt(slots.size - n) < closeLeft) listOf(near, far) else listOf(far, near)
+            val chosen = from.firstNotNullOfOrNull { drawn -> order.firstNotNullOfOrNull { bucket -> drawn.getValue(bucket).firstOrNull { fitsHere(it.song) } } } ?: continue
+            (if (chosen.close) near else far).getValue(chosen.bucket).remove(chosen)
+            if (chosen.close) closeLeft--
             chosen.pick(zone)
         }
         taken.merge(pick.bucket, 1, Int::plus)

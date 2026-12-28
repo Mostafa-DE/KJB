@@ -90,7 +90,8 @@ internal fun reasonWords(context: Context, reason: Reason, ui: LibraryUi): Strin
         is Reason.MoreFrom -> res.getString(R.string.suggest_reason_more_from, reason.artist)
         is Reason.LikeArtist -> res.getString(if (reason.often) R.string.suggest_reason_like_artist else R.string.suggest_like_title, reason.artist)
         is Reason.LikedGenre -> res.getString(R.string.suggest_reason_genre, reason.genre)
-        is Reason.LikeQueue -> res.getString(R.string.suggest_reason_queue, reason.name)
+        is Reason.LikeQueue ->
+            if (reason.song == null) res.getString(R.string.suggest_reason_queue, reason.name) else titleAt(ui, reason.song)?.let { res.getString(R.string.suggest_reason_led, reason.name, it) }
         is Reason.Friends -> res.getQuantityString(R.plurals.suggest_reason_friends, reason.count, reason.count)
         Reason.HeardToEnd -> res.getString(R.string.suggest_reason_heard_to_end)
         Reason.Favourite -> res.getString(R.string.suggest_reason_favourite)

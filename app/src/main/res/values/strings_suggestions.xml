@@ -18,6 +18,7 @@
     <string name="suggest_reason_more_from">More from %1$s, who you play a lot</string>
     <string name="suggest_reason_genre">%1$s, which you play a lot</string>
     <string name="suggest_reason_queue">More %1$s, like your queue</string>
+    <string name="suggest_reason_led">More %1$s, like %2$s</string>
     <string name="suggest_reason_like_artist">Like %1$s, who you play a lot</string>
     <plurals name="suggest_reason_friends">
         <item quantity="one">A friend loves this</item>

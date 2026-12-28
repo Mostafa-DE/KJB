@@ -11,6 +11,7 @@ import app.lyrify.player.QueuesJson
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import app.lyrify.settings.Adventure
 import app.lyrify.settings.HeldSong
 import app.lyrify.settings.Settings
 import app.lyrify.sound.SoundPoint
@@ -468,6 +469,126 @@ class SuggestionsTest {
         assertTrue(smart.songs.none { (_, song) -> queue.items.any { it.song.path == song.path } })
         val fed = book.suggest(smart.queueId, smart.songs, smart.by)
         assertEquals(smart.songs.size, fed.current!!.items.count { it.suggested == Suggested.SMART_SHUFFLE })
+    }
+
+    // The song that leads
+
+    /** 45 artists of 4 songs, the genre by artist. */
+    private val wide = Library.of(
+        (0 until 45).flatMap { a -> (0 until 4).map { n -> song("Music/Wide $a/Song $n.mp3", title = "Wide $a $n", artist = "Wide $a", album = "Wide $a", genre = "Genre ${a % 3}", id = 1_000L + a * 4 + n) } },
+        Settings(),
+    )
+
+    /** Song [n] of genre [genre], each by an artist of its own. */
+    private fun wideSong(genre: Int, n: Int): Song = wide.songs[(genre + 3 * n) * 4]
+
+    /** How a play of this evening went: [song], left after [seconds] (null: heard to its end), then a pause of [thenMinutes]. */
+    private class Evening(val song: Song, val seconds: Int? = null, val thenMinutes: Int = 0, val source: SourceKind = SourceKind.ALBUM, val playing: Boolean = false)
+
+    private fun skipped(genre: Int, vararg n: Int, source: SourceKind = SourceKind.ALBUM) = n.map { Evening(wideSong(genre, it), 5, source = source) }
+
+    /** The plays of [evening], one after the other, the last ending now. */
+    private fun played(evening: List<Evening>): List<LoggedPlay> {
+        var until = now
+        return evening.asReversed().map { one ->
+            val heard = one.seconds?.times(1_000L) ?: one.song.durationMs
+            until -= one.thenMinutes * 60_000L + heard
+            val end = if (one.playing) null else PlayEnded(if (one.seconds == null) PlayEnd.FINISHED else PlayEnd.NEXT, heard)
+            LoggedPlay(one.song.ref, until, heard, heard >= one.song.durationMs / 2, PlayStart(StartedBy.NEXT, one.source, false, null), 180, end)
+        }.asReversed()
+    }
+
+    private fun wideService(log: PlayLogStore, seed: Int = 7) =
+        Suggestions(log, { wide }, { emptyMap() }, settings, null, clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(seed))
+
+    /** The genre most of Autoplay's songs have after [service] is asked at the end of a queue of [queued]'s songs. */
+    private suspend fun leadingGenre(service: Suggestions, queued: Int = 2): String? {
+        val queue = QueueBook().play((10..12).map { wideSong(queued, it).ref }, 2, source, now).book.current!!
+        val songs = service.feed(queue, Repeat.OFF, autoplay = true).single().songs.map { wide.song(it.second.path)!! }
+        assertEquals(AUTOPLAY_SONGS, songs.size)
+        return songs.groupingBy { it.genre }.eachCount().filterValues { it >= 15 }.keys.singleOrNull()
+    }
+
+    private suspend fun after(vararg evening: List<Evening>) = leadingGenre(wideService(FakePlayLog(played(evening.toList().flatten()))))
+
+    private fun kept(genre: Int, n: Int = 0) = listOf(Evening(wideSong(genre, n)))
+
+    @Test
+    fun `Autoplay after three quick skips goes on with songs like the one then kept, not like those skipped`() = runBlocking {
+        assertEquals("Genre 1", after(kept(0), skipped(2, 1, 2, 3), kept(1)))
+    }
+
+    @Test
+    fun `two quick skips are no search, and the songs kept before still lead`() = runBlocking {
+        assertEquals("Genre 1", after(kept(1), skipped(2, 1, 2)))
+        // Three are, so what was kept before leads no more: the queue does.
+        assertEquals("Genre 2", after(kept(1), skipped(0, 1, 2, 3)))
+    }
+
+    @Test
+    fun `a song left after 40 seconds neither ends a search nor leads`() = runBlocking {
+        val left = listOf(Evening(wideSong(1, 4), 40))
+        assertEquals("Genre 2", after(kept(0), skipped(0, 1, 2, 3), left))
+        assertEquals("Genre 1", after(kept(0), skipped(0, 1, 2, 3), listOf(Evening(wideSong(0, 4), 40)), kept(1)))
+    }
+
+    @Test
+    fun `a song still playing leads from 30 seconds on`() = runBlocking {
+        assertEquals("Genre 2", after(listOf(Evening(wideSong(1, 0), 29, playing = true))))
+        assertEquals("Genre 1", after(listOf(Evening(wideSong(1, 0), 30, playing = true))))
+        assertEquals("Genre 1", after(kept(0), skipped(0, 1, 2, 3), listOf(Evening(wideSong(1, 0), 30, playing = true))))
+    }
+
+    @Test
+    fun `a pause of more than half an hour ends the lead, and the queue leads again`() = runBlocking {
+        assertEquals("Genre 1", after(listOf(Evening(wideSong(1, 0), thenMinutes = 29))))
+        assertEquals("Genre 2", after(listOf(Evening(wideSong(1, 0), thenMinutes = 31))))
+        // Also between two plays: the song after it leads alone.
+        assertEquals("Genre 0", after(listOf(Evening(wideSong(1, 0), thenMinutes = 31)), kept(0)))
+    }
+
+    @Test
+    fun `songs of a Camp or the Huddle never lead and never make a search`() = runBlocking {
+        listOf(SourceKind.CAMP, SourceKind.HUDDLE).forEach { others ->
+            assertEquals("Genre 2", after(listOf(Evening(wideSong(1, 0), source = others))))
+            val service = wideService(FakePlayLog(played(kept(1) + skipped(0, 1, 2, 3, source = others))))
+            assertEquals("$others", false to emptyList<Song>(), service.lead()!!.let { it.searching to it.songs })
+        }
+        assertEquals(true, wideService(FakePlayLog(played(kept(1) + skipped(0, 1, 2, 3)))).lead()!!.searching)
+    }
+
+    @Test
+    fun `at most four songs lead, the last kept first, each once`() = runBlocking {
+        val evening = kept(0, 1) + kept(1, 2) + kept(2, 3) + kept(0, 4) + kept(1, 5) + kept(1, 5)
+        assertEquals(listOf(wideSong(1, 5), wideSong(0, 4), wideSong(2, 3), wideSong(1, 2)), wideService(FakePlayLog(played(evening))).lead()!!.songs)
+    }
+
+    @Test
+    fun `a new lead is followed even while the taste is not built again yet`() = runBlocking {
+        val log = FakePlayLog(played(kept(0)))
+        val service = wideService(log)
+        assertEquals("Genre 0", leadingGenre(service))
+        val before = service.taste()
+        now += 45_000
+        log.plays += played(skipped(2, 1, 2, 3) + Evening(wideSong(1, 0), 30, playing = true))
+        assertEquals("Genre 1", leadingGenre(service))
+        assertTrue("the taste of before", before === service.taste())
+    }
+
+    @Test
+    fun `the setting says how many are close, and Smart shuffle follows the lead too`() = runBlocking {
+        val log = FakePlayLog(played(kept(1)))
+        val shuffled = QueueBook().play((9..14).map { wideSong(2, it).ref }, 0, source, now).book.cycleShuffle(Random(1)).cycleShuffle(Random(1)).current!!
+        val ended = QueueBook().play(listOf(wideSong(2, 9).ref), 0, source, now).book.current!!
+        listOf(Adventure.FAMILIAR to 0.9, Adventure.MIX to 0.75, Adventure.DISCOVER to 0.5).forEach { (adventure, share) ->
+            settings.now.value = Settings(suggestions = SuggestionSettings(adventure = adventure))
+            val mixedIn = (1..100).flatMap { seed -> wideService(log, seed).feed(shuffled, Repeat.OFF, autoplay = false).flatMap { it.songs } }
+            assertEquals("Smart shuffle, $adventure", share, mixedIn.count { wide.song(it.second.path)!!.genre == "Genre 1" } / mixedIn.size.toDouble(), 0.1)
+            // Nothing here has gone quiet, so those places are close ones too.
+            val batch = wideService(log).feed(ended, Repeat.OFF, autoplay = true).single().songs
+            val new = mapOf(Adventure.FAMILIAR to 1, Adventure.MIX to 3, Adventure.DISCOVER to 6).getValue(adventure)
+            assertEquals("Autoplay, $adventure", AUTOPLAY_SONGS - new, batch.count { wide.song(it.second.path)!!.genre == "Genre 1" })
+        }
     }
 
     // Why each song came into a queue
