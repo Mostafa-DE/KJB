@@ -283,7 +283,7 @@ object QueuesJson {
             playNext = (stored[PLAY_NEXT_KEY] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: false,
             // A mark a newer KJB wrote that this one does not know reads as a song like any other.
             suggested = stored[SUGGESTED_KEY]?.text()?.let { name -> Suggested.entries.firstOrNull { it.name == name } },
-            placed = false,
+            placed = (stored[PLACED_KEY] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: false,
         )
     }
 

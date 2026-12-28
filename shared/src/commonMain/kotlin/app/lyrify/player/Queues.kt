@@ -286,7 +286,7 @@ data class QueueBook(
         val queue = queue(queueId) ?: return this
         if (from == to || from !in queue.items.indices || to !in queue.items.indices) return this
         val currentUid = queue.current?.uid
-        val items = queue.items.placed(setOf(queue.items[from].song.path)).toMutableList().apply { add(to, removeAt(from)) }
+        val items = queue.items.toMutableList().apply { add(to, removeAt(from)) }
         return edit(queueId) { it.copy(items = items, index = items.indexOfFirst { item -> item.uid == currentUid }.coerceAtLeast(0)) }
     }
 
@@ -574,7 +574,7 @@ data class QueueBook(
      */
     fun unsuggest(queueId: String, by: Suggested, evenPlaced: Boolean = true): QueueBook {
         val queue = queue(queueId) ?: return this
-        val gone = queue.items.drop(queue.index + 1).filter { it.suggested == by && (evenPlaced || !it.placed) }.mapTo(HashSet()) { it.uid }
+        val gone = queue.items.drop(queue.index).filter { it.suggested == by && (evenPlaced || !it.placed) }.mapTo(HashSet()) { it.uid }
         return if (gone.isEmpty()) this else removeUids(queueId, gone)
     }
 

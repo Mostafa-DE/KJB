@@ -601,7 +601,7 @@ fun autoplay(
     val new = (others * mix.discover).roundToInt()
     val wanted = mapOf(Place.LOVED to 0, Place.CLOSE to rest - others, Place.QUIET to others - new, Place.NEW to new)
     val before = tail + listOfNotNull(first?.song)
-    return listOfNotNull(first) + freshest(pools, filled(wanted, pools), rest, before, null, taste, library, random).map { it.pick(zone) }
+    return listOfNotNull(first) + freshest(pools, filled(wanted, pools), rest, before, null, taste, library, random, reserve = Place.LOVED).map { it.pick(zone) }
 }
 
 /** Autoplay's batch: this many songs once the queue's own end, the next batch only when its last song plays (user 2026-11-22). */
