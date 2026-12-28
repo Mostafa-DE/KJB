@@ -481,7 +481,8 @@ class SuggestionsTest {
         val service = feeding()
         val auto = queueOf(1, 2, 3, start = 2).current!!
         val batch = service.feed(auto, Repeat.OFF, autoplay = true).single().songs.map { it.second.path }
-        val shuffled = queueOf(*IntArray(12) { it }).cycleShuffle(Random(1)).cycleShuffle(Random(1)).current!!
+        // An id of its own: each new book counts from the same first one.
+        val shuffled = queueOf(*IntArray(12) { it }).cycleShuffle(Random(1)).cycleShuffle(Random(1)).current!!.copy(id = "shuffled")
         val mixed = service.feed(shuffled, Repeat.OFF, autoplay = true).single { it.by == Suggested.SMART_SHUFFLE }.songs.map { it.second.path }
 
         suspend fun Suggestions.says() = batch.map { queueReason(auto.id, it) } to mixed.map { queueReason(shuffled.id, it) }
