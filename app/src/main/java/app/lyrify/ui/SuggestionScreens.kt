@@ -89,6 +89,7 @@ import app.lyrify.stats.ON_REPEAT_FROM
 import app.lyrify.stats.OnRepeat
 import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.Basis
+import app.lyrify.suggestions.ForYou
 import app.lyrify.suggestions.HealthNow
 import app.lyrify.suggestions.MoreLike
 import app.lyrify.suggestions.Pick
@@ -127,35 +128,48 @@ internal fun rememberSuggestions(): Suggestions {
 
 // For you
 
-/** For you plays as one list, "From For you". */
+/** For you plays as one list, "From For you"; its key says which list it was, by when it was made ([ForYou.at]). */
 @Composable
-private fun forYouSource(): QueueSource = QueueSource(SourceKind.SUGGESTIONS, FOR_YOU_KEY, stringResource(R.string.suggest_for_you))
+private fun forYouSource(at: Long?): QueueSource = QueueSource(SourceKind.SUGGESTIONS, listOfNotNull(FOR_YOU_KEY, at).joinToString(" "), stringResource(R.string.suggest_for_you))
 
 private const val FOR_YOU_KEY = "for-you"
 
 /**
- * Today's For you; null while it is worked out. While the app is on screen it is read again as each play ends, for its
- * songs' lines only: a new day's list is made as this comes into the page, card or row, or as the library, the songs held
- * out or the mix change.
+ * For you; null while it is worked out. Read only while it shows: its layer on its way to the screen or on it, the app on
+ * screen. Then it is read again as each play ends, for its songs' lines; those plays bring a new list only at the first
+ * read, as this comes on screen, also from under a page, or the app comes back. Not then either while For you's page is on
+ * a tab's stack, but for that [page]'s own opening, nor while For you plays or waits at a song of its own that isn't its
+ * queue's end.
  */
 @Composable
-private fun rememberForYou(library: Library?, settings: SuggestionSettings?): List<Pick>? {
+private fun rememberForYou(library: Library?, settings: SuggestionSettings?, page: Boolean = false): ForYou? {
     val suggestions = rememberSuggestions()
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    return produceState<List<Pick>?>(null, library, settings?.never, settings?.notNow, settings?.adventure) {
-        if (library == null) return@produceState
-        var stays = false
-        lifecycle.asPlaysEnd(context) {
-            value = suggestions.forYou(stays)
-            stays = true
+    val nav = LocalNavigator.current
+    val player = LocalUiGraph.current.player
+    val today = rememberToday()
+    val shown = LocalLayerHeaded.current
+    var opened by rememberSaveable { mutableStateOf(!page) }
+    return produceState<ForYou?>(null, library, settings?.never, settings?.notNow, settings?.adventure, today, shown) {
+        if (library == null || !shown) return@produceState
+        lifecycle.asPlaysEnd(context) { first ->
+            val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
+            val plays = player.ui.value?.run {
+                queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
+            }
+            value = suggestions.forYou(stays = !first || open || plays == true)
+            opened = true
         }
     }.value
 }
 
-/** [look] at once and as each play ends, while the app is on screen; one that ends during the first look is not missed. */
-private suspend fun Lifecycle.asPlaysEnd(context: Context, look: suspend () -> Unit) = repeatOnLifecycle(Lifecycle.State.STARTED) {
-    StatsGraph.counter(context).closed.onSubscription { look() }.collect { look() }
+/**
+ * [look] at once and as each play ends, while the app is on screen; one that ends during the first look is not missed. The
+ * look as the app comes back is a first one too.
+ */
+private suspend fun Lifecycle.asPlaysEnd(context: Context, look: suspend (first: Boolean) -> Unit) = repeatOnLifecycle(Lifecycle.State.STARTED) {
+    StatsGraph.counter(context).closed.onSubscription { look(true) }.collect { look(false) }
 }
 
 /** The Weekly mix plays as one list, "From Weekly mix". */
@@ -169,12 +183,12 @@ private const val MORE_LIKE_KEY = "more-like"
 /**
  * Why the song at [path] is in the list of suggestions [source] plays, or its New queue was made from, as the list's page
  * has it; null when nothing stood out, it is there no more, or its reason is not known (More like this from a KJB before
- * 4.7.1, which did not keep its parts).
+ * 4.7.1, which did not keep its parts; a For you kept no more).
  */
 internal suspend fun Suggestions.listReason(source: QueueSource, library: Library, path: String): Reason? = when (val list = source.key.replace(OWN_QUEUE_KEY, "")) {
-    FOR_YOU_KEY -> keptReason(weekly = false, path)
     WEEKLY_KEY -> keptReason(weekly = true, path)
     else -> {
+        if (list.startsWith(FOR_YOU_KEY)) return keptReason(weekly = false, path, list.substringAfter(' ', "").toLongOrNull())
         val (kind, parts, key) = list.removePrefix("$MORE_LIKE_KEY ").split(' ', limit = 3).takeIf { it.size == 3 } ?: return null
         val bases = parts.split(',').map { name -> Basis.entries.firstOrNull { it.name == name } ?: return null }.toSet()
         val seed = SeedKind.entries.firstOrNull { it.name == kind }?.let { seedOf(it, key, library) }
@@ -257,7 +271,7 @@ internal fun weekdayText(day: LocalDate): String =
  * Built for you at the top of Library (KJB 4.2, the approved mockup recap/preview-recap-v1.html, option B; compact cards
  * since fx7, the owner after r5): For you, the Weekly mix, On Repeat and Favourites as [ShelfCard]s in a row that scrolls
  * sideways from the page's start margin, a card that is left out leaving no room. A card opens its list and its art
- * plays it. For you's Play and Hide (a long press, or TalkBack's action) hide it until tomorrow's mix, the Weekly
+ * plays it. For you's Play and Hide (a long press, or TalkBack's action) hide it until tomorrow, the Weekly
  * mix's until the next mix, as For you's card did; before the first mix it counts up to it. On Repeat stays, counting up
  * to its first 5 songs. Favourites stays, with how many songs it has ([favouritesRow]). For you is left out while it is
  * off (its page's menu) or has no mix, the Weekly mix while it is off (Settings > Suggestions) or hidden.
@@ -272,12 +286,13 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val playback = rememberPlayback()
     val settings = ui.settings.suggestions
-    val picks = rememberForYou(ui.library, settings).orEmpty()
+    val forYou = rememberForYou(ui.library, settings)
+    val picks = forYou.orEmpty()
     val weekly = rememberWeekly(ui.library, settings)
     val repeat = rememberOnRepeat(ui.library)
     val today = rememberToday().toJavaLocalDate()
     val now = System.currentTimeMillis()
-    val forYouSource = forYouSource()
+    val forYouSource = forYouSource(forYou?.at)
     val weeklySource = weeklySource()
     val onRepeatSource = onRepeatSource()
     // On Library's tabs a sideways finger on the row scrolls it, and turns the tab only at its ends (LocalSidewaysRows).
@@ -497,7 +512,7 @@ private val SHELF_CORNER = 10.dp
 private val SHELF_COUNT_SMALLEST = 7.dp
 
 /**
- * For you's card hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
+ * For you's card hidden until the next day ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
  * zone): its Hide, and its Play, which plays the mix the card stood for.
  */
 internal fun SuggestionSettings.hiddenTillTomorrow(now: ZonedDateTime): SuggestionSettings =
@@ -518,10 +533,10 @@ fun ForYouInsights(modifier: Modifier = Modifier) {
     val nav = LocalNavigator.current
     val ui = rememberLibraryUi() ?: return
     val playback = rememberPlayback()
-    val picks = rememberForYou(ui.library, ui.settings.suggestions).orEmpty()
+    val picks = rememberForYou(ui.library, ui.settings.suggestions) ?: return
     if (picks.isEmpty()) return
     val refs = picks.map { it.song.ref }
-    val source = forYouSource()
+    val source = forYouSource(picks.at)
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
     Row(
@@ -577,7 +592,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
     val context = LocalContext.current
     val store = rememberSettingsStore()
     val scope = rememberCoroutineScope()
-    val listed = rememberForYou(library, ui.settings.suggestions)
+    val listed = rememberForYou(library, ui.settings.suggestions, page = true)
     val picks = listed.orEmpty()
     val songs = picks.map { it.song }
     val reasons = reasonsOf(context, picks, ui)
@@ -585,7 +600,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
     val card = ui.settings.suggestions.forYouCard
     val title = stringResource(R.string.suggest_for_you)
     // Picks in their own order: a long list of them has the handle.
-    SongListFrame(ui, songs, forYouSource(), loaded = listed != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
+    SongListFrame(ui, songs, forYouSource(listed?.at), loaded = listed != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
         BackTopBar(title, under, backdrop, actions = {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.suggest_for_you_more), { menu = true })
@@ -602,7 +617,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
             val minutes = TimeUnit.MILLISECONDS.toMinutes(songs.sumOf { it.durationMs.coerceAtLeast(0) }).toInt()
             Text(
                 listOf(
-                    DateUtils.formatDateTime(context, System.currentTimeMillis(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
+                    DateUtils.formatDateTime(context, (listed?.day ?: LocalDate.now()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
                     pluralStringResource(R.plurals.lib_songs, songs.size, songs.size),
                     pluralStringResource(R.plurals.lib_minutes, minutes, minutes),
                 ).joinToString(" · "),
