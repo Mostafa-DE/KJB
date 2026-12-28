@@ -200,7 +200,7 @@ class BookPlaybackTest {
 
     // The place, kept as the book plays
 
-    private class Run(val port: FakeExtrasPort, val store: BookStore, val driver: BookDriver, var playing: PlayingBook?) {
+    private inner class Run(val port: FakeExtrasPort, val store: BookStore, val driver: BookDriver, var playing: PlayingBook?) {
         /** Where the book was taken. */
         val went = mutableListOf<BookStart>()
 
@@ -210,7 +210,7 @@ class BookPlaybackTest {
 
         /** The song [uid] of the queue starts, by itself unless [picked]. */
         fun starts(uid: Long, natural: Boolean = false, picked: Boolean = false) {
-            start = SongStart("queue", null, picked)
+            start = SongStart(bookQueue().current, null, picked)
             driver.songStarted(uid, lap = false, natural)
         }
     }
