@@ -331,6 +331,12 @@ class SuggestionsTest {
         assertEquals(listOf(Reason.Favourite, Reason.LikedGenre("Genre 1"), Reason.LikedGenre("Genre 1"), null, null), listOf(" 30", " 20", " 20#q4", "", " 10").map { says(it) })
         file.writeText("{${list(30, Reason.Favourite)},\"before\":{${list(null, Reason.LikedGenre("Genre 1"))}}}")
         assertEquals("of 4.7.0", listOf(Reason.LikedGenre("Genre 1"), Reason.LikedGenre("Genre 1")), listOf("", "#q4").map { says(it) })
+        // The list before is corrected by the plays like the last: this song was heard at least once.
+        for ((since, line) in listOf(0L to null, now to Reason.NotSince(now))) {
+            file.writeText("{${list(30, Reason.Favourite)},\"before\":{${list(20, Reason.NotSince(since))}}}")
+            assertEquals("not played since $since", line, says(" 20"))
+        }
+        file.writeText("{${list(30, Reason.Favourite)}}")
         // KJB started again the next morning, its first look at For you making the day's list.
         now += day
         assertNotEquals(30L, suggestions().forYou().at)
