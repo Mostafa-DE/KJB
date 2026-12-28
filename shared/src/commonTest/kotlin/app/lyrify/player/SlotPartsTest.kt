@@ -751,8 +751,8 @@ class SlotPartsTest {
 
     @Test
     fun aPartHeardAsMusicIsKeptOnceItsFolderIsABookAgainAndOneBeforeTheLibraryIsReadIsNot() = runTest {
-        for ((read, positionMs) in listOf(folderAsMusic to 5_000L, LibraryState.Loading to 0L)) {
-            val rig = Rig(this, folderParts)
+        for ((read, positionMs) in listOf(folderAsMusic to 5_000L, LibraryState.Loading to 0L)) for (tapped in listOf(false, true)) {
+            val rig = Rig(this, folderParts + lantern)
             val book = rig.library.books.single()
             rig.play(bookSource(book))
             rig.rendered(599_000)
@@ -761,8 +761,13 @@ class SlotPartsTest {
             rig.rendered(5_000, slot = 1)
             rig.engine.setPlayWhenReady(false)
             rig.read.value = LibraryState.Ready(rig.library)
-            rig.close()
-            assertEquals(BookPlace(1, positionMs), rig.books.state.value.placeOf(book), "$positionMs")
+            runCurrent()
+            if (tapped) {
+                rig.core.change { it.play(listOf(lantern.ref), 0, album, rig.core.now()).book }
+                rig.sync()
+                runCurrent()
+            } else rig.close()
+            assertEquals(BookPlace(1, positionMs), rig.books.state.value.placeOf(book), "$positionMs, music tapped: $tapped")
         }
     }
 
@@ -813,6 +818,19 @@ class SlotPartsTest {
             assertEquals(BookPlace(2, 0), rig.books.state.value.placeOf(book), what)
             standsIn(rig, what, 2, 0, plays = plays || songs === between)
         }
+    }
+
+    @Test
+    fun thePartLeftByNextIsKeptWhereItWasLastHeard() = runTest {
+        val rig = Rig(this, folderParts)
+        val book = rig.library.books.single()
+        rig.play(bookSource(book), index = 1)
+        rig.rendered(1_000)
+        rig.rendered(5_000)
+        advanceTimeBy(1_100)
+        rig.engine.seek(2, 0)
+        runCurrent()
+        assertEquals(BookPlace(1, 5_000), rig.books.state.value.placeOf(book))
     }
 
     @Test

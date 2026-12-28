@@ -357,7 +357,7 @@ class BookDriver(
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
         launch { store.state.collect { goBack() } }
-        // Marked as a book again, the part the player stands in is the book's, also while paused.
+        // At each new list (a book marked, "Not a book", a scan) the part the player stands in is looked up anew, also while paused.
         launch { library.drop(1).collect { look() } }
         launch {
             store.marked.collect { id ->

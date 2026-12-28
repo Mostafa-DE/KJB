@@ -68,10 +68,12 @@ class BookSessionTest {
         was: Wired? = null, killed: Boolean = false, known: Library = library,
     ) {
         private val read = MutableStateFlow<LibraryState>(LibraryState.Ready(known))
-        var known: Library
-            get() = (read.value as LibraryState.Ready).library
+
+        /** The library as the player knows it, null before it is read. */
+        var known: Library?
+            get() = (read.value as? LibraryState.Ready)?.library
             set(library) {
-                read.value = LibraryState.Ready(library)
+                read.value = library?.let(LibraryState::Ready) ?: LibraryState.Loading
             }
         private val before = was?.takeUnless { killed }
         private var storedQueues: QueueBook = was?.let { withPlace(it.storedQueues, it.storedPlace) } ?: QueueBook().play(songs.map { it.ref }, index, bookSource(book), now = 1).book.place(index, positionMs)
@@ -98,7 +100,7 @@ class BookSessionTest {
 
         private fun savePlace() = engine.loaded.getOrNull(engine.index)?.let { core.savePlace(it, engine.positionMs) }
 
-        private fun sync(queues: QueueBook) = bridge.sync(queues, known.resolver::find)
+        private fun sync(queues: QueueBook) = bridge.sync(queues, (known ?: library).resolver::find)
 
         init {
             val playing = MutableStateFlow(false)
@@ -136,7 +138,7 @@ class BookSessionTest {
                 override fun onEnded() = sleep.queueEnded()
             })
             alive.launch { sleep.run() }
-            driver = BookDriver(EngineExtras(engine), { playingBook(core.book.value.current, this@Wired.known, engine.loaded.getOrNull(engine.index)) }, store, { start -> core.upkeep { it.toPlace(start, this@Wired.known, core.now()).book } }, core::savePlace, core::started, read) { test.testScheduler.currentTime }
+            driver = BookDriver(EngineExtras(engine), { playingBook(core.book.value.current, this@Wired.known, engine.loaded.getOrNull(engine.index)) }, store, { start -> core.upkeep { it.toPlace(start, this@Wired.known ?: library, core.now()).book } }, core::savePlace, core::started, read) { test.testScheduler.currentTime }
             engine.addListener(object : EngineListener {
                 override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) = driver.songStarted(uid, lap, natural)
 
@@ -654,6 +656,42 @@ class BookSessionTest {
             }
             assertEquals("$what: the player", songs.size - 2 to songs.size - 1, run.engine.index to run.engine.loaded.size)
             run.standsIn(what, 2, 0, plays = plays || songs !== parts)
+        }
+    }
+
+    @Test
+    fun `the part left by Next is kept where it was last heard, the one picked only when the player falls silent to load it`() = runTest {
+        for ((crossfade, now) in listOf(0 to 1, 6 to 2)) {
+            val run = Wired(this, InMemory(), index = 1, positionMs = 300_000, crossfade = crossfade)
+            val kept = mutableListOf<BookPlace>()
+            backgroundScope.launch(Dispatchers.Unconfined) { run.store.state.collect { kept += it.placeOf(book) } }
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(5_000)
+            run.engine.seek(2, 0)
+            run.rig.run(100)
+            run.kill()
+            assertEquals("crossfade $crossfade", 2, run.engine.index)
+            assertTrue("crossfade $crossfade: $kept", kept.any { it.partIndex == 1 && it.positionMs in 303_000..305_500 })
+            assertEquals("crossfade $crossfade: $kept", now, kept.last().partIndex)
+        }
+    }
+
+    @Test
+    fun `a part heard as music is kept once its folder is a book again, one before the library is read is not`() = runTest {
+        for (crossfade in listOf(0, 6)) for ((read, positions) in listOf(asMusic to 3_500L..6_000L, null to 0L..0L)) {
+            val run = Wired(this, InMemory(), positionMs = 595_000, crossfade = crossfade)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(1_000)
+            run.known = read
+            run.rig.run(9_000)
+            assertEquals("crossfade $crossfade", 1, run.engine.index)
+            run.engine.setPlayWhenReady(false)
+            run.rig.run(100)
+            run.known = library
+            run.rig.run(100)
+            run.close()
+            val place = run.store.state.value.placeOf(book)
+            assertTrue("crossfade $crossfade, read: ${read != null}, kept $place", place.partIndex == 1 && place.positionMs in positions)
         }
     }
 
