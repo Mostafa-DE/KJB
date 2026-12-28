@@ -139,6 +139,10 @@ class SkipsAppTest {
     private val core get() = PlayerGraph.core(app)
     private val queue get() = checkNotNull(core.book.value.current)
     private val waiting get() = queue.items.drop(queue.index + 1)
+
+    /** A song of [genre] that is not in the queue: Autoplay's songs are drawn, so any other may be there already. */
+    private fun unqueued(genre: Int): SongRef = (0 until 15).map { wideSong(genre, it).ref }.first { song -> queue.items.none { it.song == song } }
+
     private var clock = System.currentTimeMillis() - 10 * 60_000L
     private var playId = 100L
 
@@ -198,8 +202,8 @@ class SkipsAppTest {
     @Test
     fun `after a search the waiting suggestions are picked again 30 seconds into the song kept, the user's own songs stay`() = withAutoplay {
         search()
-        val found = wideSong(1, 0).ref
-        val own = wideSong(0, 14).ref
+        val found = unqueued(1)
+        val own = unqueued(0)
         core.change { it.addTo(it.currentId!!, listOf(own))!!.book.playNext(listOf(found), queue.source, clock)!!.book }
         val before = waiting.drop(1)
         assertEquals(own, before.last().song)
@@ -356,12 +360,13 @@ class SkipsAppTest {
         core.change { it.play((0 until 14).map { n -> wideSong(2, n).ref }, 0, QueueSource(SourceKind.PLAYLIST, "walk", "Long walk"), clock).book.cycleShuffle(Random(7)).cycleShuffle(Random(7)) }
         until("Smart shuffle's songs") { waiting.any { it.suggested == Suggested.SMART_SHUFFLE } }
         search()
-        core.change { it.playNext(listOf(wideSong(1, 0).ref), queue.source, clock)!!.book }
+        val found = unqueued(1)
+        core.change { it.playNext(listOf(found), queue.source, clock)!!.book }
         plays(queue.index + 1, 25, left = false)
         settled()
         val (mixed, own) = waiting.partition { it.suggested != null }
         assertTrue("set-up: suggestions wait", mixed.isNotEmpty())
-        StatsGraph.counter(app).onEvent(PlayEvent.Position(playId, wideSong(1, 0).ref, clock + 5_000, 30_000, playing = true))
+        StatsGraph.counter(app).onEvent(PlayEvent.Position(playId, found, clock + 5_000, 30_000, playing = true))
         until("picked again") { waiting.none { it in mixed } && waiting.any { it.suggested == Suggested.SMART_SHUFFLE } }
         assertEquals(own, waiting.filter { it.suggested == null })
     }
@@ -461,7 +466,7 @@ class SkipsAppTest {
         search()
         assertTrue(done { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = false)) } })
         until("Autoplay's songs gone") { waiting.isEmpty() }
-        core.change { it.playNext(listOf(wideSong(1, 0).ref), queue.source, clock)!!.book }
+        core.change { it.playNext(listOf(unqueued(1)), queue.source, clock)!!.book }
         assertEquals(found, queue.index + 1)
         plays(found, 45, left = false)
         settled()
@@ -472,7 +477,7 @@ class SkipsAppTest {
         search()
         core.setRepeat(Repeat.ALL)
         until("Autoplay's songs gone again") { waiting.isEmpty() }
-        core.change { it.playNext(listOf(wideSong(1, 1).ref), queue.source, clock)!!.book }
+        core.change { it.playNext(listOf(unqueued(1)), queue.source, clock)!!.book }
         plays(queue.index + 1, 45, left = false)
         settled()
         assertEquals("Repeat on", emptyList<QueueItem>(), waiting)
