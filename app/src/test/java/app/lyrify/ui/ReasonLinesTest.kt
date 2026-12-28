@@ -1177,6 +1177,17 @@ class ReasonLinesTest {
         assertEquals("under the album", before, madeAt())
         back()
         waitFor("back from the album") { madeAt() == clock }
+        settle()
+
+        // The app only left and opened again is no turn: the look after that one, too, is a first one.
+        awayAndBack()
+        settle()
+        playThrough(20)
+        goTo = Page.Album("made-up")
+        waitFor("an album over it once more") { compose.onAllNodes(tile).fetchSemanticsNodes().isEmpty() }
+        settle()
+        back()
+        waitFor("back from it, the app left before") { madeAt() == clock }
     }
 
     /** A real turn of the phone: the activity is made again and draws the shell from what the old one saved. */
