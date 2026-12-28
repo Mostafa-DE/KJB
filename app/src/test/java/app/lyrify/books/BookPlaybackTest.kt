@@ -2578,6 +2578,24 @@ class BookPlaybackTest {
     }
 
     @Test
+    fun `a part picked after one found late is kept when it is left for music unheard`() = runTest {
+        val run = Late(this, keptAt(0, 590_000), queues = bookQueue(), known = asMusic, fails = false)
+        // Loading would keep the part picked at once.
+        run.buffers = false
+        run.page.play()
+        run.hear(5)
+        run.byItself(1)
+        run.known = library
+        runCurrent()
+        run.page.jump(run.core.book.value.currentId!!, 2)
+        runCurrent()
+        run.playMusic()
+        runCurrent()
+        run.kill()
+        assertEquals(BookPlace(2, 0), run.kept.placeOf(book))
+    }
+
+    @Test
     fun `a part left before its end is kept where it was last heard, one taken out at the part after it`() = runTest {
         for (finished in listOf(false, true)) {
             val kept = if (finished) BookState().finished(book, now = 1) else keptAt(1, 300_000)
