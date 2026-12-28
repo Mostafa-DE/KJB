@@ -6,11 +6,13 @@ import app.lyrify.library.albumKey
 import app.lyrify.library.search.SearchIndex
 import app.lyrify.library.search.searchSource
 import app.lyrify.library.song
+import app.lyrify.player.Move
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import app.lyrify.player.playTurn
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
@@ -120,7 +122,7 @@ class SkipsTest {
     private fun muchLater(plays: List<LoggedPlay>) = plays.maxOf { it.startedAt } + 2 * weights.skipRestMostMs
 
     /** The rest after skips on [days] days. */
-    private fun rest(days: Int) = minOf(days * weights.skipRestMs, weights.skipRestMostMs)
+    private fun rest(days: Int) = minOf(weights.skipRestMs shl (days - 1), weights.skipRestMostMs)
 
     /** One evening's plays a minute apart, from [at] on. */
     private fun oneEvening(at: Long, vararg plays: (Long) -> LoggedPlay) = plays.mapIndexed { i, play -> play(at + i * minute) }
@@ -164,6 +166,17 @@ class SkipsTest {
         val twice = listOf(skip(TARGET, evening), skip(TARGET, evening + 9 * day))
         assertGone(TARGET, twice, evening + 9 * day + rest(2) - hour)
         assertOffered(TARGET, twice, evening + 9 * day + rest(2) + hour)
+    }
+
+    @Test
+    fun `a song skipped on six days rests 1, 2, 4, 8, 16 and then 30 days`() {
+        val rests = listOf(1, 2, 4, 8, 16, 30)
+        val skips = rests.indices.map { n -> skip(TARGET, evening + rests.take(n).sumOf { it + 1 } * day, by = StartedBy.SUGGESTED) }
+        for ((n, days) in rests.withIndex()) {
+            val so = skips.take(n + 1)
+            assertGone(TARGET, so, so.last().startedAt + days * day - hour, said = "after ${n + 1} days")
+            assertOffered(TARGET, so, so.last().startedAt + days * day + hour, said = "after ${n + 1} days")
+        }
     }
 
     @Test
@@ -253,11 +266,36 @@ class SkipsTest {
 
     @Test
     fun `only a skip in the first 30 seconds is one`() {
-        val at = evening + day + hour
-        assertGone(TARGET, listOf(skip(TARGET, evening, leftAtMs = weights.earlySkipMs - 1)), at)
-        assertOffered(TARGET, listOf(skip(TARGET, evening, leftAtMs = weights.earlySkipMs)), at)
-        assertOffered(TARGET, listOf(skip(TARGET, evening, how = PlayEnd.BACK)), at)
-        assertOffered(TARGET, listOf(skip(TARGET, evening, how = PlayEnd.STOPPED)), at)
+        // Two days of them, as one day's rest is over when a song played may come again.
+        fun twice(leftAtMs: Long = 5_000, how: PlayEnd = PlayEnd.NEXT) = List(2) { skip(TARGET, evening + it * day, how = how, leftAtMs = leftAtMs) }
+        val at = evening + 2 * day + hour
+        assertGone(TARGET, twice(leftAtMs = weights.earlySkipMs - 1), at)
+        assertOffered(TARGET, twice(leftAtMs = weights.earlySkipMs), at)
+        assertOffered(TARGET, twice(how = PlayEnd.BACK), at)
+        assertOffered(TARGET, twice(how = PlayEnd.STOPPED), at)
+    }
+
+    /** [TARGET] skipped on as many days as hold a song out, in a queue of [source], [added] there by the user or not, each time brought by [move]. */
+    private fun skippedIn(source: SourceKind, move: Move, added: Boolean = false): List<LoggedPlay> {
+        val place = QueueSource(source, "made up", "Made up")
+        val alone = QueueBook().play(listOf(songs[1].ref), 0, place, evening).book
+        val queue = (if (added) alone.addToCurrent(listOf(songs[TARGET].ref), place, evening)!!.book else QueueBook().play(listOf(songs[1].ref, songs[TARGET].ref), 0, place, evening).book).current!!
+        val item = queue.items.single { it.song == songs[TARGET].ref }
+        val by = playTurn(natural = false, move, item.playNext, queue.suggests(item)).second
+        return List(weights.skipDaysOut) { skip(TARGET, evening + it * day, by = by, source = source) }
+    }
+
+    @Test
+    fun `a song of a list KJB made only rests, and one the user tapped there or added to it is their own`() {
+        val listed = skippedIn(SourceKind.SUGGESTIONS, Move.NEXT)
+        assertGone(TARGET, listed, listed.last().startedAt + rest(listed.size) - hour)
+        assertOffered(TARGET, listed, listed.last().startedAt + rest(listed.size) + hour)
+        val own = mapOf(
+            "in an album" to skippedIn(SourceKind.ALBUM, Move.NEXT),
+            "tapped in For you" to skippedIn(SourceKind.SUGGESTIONS, Move.PICK),
+            "added to For you's queue" to skippedIn(SourceKind.SUGGESTIONS, Move.NEXT, added = true),
+        )
+        own.forEach { (where, plays) -> assertGone(TARGET, plays, muchLater(plays), said = where) }
     }
 
     // A run of skips: a search for a mood
@@ -282,9 +320,10 @@ class SkipsTest {
 
     @Test
     fun `a run neither shortens nor lengthens the rest of a song skipped alone before it`() {
-        val plays = listOf(skip(TARGET, evening)) + oneEvening(evening + 2 * day, next(TARGET), next(4), next(6))
-        assertGone(TARGET, plays, evening + rest(1) - hour)
-        assertOffered(TARGET, plays, evening + rest(1) + hour)
+        val alone = List(3) { skip(TARGET, evening + it * day, by = StartedBy.SUGGESTED) }
+        val plays = alone + oneEvening(evening + 3 * day, next(TARGET), next(4), next(6))
+        assertGone(TARGET, plays, alone.last().startedAt + rest(3) - hour)
+        assertOffered(TARGET, plays, alone.last().startedAt + rest(3) + hour)
     }
 
     @Test
@@ -357,9 +396,11 @@ class SkipsTest {
     @Test
     fun `For you is never empty for rests alone, the longest rested first, and what is held out stays out`() = runBlocking {
         val few = Library.of(songs.take(9), Settings())
-        val at = evening + 5 * day
+        val at = evening + 4 * day
         val rested = listOf(6, 1, 0, 7, 2, 5)
-        val skips = rested.mapIndexed { i, n -> skip(n, evening + i * 12 * hour) } + skip(4, evening + hour) + (0 until weights.skipDaysOut).map { skip(3, evening + it * day + 2 * hour) }
+        val skips = (0 until weights.skipDaysOut).flatMap { d ->
+            (rested + 4).mapIndexed { i, n -> skip(n, evening + d * day + i * hour, by = StartedBy.SUGGESTED) } + skip(3, evening + d * day + 7 * hour)
+        }
         // Song 8 was played lately, which is no rest.
         val log = FakePlayLog((skips + skip(8, at - hour) + goneHeard(60, at - minute)).sortedBy { it.startedAt })
         val service = service(log, { at }, library = few, held = SuggestionSettings().never(songs[4].ref, at))

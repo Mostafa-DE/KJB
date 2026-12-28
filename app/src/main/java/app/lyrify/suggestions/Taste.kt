@@ -34,9 +34,9 @@ import kotlin.math.sqrt
  * for a late one.
  *
  * A skip in a song's first [earlySkipMs] never lowers its liking: it means "not now" (user, 2026-12-28). The song rests
- * [skipRestMs] for each day it was skipped since it was last heard, at most [skipRestMostMs]; skipped by the user's own
- * choice on [skipDaysOut] such days, it is held out until it is heard again. [runSkips] or more in a row are a search for
- * a mood and say nothing against their songs, which rest [runRestMs]. The rests are first guesses.
+ * [skipRestMs], twice as long for each further day it is skipped before it is heard, at most [skipRestMostMs]; skipped by
+ * the user's own choice on [skipDaysOut] such days, it is held out until it is heard again. [runSkips] or more in a row are
+ * a search for a mood and say nothing against their songs, which rest [runRestMs]. The rests are first guesses.
  */
 data class Weights(
     val picked: Double = 2.0,
@@ -48,7 +48,7 @@ data class Weights(
     val favourite: Double = 1.5,
     val decay: Double = 0.5,
     val lapsPerDay: Int = 3,
-    val skipRestMs: Long = 7 * 86_400_000L,
+    val skipRestMs: Long = 86_400_000L,
     val skipRestMostMs: Long = NOT_NOW_MS,
     val skipDaysOut: Int = 3,
     val runSkips: Int = 3,
@@ -447,7 +447,7 @@ private fun songTastes(
         out[b.path] = SongTaste(
             b.path, b.times.toLongArray(), b.values.toDoubleArray(), b.counted, b.picks, b.heardFully, b.earlySkips, b.suggested, b.ended, b.first, b.last, b.lastCounted,
             b.love, b.byMonth, b.playedByMonth, b.lastSkip,
-            restsUntil = max(b.restedAt + min(b.restDays * weights.skipRestMs, weights.skipRestMostMs), b.searchedAt + weights.runRestMs),
+            restsUntil = max(b.restedAt + min(weights.skipRestMs * 2.0.pow(b.restDays - 1), weights.skipRestMostMs.toDouble()).toLong(), b.searchedAt + weights.runRestMs),
             heldOut = b.ownSkipDays >= weights.skipDaysOut && heart == null && b.love < LOVED,
             heart, b.byPart,
         )

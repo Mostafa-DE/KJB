@@ -302,10 +302,10 @@ class SuggestionsTest {
     @Test
     fun `Why this tells of the user's skips only while they hold the song back`() = runBlocking {
         fun skip(n: Int, at: Long) = play(n, at, end = PlayEnded(PlayEnd.NEXT, 3_000)).copy(counted = false, heardMs = 3_000)
-        log.plays += listOf(skip(41, now - 2 * day), skip(42, now - 9 * day), skip(43, now - 40 * day), skip(43, now - 39 * day), skip(43, now - 38 * day))
+        log.plays += listOf(skip(41, now - day / 2), skip(42, now - 9 * day), skip(43, now - 40 * day), skip(43, now - 39 * day), skip(43, now - 38 * day))
         val service = suggestions(file = null)
         val rests = service.why(songs[41])!!
-        assertEquals(false to now - 2 * day + Weights().skipRestMs, rests.leftOut to rests.restsUntil)
+        assertEquals(false to now - day / 2 + Weights().skipRestMs, rests.leftOut to rests.restsUntil)
         assertEquals("rested long enough", false to null, service.why(songs[42])!!.let { it.leftOut to it.restsUntil })
         assertTrue(service.why(songs[43])!!.leftOut)
         assertEquals(false to null, service.why(songs[1])!!.let { it.leftOut to it.restsUntil })

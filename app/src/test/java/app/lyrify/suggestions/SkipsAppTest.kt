@@ -84,11 +84,11 @@ class SkipsAppTest {
     }
 
     @Test
-    fun `a song skipped in the player two days ago rests, and one skipped before its rest was over is back`() = afresh {
+    fun `a song skipped in the player half a day ago rests, and one whose rest is over is back`() = afresh {
         val now = System.currentTimeMillis()
         until("the library read") { LibraryGraph.repository(app).state.value is LibraryState.Ready }
         skipped(1, songs[2], now - Weights().skipRestMs - day)
-        skipped(2, songs[1], now - 2 * day)
+        skipped(2, songs[1], now - day / 2)
         until("two plays kept") { StatsGraph.log(app).all()?.count { it.end?.how == PlayEnd.NEXT } == 2 }
 
         val more = done { SuggestionsGraph.suggestions(app).moreLike(Seed.OfSong(songs[0]), Basis.entries.toSet()) }
