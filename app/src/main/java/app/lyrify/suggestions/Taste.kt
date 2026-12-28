@@ -166,6 +166,11 @@ internal const val DAY_MS: Double = 86_400_000.0
 /** A song that often comes after another: [path], and how strongly ([weight]: picked transitions count most). */
 data class Follow(val path: String, val weight: Double)
 
+/** What a song's score is made of: its [plays] now, its [favourite] boost, and its boost from [looks] (opened, searched for). */
+class Liking(val plays: Double, val favourite: Double, val looks: Double) {
+    val all: Double = plays + favourite + looks
+}
+
 /**
  * Everything suggestions know about the user's taste at [now]: each song played ([songs], by its path in the library now),
  * each song's [score] (its activation now, its favourite boost and its interest boost), the artists, albums and genres
@@ -176,7 +181,7 @@ class Taste(
     val now: Long,
     val weights: Weights,
     val songs: Map<String, SongTaste>,
-    private val scores: Map<String, Double>,
+    private val likings: Map<String, Liking>,
     private val artists: Map<String, Double>,
     private val albums: Map<String, Double>,
     private val genres: Map<String, Double>,
@@ -189,7 +194,10 @@ class Taste(
     val outcomes: List<Outcome> = emptyList(),
 ) {
     /** The song at [path]'s score now; 0 for a song never played and no favourite. */
-    fun score(path: String): Double = scores[path] ?: 0.0
+    fun score(path: String): Double = likings[path]?.all ?: 0.0
+
+    /** What [score] is made of. */
+    fun liking(path: String): Liking? = likings[path]
 
     fun artist(name: String): Double = artists[name] ?: 0.0
 
@@ -224,21 +232,21 @@ class Taste(
             val outcomes = ArrayList<Outcome>()
             val songs = songTastes(plays, songOf, favourites, library, zone, weights, outcomes)
             val interest = interest(interactions, library, now)
-            val scores = HashMap<String, Double>(songs.size)
+            val likings = HashMap<String, Liking>(songs.size)
             songs.values.forEach { taste ->
-                scores[taste.path] = taste.activation(now, weights.decay) + (if (taste.favourite) weights.favourite else 0.0) + (interest.songs[taste.path] ?: 0.0)
+                likings[taste.path] = Liking(taste.activation(now, weights.decay), if (taste.favourite) weights.favourite else 0.0, interest.songs[taste.path] ?: 0.0)
             }
             // A song with no play but a favourite or an interest still says something.
-            favourites.keys.forEach { path -> if (path !in scores && library.song(path)?.let { music(library, it) } == true) scores[path] = weights.favourite }
-            interest.songs.forEach { (path, boost) -> scores.merge(path, boost) { a, _ -> a } }
+            favourites.keys.forEach { path -> if (path !in likings && library.song(path)?.let { music(library, it) } == true) likings[path] = Liking(0.0, weights.favourite, 0.0) }
+            interest.songs.forEach { (path, boost) -> likings.putIfAbsent(path, Liking(0.0, 0.0, boost)) }
             val artistRaw = HashMap<String, Double>()
             val albumRaw = HashMap<String, Double>()
             val genreRaw = HashMap<String, Double>()
-            scores.forEach { (path, score) ->
+            likings.forEach { (path, liking) ->
                 val song = library.song(path) ?: return@forEach
-                library.artistsOf(song).forEach { artistRaw.merge(it.name, score, Double::plus) }
-                albumKey(song)?.let { albumRaw.merge(it, score, Double::plus) }
-                genreOf(song)?.let { genreRaw.merge(it, score, Double::plus) }
+                library.artistsOf(song).forEach { artistRaw.merge(it.name, liking.all, Double::plus) }
+                albumKey(song)?.let { albumRaw.merge(it, liking.all, Double::plus) }
+                genreOf(song)?.let { genreRaw.merge(it, liking.all, Double::plus) }
             }
             interest.artists.forEach { (name, boost) -> artistRaw.merge(name, boost, Double::plus) }
             interest.albums.forEach { (key, boost) -> albumRaw.merge(key, boost, Double::plus) }
@@ -247,7 +255,7 @@ class Taste(
                 now = now,
                 weights = weights,
                 songs = songs,
-                scores = scores,
+                likings = likings,
                 artists = scaled(artistRaw),
                 albums = scaled(albumRaw),
                 genres = scaled(genreRaw),

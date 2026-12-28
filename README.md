@@ -38,8 +38,9 @@ in an app store.
   or the widget's Reconfigure on the home screen.
 - Suggestions from your own plays (Settings > Suggestions): Autoplay goes on with songs like your queue when it ends,
   Smart shuffle (the Shuffle button's third step) mixes suggestions in, For you has 20 songs a day, and More like this
-  starts from any song, album or artist. Each one says why; Not now and Never suggest this keep a song out. KJB also
-  learns slowly, in the background, which artists are like the ones you play (see "What leaves your phone").
+  starts from any song, album or artist. Each one says why when one thing stood out; Not now and Never suggest this keep
+  a song out. A song you skip rests for a while instead of being liked less. KJB also learns slowly, in the background,
+  which artists are like the ones you play (see "What leaves your phone").
 - Keep this mood (the player's menu, or a song's): the queue goes on with songs of the same mood, learning from what
   you keep and skip. KJB listens to each song once, on your phone, while it charges and you are not using it, to know
   how songs sound (Settings > Suggestions shows how far it is, with a Pause switch). Its sound models download once,

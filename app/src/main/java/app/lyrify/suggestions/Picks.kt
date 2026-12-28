@@ -6,6 +6,8 @@ import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.albumKey
 import app.lyrify.settings.Adventure
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -17,7 +19,7 @@ import kotlin.random.Random
 
 // From the taste to the songs each surface suggests: the three buckets and their candidates, the mix and how it learns,
 // the freshness rules (no song again within 50 songs or a day, no artist twice within 3 songs, at most 2 of one album in
-// a row) with the freshest of several draws kept (Spotify's "Fewer Repeats"), and each pick's reason. Pure.
+// a row) with the freshest of several draws kept (Spotify's "Fewer Repeats"), and why each pick came. Pure.
 
 /** Where a suggestion comes from: songs you love now, songs you loved that went quiet, songs new to you. */
 enum class Bucket { FAMILIAR, REDISCOVER, DISCOVER }
@@ -37,62 +39,120 @@ fun bucketAt(counted: Int, lastPlayedAt: Long?, at: Long): Bucket = when {
 
 internal fun bucketOf(taste: Taste, path: String): Bucket = taste.songs[path].let { bucketAt(it?.counted ?: 0, it?.lastPlayedAt, taste.now) }
 
-/** Why a song is suggested, in plain words on screen (ui/SuggestionScreens.kt says them). */
+/**
+ * Why a song is suggested, in plain words on screen (ui/SuggestionSheets.kt says them). Kept with the list or the queue it
+ * was made for, so the names here are fixed; a song is its path, a month any moment in it.
+ */
+@Serializable
 sealed interface Reason {
     /** "You picked this 9 times in October". */
-    data class Picked(val times: Int, val month: YearMonth) : Reason
+    @Serializable @SerialName("picked")
+    data class Picked(val times: Int, val month: Long) : Reason
 
     /** "You played this 9 times in October". */
-    data class Played(val times: Int, val month: YearMonth) : Reason
+    @Serializable @SerialName("played")
+    data class Played(val times: Int, val month: Long) : Reason
 
     /** "Not played since March". */
+    @Serializable @SerialName("quiet")
     data class NotSince(val lastPlayedAt: Long) : Reason
 
     /** "Often follows Copper Sky". */
-    data class Follows(val song: Song) : Reason
+    @Serializable @SerialName("follows")
+    data class Follows(val song: String) : Reason
 
     /** "You often play the two together". */
-    data class Together(val song: Song) : Reason
+    @Serializable @SerialName("together")
+    data object Together : Reason
 
     /** "New from Kestrel, who you play a lot". */
+    @Serializable @SerialName("new_from")
     data class NewFrom(val artist: String) : Reason
 
-    /** "Like Kestrel, who you play a lot": a similar artist's song. */
-    data class LikeArtist(val artist: String) : Reason
+    /** "More from Kestrel, who you play a lot": a song played once. */
+    @Serializable @SerialName("more_from")
+    data class MoreFrom(val artist: String) : Reason
+
+    /** "Like Kestrel" ([often]: "Like Kestrel, who you play a lot"): a similar artist's song. */
+    @Serializable @SerialName("like_artist")
+    data class LikeArtist(val artist: String, val often: Boolean) : Reason
+
+    /** "Dream pop, which you play a lot". */
+    @Serializable @SerialName("genre")
+    data class LikedGenre(val genre: String) : Reason
+
+    /** "More Mira Solen, like your queue": an artist or a genre of the queue it plays after. */
+    @Serializable @SerialName("queue")
+    data class LikeQueue(val name: String) : Reason
 
     /** "2 friends love this". */
+    @Serializable @SerialName("friends")
     data class Friends(val count: Int) : Reason
 
-    /** "Popular with your friends this week". */
-    data object FriendsThisWeek : Reason
-
     /** "You hear it to the end every time". */
+    @Serializable @SerialName("to_end")
     data object HeardToEnd : Reason
 
     /** "One of your favourites". */
+    @Serializable @SerialName("favourite")
     data object Favourite : Reason
 
-    /** "Added in September, played once" ([plays] 0: "not played yet"); no date when MediaStore gave none. */
-    data class Added(val addedAt: Long?, val plays: Int) : Reason
-
     /** "Same artist" ([sameAlbum]: "Same artist, same album"). */
+    @Serializable @SerialName("same_artist")
     data class SameArtist(val sameAlbum: Boolean) : Reason
 
     /** "Indie folk" ([sameYears]: "Indie folk, from the same years"). */
+    @Serializable @SerialName("same_genre")
     data class SameGenre(val genre: String, val sameYears: Boolean) : Reason
 
     /** "From the same years". */
+    @Serializable @SerialName("same_years")
     data object SameYears : Reason
-
-    /** Against it, in Why this?: "You skipped it once last week". */
-    data class Skipped(val times: Int, val lastAt: Long) : Reason
 }
 
-/** A suggested song, the bucket it came from, and its top reason. */
-data class Pick(val song: Song, val bucket: Bucket, val reason: Reason)
+/** What gives a song its weight, the nearest to the moment first: of two that gave half each, the first is said. [OTHER] has no words. */
+enum class Part { QUEUE_ARTIST, QUEUE_GENRE, TOGETHER, SAME_ARTIST, ARTIST, LIKE_ARTIST, GENRE, YEARS, FRIENDS, PLAYS, FAVOURITE, OTHER }
 
-/** A candidate: [song] from [bucket], weighed [weight] (more is likelier). */
-data class Scored(val song: Song, val weight: Double, val bucket: Bucket)
+/**
+ * A song's weight as it is worked out: [all] of it, what each [Part] gave, and what that part would say, put in words for
+ * the few songs picked only. [otherwise]: what is said when no part stands out.
+ */
+class Weighed(private val otherwise: () -> Reason? = { null }) {
+    private val gave = DoubleArray(Part.entries.size)
+    private val says = arrayOfNulls<(ZoneId) -> Reason?>(Part.entries.size)
+
+    var all: Double = 0.0
+        private set
+
+    operator fun get(part: Part): Double = gave[part.ordinal]
+
+    fun add(part: Part, amount: Double, words: ((ZoneId) -> Reason?)? = null): Weighed {
+        gave[part.ordinal] += amount
+        all += amount
+        if (amount > 0) says[part.ordinal] = words
+        return this
+    }
+
+    /** The real reason the song was picked: what gave [CLEARLY] of its weight, in words that are true; null when nothing stood out. */
+    fun reason(zone: ZoneId): Reason? =
+        Part.entries.firstNotNullOfOrNull { part -> says[part.ordinal]?.takeIf { gave[part.ordinal] >= all * CLEARLY - ROUNDING }?.invoke(zone) } ?: otherwise()
+}
+
+/**
+ * The share of a song's weight a part must have given to be said. The owner's word is the real reason or none, and at half
+ * the line still tells most of why the song came; below it that isn't true any more.
+ */
+internal const val CLEARLY = 0.5
+
+private const val ROUNDING = 1e-9
+
+/** A suggested song, the bucket it came from, and why it came; null when nothing stood out. */
+data class Pick(val song: Song, val bucket: Bucket, val reason: Reason?)
+
+/** A candidate: [song] from [bucket], as it is [weighed] (more is likelier). */
+data class Scored(val song: Song, val weighed: Weighed, val bucket: Bucket) {
+    val weight: Double get() = weighed.all
+}
 
 /** The candidates of each bucket, the heaviest first. */
 class Pools(val familiar: List<Scored>, val rediscover: List<Scored>, val discover: List<Scored>) {
@@ -109,8 +169,8 @@ internal fun heldBySkips(taste: SongTaste?, at: Long): Boolean = taste != null &
 /** A song liked at least this much (or a favourite) is loved: a rediscovery once quiet, and never held out by skips. */
 internal const val LOVED = 3.0
 
-/** An artist liked at least this much (0 to 1) is one "you play a lot". */
-private const val LIKED_ARTIST = 0.3
+/** An artist or a genre liked at least this much (0 to 1) is one "you play a lot". */
+private const val LIKED = 0.3
 
 /** Every new song has this much weight, so a phone with no history still finds something. */
 private const val DISCOVER_BASE = 0.05
@@ -134,35 +194,67 @@ fun pools(taste: Taste, library: Library, avoid: Set<String>): Pools {
     val discover = ArrayList<Scored>()
     val likeness = similarLikeness(taste)
     library.songs.forEach { song ->
-        if (song.path in avoid || !music(library, song)) return@forEach
-        val mine = taste.songs[song.path]
-        if (heldBySkips(mine, taste.now)) return@forEach
-        val friends = taste.friends[song.path]
-        when (bucketOf(taste, song.path)) {
-            Bucket.FAMILIAR -> taste.score(song.path).takeIf { it > 0 }?.let { familiar += Scored(song, it * friendsShare(friends), Bucket.FAMILIAR) }
-            Bucket.REDISCOVER -> mine?.takeIf { it.love >= LOVED || it.favourite }?.let {
-                rediscover += Scored(song, (it.love + if (it.favourite) taste.weights.favourite else 0.0) * friendsShare(friends), Bucket.REDISCOVER)
-            }
-            Bucket.DISCOVER -> discover += Scored(song, discoverWeight(song, taste, library, likeness, friends), Bucket.DISCOVER)
+        if (song.path in avoid || !music(library, song) || heldBySkips(taste.songs[song.path], taste.now)) return@forEach
+        val bucket = bucketOf(taste, song.path)
+        val scored = Scored(song, weighed(song, bucket, taste, library, likeness) ?: return@forEach, bucket)
+        when (bucket) {
+            Bucket.FAMILIAR -> familiar += scored
+            Bucket.REDISCOVER -> rediscover += scored
+            Bucket.DISCOVER -> discover += scored
         }
     }
     val heaviest = compareByDescending<Scored> { it.weight }.thenBy { it.song.path }
     return Pools(familiar.sortedWith(heaviest), rediscover.sortedWith(heaviest), discover.sortedWith(heaviest))
 }
 
-private fun friendsShare(friends: FriendLove?): Double = 1 + min(FRIENDS_SHARE_CAP, FRIENDS_EACH * (friends?.friends ?: 0))
+/** [song]'s weight among [bucket]'s candidates ([pools]), part by part; null when it has no place there. */
+private fun weighed(song: Song, bucket: Bucket, taste: Taste, library: Library, likeness: Map<String, Pair<String, Double>>): Weighed? {
+    val mine = taste.songs[song.path]
+    val friends = taste.friends[song.path]
+    val own = when (bucket) {
+        Bucket.FAMILIAR -> {
+            val liking = taste.liking(song.path)?.takeIf { it.all > 0 } ?: return null
+            Weighed().add(Part.PLAYS, liking.plays) { zone -> ownPlays(mine, taste.now, zone) }
+                .add(Part.FAVOURITE, liking.favourite) { Reason.Favourite }
+                .add(Part.OTHER, liking.looks)
+        }
+        // Its place is kept for a song gone quiet: that is why it comes, however it was loved.
+        Bucket.REDISCOVER -> {
+            if (mine == null || (mine.love < LOVED && !mine.favourite)) return null
+            Weighed { mine.lastPlayedAt?.takeIf { taste.now - it >= QUIET_MS }?.let { Reason.NotSince(it) } }
+                .add(Part.PLAYS, mine.love)
+                .add(Part.FAVOURITE, if (mine.favourite) taste.weights.favourite else 0.0)
+        }
+        Bucket.DISCOVER -> {
+            val artists = library.artistsOf(song)
+            val artist = artists.maxByOrNull { taste.artist(it.name) }
+            val liked = artist?.let { taste.artist(it.name) } ?: 0.0
+            val genre = genreOf(song)
+            val often = genre?.let(taste::genre) ?: 0.0
+            val like = artists.mapNotNull { likeness[it.name] }.maxByOrNull { it.second }
+            val loved = min(FRIENDS_CAP, FRIENDS_EACH * (friends?.friends ?: 0))
+            return Weighed().add(Part.OTHER, DISCOVER_BASE)
+                .add(Part.ARTIST, ARTIST_PART * liked) { artist?.name?.takeIf { liked >= LIKED }?.let { if ((mine?.counted ?: 0) == 0) Reason.NewFrom(it) else Reason.MoreFrom(it) } }
+                .add(Part.GENRE, GENRE_PART * often) { genre?.takeIf { often >= LIKED }?.let { Reason.LikedGenre(it) } }
+                .add(Part.OTHER, ALBUM_PART * (albumKey(song)?.let(taste::album) ?: 0.0))
+                .add(Part.LIKE_ARTIST, SIMILAR_PART * (like?.second ?: 0.0)) { like?.let { Reason.LikeArtist(it.first, often = true) } }
+                .add(Part.FRIENDS, loved) { friends?.let { Reason.Friends(it.friends) } }
+                // Their plays of the week weigh a little and are never told.
+                .add(Part.OTHER, min(FRIENDS_CAP - loved, FRIENDS_WEEK_EACH * (friends?.playsThisWeek ?: 0)))
+        }
+    }
+    return own.add(Part.OTHER, own.all * min(FRIENDS_SHARE_CAP, FRIENDS_EACH * (friends?.friends ?: 0)))
+}
+
+/**
+ * Why [song] would come by the taste now, for a list made in [bucket] by a KJB that did not keep its reasons (4.7.0); null
+ * when nothing stands out.
+ */
+internal fun reasonNow(song: Song, bucket: Bucket, taste: Taste, library: Library, zone: ZoneId): Reason? =
+    weighed(song, bucket, taste, library, similarLikeness(taste))?.reason(zone)
 
 private const val FRIENDS_EACH = 0.05
 private const val FRIENDS_WEEK_EACH = 0.02
-
-private fun discoverWeight(song: Song, taste: Taste, library: Library, likeness: Map<String, Pair<String, Double>>, friends: FriendLove?): Double {
-    val artist = library.artistsOf(song).maxOfOrNull { taste.artist(it.name) } ?: 0.0
-    val genre = genreOf(song)?.let(taste::genre) ?: 0.0
-    val album = albumKey(song)?.let(taste::album) ?: 0.0
-    val similar = library.artistsOf(song).maxOfOrNull { likeness[it.name]?.second ?: 0.0 } ?: 0.0
-    val friendly = min(FRIENDS_CAP, FRIENDS_EACH * (friends?.friends ?: 0) + FRIENDS_WEEK_EACH * (friends?.playsThisWeek ?: 0))
-    return DISCOVER_BASE + ARTIST_PART * artist + GENRE_PART * genre + ALBUM_PART * album + SIMILAR_PART * similar + friendly
-}
 
 private const val ARTIST_PART = 0.6
 private const val GENRE_PART = 0.3
@@ -174,10 +266,10 @@ private fun similarLikeness(taste: Taste): Map<String, Pair<String, Double>> {
     val out = HashMap<String, Pair<String, Double>>()
     taste.similar.forEach { (liked, likes) ->
         val mine = taste.artist(liked)
-        if (mine < LIKED_ARTIST) return@forEach
+        if (mine < LIKED) return@forEach
         likes.forEach { like ->
             val strength = like.score * mine
-            if (strength > (out[like.name]?.second ?: 0.0) && taste.artist(like.name) < LIKED_ARTIST) out[like.name] = liked to strength
+            if (strength > (out[like.name]?.second ?: 0.0) && taste.artist(like.name) < LIKED) out[like.name] = liked to strength
         }
     }
     return out
@@ -246,63 +338,24 @@ private const val MONTHS_BACK = 3L
 /** Heard to the end this share of its plays, at least [MONTH_MIN] times: "every time". */
 private const val EVERY_TIME = 0.9
 
-/** The top reason [song] (from [bucket]) is suggested, right [after] a song when there is one. */
-fun reasonFor(song: Song, bucket: Bucket, taste: Taste, library: Library, zone: ZoneId, after: Song? = null): Reason =
-    followReason(song, taste, after) ?: when (bucket) {
-        Bucket.REDISCOVER -> taste.songs[song.path]?.lastPlayedAt?.let { Reason.NotSince(it) } ?: familiarReasons(song, taste, zone).firstOrNull()
-        Bucket.DISCOVER -> discoverReasons(song, taste, library).firstOrNull()
-        Bucket.FAMILIAR -> familiarReasons(song, taste, zone).firstOrNull()
-    } ?: added(song, taste)
-
-private fun followReason(song: Song, taste: Taste, after: Song?): Reason? =
-    after?.takeIf { taste.follows[it.path]?.any { follow -> follow.path == song.path && follow.weight >= FOLLOW_MIN } == true }?.let { Reason.Follows(it) }
-
-private fun added(song: Song, taste: Taste): Reason = Reason.Added(song.addedAt, taste.songs[song.path]?.counted ?: 0)
-
-/** The reasons a song you play is liked, the strongest first. */
-private fun familiarReasons(song: Song, taste: Taste, zone: ZoneId): List<Reason> {
-    val mine = taste.songs[song.path] ?: return listOfNotNull(Reason.Favourite.takeIf { song.path in taste.songs })
-    val since = YearMonth.from(Instant.ofEpochMilli(taste.now).atZone(zone)).minusMonths(MONTHS_BACK - 1)
+/** What a song's own plays say of it, the strongest first: [mine] as of [now]; null when none of it is true lately. */
+private fun ownPlays(mine: SongTaste?, now: Long, zone: ZoneId): Reason? {
+    if (mine == null) return null
+    val since = YearMonth.from(Instant.ofEpochMilli(now).atZone(zone)).minusMonths(MONTHS_BACK - 1)
     fun best(byMonth: Map<YearMonth, Int>) = byMonth.filterKeys { it >= since }.maxWithOrNull(compareBy<Map.Entry<YearMonth, Int>> { it.value }.thenBy { it.key })
-    return listOfNotNull(
-        best(mine.picksByMonth)?.takeIf { it.value >= MONTH_MIN }?.let { Reason.Picked(it.value, it.key) },
-        best(mine.playsByMonth)?.takeIf { it.value >= MONTH_MIN }?.let { Reason.Played(it.value, it.key) },
-        Reason.HeardToEnd.takeIf { mine.heardFully >= MONTH_MIN && mine.earlySkips == 0 && mine.heardFully >= mine.ended * EVERY_TIME },
-        Reason.Favourite.takeIf { mine.favourite },
-        taste.friends[song.path]?.friends?.takeIf { it >= 2 }?.let { Reason.Friends(it) },
-        best(mine.playsByMonth)?.let { Reason.Played(it.value, it.key) },
-    )
-}
-
-/** The reasons a song new to you is suggested, the strongest first. */
-private fun discoverReasons(song: Song, taste: Taste, library: Library): List<Reason> {
-    val counted = taste.songs[song.path]?.counted ?: 0
-    val liked = library.artistsOf(song).filter { taste.artist(it.name) >= LIKED_ARTIST }.maxByOrNull { taste.artist(it.name) }
-    val like = library.artistsOf(song).mapNotNull { similarLikeness(taste)[it.name] }.maxByOrNull { it.second }
-    return listOfNotNull(
-        liked?.takeIf { counted == 0 }?.let { Reason.NewFrom(it.name) },
-        like?.let { Reason.LikeArtist(it.first) },
-        taste.friends[song.path]?.friends?.takeIf { it > 0 }?.let { Reason.Friends(it) },
-        added(song, taste),
-    )
-}
-
-/** Every reason for [song] (the strongest first) and those against it, for Why this?. */
-data class Why(val reasons: List<Reason>, val against: List<Reason>)
-
-fun why(song: Song, taste: Taste, library: Library, zone: ZoneId, after: Song? = null): Why {
-    val bucket = bucketOf(taste, song.path)
-    val reasons = listOfNotNull(followReason(song, taste, after)) + when (bucket) {
-        Bucket.DISCOVER -> discoverReasons(song, taste, library)
-        Bucket.REDISCOVER -> listOfNotNull(taste.songs[song.path]?.lastPlayedAt?.let { Reason.NotSince(it) }) + familiarReasons(song, taste, zone)
-        Bucket.FAMILIAR -> familiarReasons(song, taste, zone)
+    fun Map.Entry<YearMonth, Int>.month() = key.atDay(MID_MONTH).atStartOfDay(zone).toInstant().toEpochMilli()
+    val picked = best(mine.picksByMonth)
+    val played = best(mine.playsByMonth)
+    return when {
+        picked != null && picked.value >= MONTH_MIN -> Reason.Picked(picked.value, picked.month())
+        played != null && played.value >= MONTH_MIN -> Reason.Played(played.value, played.month())
+        mine.heardFully >= MONTH_MIN && mine.earlySkips == 0 && mine.heardFully >= mine.ended * EVERY_TIME -> Reason.HeardToEnd
+        else -> played?.let { Reason.Played(it.value, it.month()) }
     }
-    val mine = taste.songs[song.path]
-    val against = listOfNotNull(mine?.lastSkipAt?.let { Reason.Skipped(mine.earlySkips, it) })
-    return Why(reasons.distinct().take(WHY_REASONS), against)
 }
 
-private const val WHY_REASONS = 4
+/** A month is kept as its middle, the same month wherever the phone travels. */
+private const val MID_MONTH = 15
 
 // Freshness
 
@@ -417,20 +470,21 @@ private fun filled(wanted: Map<Bucket, Int>, pools: Pools): Map<Bucket, Int> {
 }
 
 /**
- * For you: [count] songs for today, mostly loved, some rediscovered, a few new, kept fresh, each with its reason. When
+ * For you: [count] songs for today, mostly loved, some rediscovered, a few new, kept fresh, each with why it came. When
  * every song left only rests from a skip, those come back, the longest rested first, so it is never empty for that.
  */
 @Suppress("LongParameterList")
 fun forYou(taste: Taste, library: Library, mix: Mix, avoid: Set<String>, random: Random, zone: ZoneId, count: Int = FOR_YOU_SONGS): List<Pick> {
     val pools = pools(taste, library, avoid)
-    val songs = freshest(pools, filled(shares(mix, count), pools), count, emptyList(), null, taste, library, random).ifEmpty {
+    return freshest(pools, filled(shares(mix, count), pools), count, emptyList(), null, taste, library, random).map { it.pick(zone) }.ifEmpty {
         library.songs.filter { it.path !in avoid && music(library, it) && taste.songs[it.path]?.let { mine -> !mine.heldOut && taste.now < mine.restsUntil } == true }
             .sortedBy { taste.songs[it.path]?.lastSkipAt }
             .take(count)
-            .map { Scored(it, taste.score(it.path), bucketOf(taste, it.path)) }
+            .map { Pick(it, bucketOf(taste, it.path), reason = null) }
     }
-    return songs.mapIndexed { i, it -> Pick(it.song, it.bucket, reasonFor(it.song, it.bucket, taste, library, zone, songs.getOrNull(i - 1)?.song)) }
 }
+
+private fun Scored.pick(zone: ZoneId): Pick = Pick(song, bucket, weighed.reason(zone))
 
 const val FOR_YOU_SONGS: Int = 20
 
@@ -447,12 +501,21 @@ const val QUIET_WEEK_PLAYS: Int = 5
 private const val LIKE_ARTIST = 2.0
 private const val LIKE_GENRE = 1.0
 
+/** Each of [library]'s candidates in [pools] weighed for Autoplay after a queue of [artists] and [genres]: more when it has one of them. */
+internal fun likeQueue(pools: Pools, library: Library, artists: Set<String>, genres: Set<String>) {
+    Bucket.entries.flatMap(pools::of).forEach { (song, weighed) ->
+        val own = weighed.all
+        library.artistsOf(song).firstOrNull { it.name in artists }?.let { weighed.add(Part.QUEUE_ARTIST, own * LIKE_ARTIST) { _ -> Reason.LikeQueue(it.name) } }
+        genreOf(song)?.takeIf { it in genres }?.let { weighed.add(Part.QUEUE_GENRE, own * LIKE_GENRE) { _ -> Reason.LikeQueue(it) } }
+    }
+}
+
 /** Autoplay looks at this many of the queue's last songs for what it is like. */
 private const val QUEUE_TAIL = 20
 
 /**
  * Autoplay: [count] songs like [queue]'s (its artists and genres weigh more), to play after it. The first is a song that
- * often follows the queue's last song, when there is one and it fits; each comes with its reason.
+ * often follows the queue's last song, when there is one and it fits; each with why it came.
  */
 @Suppress("LongParameterList")
 fun autoplay(taste: Taste, library: Library, mix: Mix, queue: List<Song>, avoid: Set<String>, random: Random, zone: ZoneId, count: Int = AUTOPLAY_SONGS): List<Pick> {
@@ -464,22 +527,12 @@ fun autoplay(taste: Taste, library: Library, mix: Mix, queue: List<Song>, avoid:
         .firstOrNull { it.weight >= FOLLOW_MIN && it.path !in avoid }
         ?.let { library.song(it.path) }
         ?.takeIf { music(library, it) && !heldBySkips(taste.songs[it.path], taste.now) && fits(it, tail, null, library) }
-    val base = pools(taste, library, avoid + listOfNotNull(follow?.path))
-    val like = { scored: Scored ->
-        val artist = if (library.artistsOf(scored.song).any { it.name in artists }) LIKE_ARTIST else 0.0
-        val genre = if (genreOf(scored.song) in genres) LIKE_GENRE else 0.0
-        scored.copy(weight = scored.weight * (1 + artist + genre))
-    }
-    val pools = Pools(base.familiar.map(like), base.rediscover.map(like), base.discover.map(like))
-    val first = if (follow != null && last != null) Pick(follow, bucketOf(taste, follow.path), Reason.Follows(last)) else null
+    val pools = pools(taste, library, avoid + listOfNotNull(follow?.path))
+    likeQueue(pools, library, artists, genres)
+    val first = if (follow != null && last != null) Pick(follow, bucketOf(taste, follow.path), Reason.Follows(last.path)) else null
     val rest = count - (if (first != null) 1 else 0)
     val before = tail + listOfNotNull(first?.song)
-    val songs = freshest(pools, filled(shares(mix, rest), pools), rest, before, null, taste, library, random)
-    val picks = songs.mapIndexed { i, it ->
-        val after = if (i == 0) first?.song ?: last else songs[i - 1].song
-        Pick(it.song, it.bucket, reasonFor(it.song, it.bucket, taste, library, zone, after))
-    }
-    return listOfNotNull(first) + picks
+    return listOfNotNull(first) + freshest(pools, filled(shares(mix, rest), pools), rest, before, null, taste, library, random).map { it.pick(zone) }
 }
 
 /** Autoplay's batch: this many songs once the queue's own end, the next batch only when its last song plays (user 2026-11-22). */
@@ -542,12 +595,12 @@ fun smartInserts(taste: Taste, library: Library, mix: Mix, playing: Song?, upcom
         val follow = taste.follows[prev.path].orEmpty().firstOrNull { it.weight >= FOLLOW_MIN && it.path !in avoid }
             ?.let { library.song(it.path) }?.takeIf { music(library, it) && !heldBySkips(taste.songs[it.path], taste.now) && fitsHere(it) }
         val pick = if (follow != null) {
-            Pick(follow, bucketOf(taste, follow.path), Reason.Follows(prev))
+            Pick(follow, bucketOf(taste, follow.path), Reason.Follows(prev.path))
         } else {
             val order = listOf(Bucket.REDISCOVER, Bucket.DISCOVER).sortedByDescending { (wanted[it] ?: 0) - (taken[it] ?: 0) + random.nextDouble() * TIE }
             val chosen = order.firstNotNullOfOrNull { bucket -> drawn.getValue(bucket).firstOrNull { fitsHere(it.song) } } ?: continue
             drawn.getValue(chosen.bucket).remove(chosen)
-            Pick(chosen.song, chosen.bucket, reasonFor(chosen.song, chosen.bucket, taste, library, zone, prev))
+            chosen.pick(zone)
         }
         taken.merge(pick.bucket, 1, Int::plus)
         used += pick.song.path
@@ -595,14 +648,17 @@ private const val FRIENDS_WEEK_PART = 0.3
 private const val TASTE_PART = 0.1
 private const val TASTE_CAP = 5.0
 
+/** The songs that go with a seed as they are [weighed] (none of the songs left out), the [bases] any song has, and the seed's [genre]. */
+internal class Alike(val weighed: List<Pair<Song, Weighed>>, val bases: List<Basis>, val genre: String?)
+
 /**
- * Songs that go with [seed], from [bases] only, without the seed's songs, the songs at [avoid] and those [heldBySkips],
- * the best first: songs played around the seed's (both ways in the next-song table), its artist's (or for an artist,
- * the artists like it), its genre's (other artists), its years'; songs you like weigh a little more, and friends' songs
- * of the week a little. Each with the reason that weighed most.
+ * Songs that go with [seed], from [bases] only, without the seed's songs, the songs at [avoid] and those [heldBySkips]:
+ * songs played around the seed's (both ways in the next-song table), its artist's (or for an artist, the artists like
+ * it), its genre's (other artists), its years'; songs you like weigh a little more, and friends' songs of the week a
+ * little.
  */
-@Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")
-fun moreLike(taste: Taste, library: Library, seed: Seed, bases: Set<Basis>, avoid: Set<String>, zone: ZoneId, limit: Int = MORE_LIKE_SONGS): MoreLike {
+@Suppress("CyclomaticComplexMethod", "LongMethod")
+internal fun alike(taste: Taste, library: Library, seed: Seed, bases: Set<Basis>, avoid: Set<String>): Alike {
     val seeds = when (seed) {
         is Seed.OfSong -> listOf(seed.song)
         is Seed.OfAlbum -> seed.album.songs
@@ -623,7 +679,7 @@ fun moreLike(taste: Taste, library: Library, seed: Seed, bases: Set<Basis>, avoi
         next.forEach { follow -> if (follow.path in seedPaths) library.song(follow.path)?.let { s -> together.merge(from, s to follow.weight) { a, b -> a.first to a.second + b.second } } }
     }
     val available = LinkedHashSet<Basis>()
-    val scored = ArrayList<Triple<Song, Double, Reason>>()
+    val scored = ArrayList<Pair<Song, Weighed>>()
     library.songs.forEach { song ->
         if (song.path in seedPaths || !music(library, song) || heldBySkips(taste.songs[song.path], taste.now)) return@forEach
         val artistsHere = library.artistsOf(song).map(Artist::name)
@@ -637,40 +693,43 @@ fun moreLike(taste: Taste, library: Library, seed: Seed, bases: Set<Basis>, avoi
         if (sameGenre) available += Basis.GENRE
         if (sameYears) available += Basis.YEARS
         if (song.path in avoid) return@forEach
-        var weight = 0.0
-        var reason: Reason? = null
-        if (Basis.YEARS in bases && sameYears) {
-            weight += YEARS_PART
-            reason = Reason.SameYears
-        }
+        val weighed = Weighed()
+        // Its genre and the seed's years are said in one line, so they count as one.
+        val yearsToo = Basis.YEARS in bases && sameYears
         if (Basis.GENRE in bases && sameGenre) {
-            weight += GENRE_ONLY_PART
-            reason = Reason.SameGenre(genre, sameYears && Basis.YEARS in bases)
+            weighed.add(Part.GENRE, GENRE_ONLY_PART + if (yearsToo) YEARS_PART else 0.0) { Reason.SameGenre(genre, yearsToo) }
+        } else if (yearsToo) {
+            weighed.add(Part.YEARS, YEARS_PART) { Reason.SameYears }
         }
         if (Basis.ARTIST in bases && like != null) {
-            weight += LIKE_ARTIST_PART * like.second.score
-            reason = Reason.LikeArtist(like.first)
+            weighed.add(Part.LIKE_ARTIST, LIKE_ARTIST_PART * like.second.score) { Reason.LikeArtist(like.first, often = taste.artist(like.first) >= LIKED) }
         }
         if (Basis.ARTIST in bases && sameArtist) {
             val sameAlbum = albumKey(song) in seedAlbums
-            weight += SAME_ARTIST_PART + if (sameAlbum) SAME_ALBUM_PART else 0.0
-            reason = Reason.SameArtist(sameAlbum)
+            weighed.add(Part.SAME_ARTIST, SAME_ARTIST_PART + if (sameAlbum) SAME_ALBUM_PART else 0.0) { Reason.SameArtist(sameAlbum) }
         }
         if (Basis.TOGETHER in bases && withSeed != null) {
-            weight += TOGETHER_PART + withSeed.second
-            val (other, _) = withSeed
-            val follows = taste.follows[other.path]?.any { it.path == song.path && it.weight >= FOLLOW_MIN } == true
-            reason = if (follows) Reason.Follows(other) else Reason.Together(other)
+            val (other, weight) = withSeed
+            weighed.add(Part.TOGETHER, TOGETHER_PART + weight) {
+                if (taste.follows[other.path]?.any { it.path == song.path && it.weight >= FOLLOW_MIN } == true) Reason.Follows(other.path) else Reason.Together
+            }
         }
-        if (reason == null) return@forEach
-        if ((taste.friends[song.path]?.playsThisWeek ?: 0) > 0) weight += FRIENDS_WEEK_PART
-        weight *= 1 + TASTE_PART * taste.score(song.path).coerceIn(0.0, TASTE_CAP)
-        scored += Triple(song, weight, reason)
+        if (weighed.all <= 0) return@forEach
+        if ((taste.friends[song.path]?.playsThisWeek ?: 0) > 0) weighed.add(Part.OTHER, FRIENDS_WEEK_PART)
+        weighed.add(Part.OTHER, weighed.all * TASTE_PART * taste.score(song.path).coerceIn(0.0, TASTE_CAP))
+        scored += song to weighed
     }
-    val picks = scored.sortedWith(compareByDescending<Triple<Song, Double, Reason>> { it.second }.thenBy { it.first.path })
+    return Alike(scored, Basis.entries.filter { it in available }, genre)
+}
+
+/** More like this for [seed]: the best [limit] of the songs [alike], each with why it came. */
+@Suppress("LongParameterList")
+fun moreLike(taste: Taste, library: Library, seed: Seed, bases: Set<Basis>, avoid: Set<String>, zone: ZoneId, limit: Int = MORE_LIKE_SONGS): MoreLike {
+    val alike = alike(taste, library, seed, bases, avoid)
+    val picks = alike.weighed.sortedWith(compareByDescending<Pair<Song, Weighed>> { it.second.all }.thenBy { it.first.path })
         .take(limit)
-        .map { (song, _, reason) -> Pick(song, bucketOf(taste, song.path), reason) }
-    return MoreLike(picks, Basis.entries.filter { it in available }, genre)
+        .map { (song, weighed) -> Pick(song, bucketOf(taste, song.path), weighed.reason(zone)) }
+    return MoreLike(picks, alike.bases, alike.genre)
 }
 
 const val MORE_LIKE_SONGS: Int = 30

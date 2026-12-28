@@ -8,7 +8,7 @@
     <string name="set_adventure">How adventurous</string>
     <string name="set_adventure_detail">Where your mix starts</string>
     <string name="set_reasons">Show reasons</string>
-    <string name="set_reasons_detail">A line under each suggestion</string>
+    <string name="set_reasons_detail">Shown when one thing stood out</string>
     <string name="set_weekly">Weekly mix</string>
     <string name="set_weekly_detail">A new mix of 30 songs each week</string>
     <string name="set_weekly_day">Mix day</string>

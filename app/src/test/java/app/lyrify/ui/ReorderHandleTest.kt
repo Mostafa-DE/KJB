@@ -101,6 +101,7 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
@@ -824,7 +825,7 @@ class ReorderHandleTest {
                         }
 
                         @Composable
-                        override fun rememberReason(song: Song, after: Song?): String? = produceState(REASON.takeUnless { late }) {
+                        override fun rememberReason(queue: Queue, item: QueueItem): String? = produceState(REASON.takeUnless { late }) {
                             delay(50)
                             value = REASON
                         }.value

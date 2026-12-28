@@ -589,7 +589,7 @@ class QueueUndoTest {
                     }
 
                     @Composable
-                    override fun rememberReason(song: Song, after: Song?): String? {
+                    override fun rememberReason(queue: Queue, item: QueueItem): String? {
                         asked += "reason"
                         return null
                     }
