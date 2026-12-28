@@ -265,7 +265,7 @@ class Suggestions(
                 KeptMix(day, picks.map(::stored), said = true).also { save(forYouFile, KeptMix.serializer(), it) }
             }
             today = mix
-            picksOf(mix, library, taste, held)
+            picksOf(mix, library, held)
         }
     }
 
@@ -296,9 +296,10 @@ class Suggestions(
     /** Why the song at [path] is in the For you, or the [weekly] mix, made last, whatever day it is now: read as kept, never made here. Null when nothing says. */
     suspend fun keptReason(weekly: Boolean, path: String): Reason? = withContext(compute) {
         lock.withLock {
-            val (library, taste) = current() ?: return@withLock null
+            val (library) = current() ?: return@withLock null
             val mix = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
-            stillTrue(mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why, path, library, taste)
+            val song = library.resolver.find(SongRef(path)) ?: return@withLock null
+            stillTrue(mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why, song, library)
         }
     }
 
@@ -322,7 +323,7 @@ class Suggestions(
             KeptMix(made.toString(), picks.map(::stored), quiet, said = true).also { save(weeklyFile, KeptMix.serializer(), it) }
         }
         thisWeek = mix
-        val picks = picksOf(mix, library, taste, held)
+        val picks = picksOf(mix, library, held)
         // From the plays just read, not the taste, which may be a minute behind them.
         val since = plays.filter { it.counted && it.startedAt >= start }.mapNotNullTo(HashSet()) { library.resolver.find(it.song)?.path }
         val played = picks.count { it.song.path in since }
@@ -330,16 +331,24 @@ class Suggestions(
     }
 
     /** [mix]'s songs still in [library]'s music and not [held] out, each with its reason. */
-    private fun picksOf(mix: KeptMix, library: Library, taste: Taste, held: Set<String>): List<Pick> = mix.songs.mapNotNull { stored ->
-        library.resolver.find(SongRef(stored.path, stored.id))?.takeIf { music(library, it) && it.path !in held }?.let { Pick(it, stored.bucket, stillTrue(stored.why, it.path, library, taste)) }
+    private fun picksOf(mix: KeptMix, library: Library, held: Set<String>): List<Pick> = mix.songs.mapNotNull { stored ->
+        library.resolver.find(SongRef(stored.path, stored.id))?.takeIf { music(library, it) && it.path !in held }?.let { Pick(it, stored.bucket, stillTrue(stored.why, it, library)) }
     }
 
-    /** The reason [kept] for the song at [path] as its plays are now ([asOf]); a play still going is the one the reason tells of. */
-    private fun stillTrue(kept: JsonElement?, path: String, library: Library, taste: Taste): Reason? {
-        val mine = taste.songs[path]
-        val going = plays.lastOrNull()?.takeIf { it.end == null }
-        return reasonIn(kept)?.asOf(mine, zone()) { at ->
-            mine?.lastPlayedAt != at && plays.asReversed().asSequence().takeWhile { it.startedAt > at }.any { it !== going && !earlySkip(it) && library.resolver.find(it.song)?.path == path }
+    /**
+     * The reason [kept] for [song], as it was when the song was suggested. Only two are taken back, once a play made them
+     * untrue: "Not played since March" and "You hear it to the end every time". Told by the plays just read, not the taste,
+     * which may be a minute behind them; a play still going (one that began in KJB and has no end) takes nothing back.
+     */
+    private fun stillTrue(kept: JsonElement?, song: Song, library: Library): Reason? {
+        // The path and the id first: they are cheap to compare, and one of them is the same in all the song's plays.
+        fun ofSong(play: LoggedPlay) = (play.song.path == song.path || play.song.mediaStoreId == song.ref.mediaStoreId) && library.resolver.find(play.song)?.path == song.path
+        return reasonIn(kept)?.takeIf { reason ->
+            when (reason) {
+                is Reason.NotSince -> plays.asReversed().asSequence().takeWhile { it.startedAt > reason.lastPlayedAt }.none { (it.end != null || it.start == null) && !earlySkip(it) && ofSong(it) }
+                Reason.HeardToEnd -> plays.filter(::ofSong).let { mine -> everyTime(mine.count { heardToEnd(it, song.durationMs) }, mine.count { earlySkip(it) }, mine.count { it.end != null }) }
+                else -> true
+            }
         }
     }
 
@@ -397,13 +406,14 @@ class Suggestions(
 
     private fun queueReasons(): KeptReasons = queueReasons ?: (load(queueReasonsFile, KeptReasons.serializer()) ?: KeptReasons()).also { queueReasons = it }
 
-    /** Why a suggestion put the song at [path] into queue [queueId]; null when nothing stood out, or it is no longer known. */
+    /** Why a suggestion put the song at [path] in the library into queue [queueId]; null when nothing stood out, or it is no longer known. */
     suspend fun queueReason(queueId: String, path: String): Reason? = withContext(compute) {
         lock.withLock {
             val songs = queueReasons().queues.firstOrNull { it.id == queueId }?.songs ?: return@withLock null
-            val (library, taste) = current() ?: return@withLock reasonIn(songs.firstOrNull { it.path == path }?.why)
+            val (library) = current() ?: return@withLock reasonIn(songs.firstOrNull { it.path == path }?.why)
+            val song = library.resolver.find(SongRef(path)) ?: return@withLock null
             // The latest: a song that moved and came again is there under both its paths.
-            stillTrue(songs.lastOrNull { it.path == path || library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why, path, library, taste)
+            stillTrue(songs.lastOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why, song, library)
         }
     }
 

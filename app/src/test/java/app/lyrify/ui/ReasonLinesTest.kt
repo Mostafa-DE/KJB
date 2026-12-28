@@ -204,14 +204,27 @@ class ReasonLinesTest {
         compose.waitForIdle()
     }
 
-    /** [song] heard whole from now on, through the app's play counter. */
-    private fun playThrough(song: Song) {
+    private var plays = 0L
+
+    /** [song] starts and plays until [to], through the app's play counter. */
+    private fun play(song: Song, to: Long) {
         val counter = StatsGraph.counter(compose.activity)
-        counter.onEvent(PlayEvent.Started(1, song.ref, clock, song.durationMs, PlayStart(StartedBy.PICKED, SourceKind.SUGGESTIONS, false, null)))
-        counter.onEvent(PlayEvent.Position(1, song.ref, clock, 0, playing = true))
-        clock += song.durationMs
-        counter.onEvent(PlayEvent.Ended(1, song.ref, clock, song.durationMs, PlayEnd.FINISHED))
+        counter.onEvent(PlayEvent.Started(++plays, song.ref, clock, song.durationMs, PlayStart(StartedBy.PICKED, SourceKind.SUGGESTIONS, false, null)))
+        counter.onEvent(PlayEvent.Position(plays, song.ref, clock, 0, playing = true))
+        clock += to
+        counter.onEvent(PlayEvent.Position(plays, song.ref, clock, to, playing = true))
     }
+
+    /** [song], which plays, ends at [at]. */
+    private fun end(song: Song, at: Long, how: PlayEnd) = StatsGraph.counter(compose.activity).onEvent(PlayEvent.Ended(plays, song.ref, clock, at, how))
+
+    /** Today's For you with a line for [quiet], a rediscovery; the file as it then is. */
+    private fun quietNotPlayedSince(): String = File(folder.root, "for-you.json").run {
+        writeText(readText().replace(""""${quiet.path}","bucket":"DISCOVER"""", """"${quiet.path}","bucket":"REDISCOVER","why":${Reason.NotSince(now - 20 * DAY).kept()}"""))
+        readText()
+    }
+
+    private fun linesShown() = waitFor("the lines") { heard(quiet)?.contains(NOT_SINCE) == true && heard(said)?.endsWith(", $newFrom") == true }
 
     /** The two songs' titles from the top. */
     private fun rows(): List<String> = listOf(said, quiet).mapNotNull { song -> compose.onAllNodes(row(song)).fetchSemanticsNodes().firstOrNull()?.let { song.title to it.boundsInRoot.top } }.sortedBy { it.second }.map { it.first }
@@ -295,40 +308,72 @@ class ReasonLinesTest {
     }
 
     @Test
-    fun aSongPlayedThroughWhileForYouIsOpenLosesItsUntrueLineInItsRowAndItsSheet() {
-        val file = File(folder.root, "for-you.json")
-        file.writeText(file.readText().replace(""""${quiet.path}","bucket":"DISCOVER"""", """"${quiet.path}","bucket":"REDISCOVER","why":${Reason.NotSince(now - 20 * DAY).kept()}"""))
-        val kept = file.readText()
+    fun aSongPlayedThroughWhileForYouIsOpenLosesItsUntrueLineInItsRowAndItsSheet() = assertLineGoes(quiet.durationMs, PlayEnd.FINISHED)
+
+    /** Within a minute of the taste, which is not built again yet, and with nothing played after. */
+    @Test
+    fun aSongLeftAfter40SecondsWhileForYouIsOpenLosesItsUntrueLineAtOnce() = assertLineGoes(40_000, PlayEnd.NEXT)
+
+    private fun assertLineGoes(at: Long, how: PlayEnd) {
+        val kept = quietNotPlayedSince()
         page(Page.ForYou)
-        waitFor("the lines") { heard(quiet)?.contains(", Not played since ") == true && heard(said) != null }
+        linesShown()
         val (quietBefore, saidBefore, order) = Triple(heard(quiet)!!, heard(said), rows())
 
-        playThrough(quiet)
+        play(quiet, at)
+        end(quiet, at, how)
 
-        assertSoon("its row", quietBefore.substringBefore(", Not played since ")) { heard(quiet) }
+        assertSoon("its row", quietBefore.substringBefore(NOT_SINCE)) { heard(quiet) }
         assertEquals("the other row", saidBefore, heard(said))
         assertEquals(order, rows())
-        assertEquals("the list", kept, file.readText())
+        assertEquals("the list", kept, File(folder.root, "for-you.json").readText())
         assertSheetSaysNothingStoodOut()
     }
 
     @Test
+    fun aLineOfForYouStaysWhileItsSongPlaysAndNewFromStaysAllDay() {
+        quietNotPlayedSince()
+        page(Page.ForYou)
+        linesShown()
+        val (quietBefore, saidBefore) = heard(quiet)!! to heard(said)
+        settle()
+        val asked = reads.get()
+
+        play(quiet, to = 130_000)
+        waitFor("a read while it plays") { reads.get() > asked }
+        settle()
+        assertEquals("while it plays", quietBefore, heard(quiet))
+        end(quiet, 130_000, PlayEnd.NEXT)
+        assertSoon("once it was heard", quietBefore.substringBefore(NOT_SINCE)) { heard(quiet) }
+
+        val before = reads.get()
+        play(said, to = 130_000)
+        waitFor("a read while the other plays") { reads.get() > before }
+        settle()
+        assertEquals("while the other plays", saidBefore, heard(said))
+        end(said, 130_000, PlayEnd.NEXT)
+        settle()
+        assertEquals("once the other was heard", saidBefore, heard(said))
+        assertSheetSays(newFrom)
+    }
+
+    @Test
     fun forYouOpenPastMidnightKeepsItsSongsAsOnePlaysAndOnlyItsLineChanges() {
+        val kept = quietNotPlayedSince()
         val file = File(folder.root, "for-you.json")
-        val kept = file.readText()
         var open by mutableStateOf(true)
         compose.setContent { Shell { if (open) SuggestionPage(Page.ForYou) } }
-        waitFor("the line") { heard(said)?.endsWith(", $newFrom") == true && heard(quiet) != null }
-        val (before, order) = heard(said)!! to rows()
+        linesShown()
+        val (before, order) = heard(quiet)!! to rows()
         clock += DAY
 
-        playThrough(said)
+        play(quiet, quiet.durationMs)
+        end(quiet, quiet.durationMs, PlayEnd.FINISHED)
 
-        val moreFrom = text(R.string.suggest_reason_more_from, "Kestrel")
-        assertSoon("its row", before.removeSuffix(newFrom) + moreFrom) { heard(said) }
+        assertSoon("its row", before.substringBefore(NOT_SINCE)) { heard(quiet) }
         assertEquals(order, rows())
         assertEquals("the list", kept, file.readText())
-        assertSheetSays(moreFrom)
+        assertSheetSaysNothingStoodOut()
 
         open = false
         compose.waitForIdle()
@@ -338,27 +383,27 @@ class ReasonLinesTest {
 
     @Test
     fun forYouIsNotReadWhileTheAppIsStoppedAndOnceWhenItIsBackWithTheSameSongs() {
-        val file = File(folder.root, "for-you.json")
-        val kept = file.readText()
+        val kept = quietNotPlayedSince()
         page(Page.ForYou)
-        waitFor("the line") { heard(said)?.endsWith(", $newFrom") == true && heard(quiet) != null }
+        linesShown()
         settle()
-        val (before, order, asked) = Triple(heard(said)!!, rows(), reads.get())
+        val (before, order, asked) = Triple(heard(quiet)!!, rows(), reads.get())
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         clock += DAY
 
-        playThrough(said)
+        play(quiet, quiet.durationMs)
+        end(quiet, quiet.durationMs, PlayEnd.FINISHED)
         settle()
 
-        assertEquals("the play logged", PlayEnd.FINISHED, log.plays.last { it.song.path == said.path }.end?.how)
+        assertEquals("the play logged", PlayEnd.FINISHED, log.plays.last { it.song.path == quiet.path }.end?.how)
         assertEquals("reads while stopped", asked, reads.get())
 
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        assertSoon("its row", before.removeSuffix(newFrom) + text(R.string.suggest_reason_more_from, "Kestrel")) { heard(said) }
+        assertSoon("its row", before.substringBefore(NOT_SINCE)) { heard(quiet) }
         settle()
         assertEquals("reads once back", asked + 1, reads.get())
         assertEquals(order, rows())
-        assertEquals("the list", kept, file.readText())
+        assertEquals("the list", kept, File(folder.root, "for-you.json").readText())
     }
 
     @Test
@@ -550,29 +595,58 @@ class ReasonLinesTest {
         assertSheetSays(follows, "queue_song_more")
     }
 
-    /** Its row and Why this? know the song's play by its new path. The library is read first, then the queue takes that path (PlayerCore.followLibrary). */
-    @Test
-    fun aSongWhoseFileMovesWhileItWaitsInUpNextKeepsItsLine() {
-        val file = File(folder.root, "queue-reasons.json")
-        file.writeText(file.readText().replace(""""path":"${said.path}"""", """"path":"${said.path}","id":7""").replace("""{"type":"follows","song":"${seed.path}"}""", """{"type":"new_from","artist":"Kestrel"}"""))
-        log.plays += LoggedPlay(said.ref, now - DAY, said.durationMs, true, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.FINISHED, said.durationMs))
-        val moreFrom = text(R.string.suggest_reason_more_from, "Kestrel")
-        upNext(Suggested.AUTOPLAY)
-        waitFor("the line") { heard(said)?.endsWith(", $moreFrom") == true }
-        settle()
-        val asked = reads.get()
+    // A file that moves: the library is read first, then the queue takes the new path (PlayerCore.followLibrary).
+
+    /** [said]'s line in the file [name] hangs on its plays, and was kept at a path of before. */
+    private fun keptBeforeAMove(name: String) {
+        val file = File(folder.root, name)
+        val before = made(said.title, said.artist!!, said.genre, folder = "Before").path
+        file.writeText(file.readText().replace(Regex(""""path":"${Regex.escape(said.path)}"(.*?),"why":\{[^}]*\}"""), """"path":"$before","id":7$1,"why":{"type":"to_end"}"""))
+        log.plays += (3 downTo 1).map { LoggedPlay(said.ref, now - it * DAY, said.durationMs, true, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.FINISHED, said.durationMs)) }
+    }
+
+    private fun toEndLines(): Int = nodes(text(R.string.suggest_reason_heard_to_end)).fetchSemanticsNodes().size
+
+    /** [said] as the library has it now, in another folder; no queue knows yet. */
+    private fun movedInTheLibrary(): Song {
         val moved = made(said.title, said.artist!!, said.genre, id = 7, folder = "Moved")
         source.result = SongsRead.Songs(listOf(seed, moved, quiet))
         source.stampNow = "v1:2"
         source.signals.tryEmit(Unit)
         waitFor("the library read again") { (LibraryGraph.repository(compose.activity).state.value as? LibraryState.Ready)?.library?.resolver?.find(said.ref)?.path == moved.path }
-        waitFor("the rows read again") { reads.get() > asked }
         settle()
-        compose.runOnUiThread { PlayerGraph.core(compose.activity).upkeep { book -> book.refresh { if (it.path == said.path) moved.ref else it } } }
+        return moved
+    }
 
-        assertSoon("its row", moreFrom) { heard(said)?.substringAfterLast("seconds, Suggested, ") }
+    @Test
+    fun aSongWhoseFileMovesWhileItWaitsInUpNextKeepsItsLineAtEachStep() {
+        keptBeforeAMove("queue-reasons.json")
+        upNext(Suggested.AUTOPLAY)
+        assertSoon("its row", 1, ::toEndLines)
+        settle()
+        val moved = movedInTheLibrary()
+        assertEquals("its row before the queue takes the new path", 1, toEndLines())
         why(said, "queue_song_more")
-        assertSoon("its row and its Why this?", 2) { nodes(moreFrom).fetchSemanticsNodes().size }
+        assertSoon("its row and its Why this? then", 2, ::toEndLines)
+
+        compose.runOnUiThread { PlayerGraph.core(compose.activity).upkeep { book -> book.refresh { if (it.path == said.path) moved.ref else it } } }
+        settle()
+        assertEquals("both once the queue has it", 2, toEndLines())
+    }
+
+    @Test
+    fun aSongOfAListOfSuggestionsWhoseFileMovesKeepsItsWhyThisInThePlayerAtEachStep() {
+        keptBeforeAMove("for-you.json")
+        var playing by mutableStateOf(said)
+        compose.setContent { Shell { PlayersWhy(QueueSource(SourceKind.SUGGESTIONS, "for-you", "Made up"), playing) } }
+        assertSoon("Why this?", 1, ::toEndLines)
+        settle()
+        val moved = movedInTheLibrary()
+        assertEquals("Why this? before the queue takes the new path", 1, toEndLines())
+
+        playing = moved
+        settle()
+        assertEquals("Why this? once the queue has it", 1, toEndLines())
     }
 
     @Test
@@ -617,5 +691,6 @@ class ReasonLinesTest {
 
     private companion object {
         const val DAY = 86_400_000L
+        const val NOT_SINCE = ", Not played since "
     }
 }

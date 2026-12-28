@@ -135,8 +135,8 @@ private const val FOR_YOU_KEY = "for-you"
 
 /**
  * Today's For you; null while it is worked out. While the app is on screen it is read again on each play logged, for its
- * songs' lines only: a new day's list is made as this comes into the page, or as the library, the songs held out or the mix
- * change.
+ * songs' lines only: a new day's list is made as this comes into the page, card or row, or as the library, the songs held
+ * out or the mix change.
  */
 @Composable
 private fun rememberForYou(library: Library?, settings: SuggestionSettings?): List<Pick>? {
