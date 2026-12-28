@@ -91,9 +91,9 @@ import app.lyrify.suggestions.Reason
 import app.lyrify.suggestions.ReasonKind
 import app.lyrify.suggestions.SimilarArtist
 import app.lyrify.suggestions.SimilarArtistSource
+import app.lyrify.suggestions.SongTaste
 import app.lyrify.suggestions.Suggestions
 import app.lyrify.suggestions.SuggestionsGraph
-import app.lyrify.suggestions.Weights
 import app.lyrify.suggestions.kept
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -667,14 +667,39 @@ class ReasonLinesTest {
     }
 
     @Test
-    fun aSongYouSkippedSaysInItsSheetThatItRestsAndNeverInItsRow() {
-        val skip = now - DAY / 2
-        log.plays += LoggedPlay(said.ref, skip, 3_000, false, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.NEXT, 3_000))
-        page(Page.ForYou)
-        assertLines(newFrom)
-        assertSheetSays(newFrom)
-        val rests = text(R.string.suggest_why_rests, dayWords(compose.activity, skip + Weights().skipRestMs))
-        waitFor("the rest") { nodes(rests).fetchSemanticsNodes().size == 1 }
+    fun aSongThatRestsAfterASkipHasNoWordOfItInItsRowOrItsSheet() = assertNoWordOfSkips(listOf(now - DAY / 2)) { taste -> !taste.heldOut && taste.restsUntil > clock }
+
+    @Test
+    fun aSongLeftOutAfterSkipsOnAFewDaysHasNoWordOfItInItsRowOrItsSheet() = assertNoWordOfSkips((3 downTo 1).map { now - it * DAY }) { it.heldOut }
+
+    /** [said]'s Why this? from its row, before it was skipped at [skips] and once they [hold] it back: the same lines in the same places, none about skips. */
+    private fun assertNoWordOfSkips(skips: List<Long>, hold: (SongTaste) -> Boolean) {
+        var opened by mutableStateOf("a plain song")
+        compose.setContent { Shell { key(opened) { SuggestionPage(Page.ForYou) } } }
+        val suggestions = SuggestionsGraph.suggestions(compose.activity)
+        val plain = sheetsLines()
+        opened = "a skipped song"
+        log.plays += skips.map { LoggedPlay(said.ref, it, 3_000, false, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.NEXT, 3_000)) }
+        clock += 120_000
+        assertTrue("the skips hold it back", hold(done { suggestions.taste() }!!.songs.getValue(said.path)))
+        val skipped = sheetsLines()
+        val aboutSkips = listOf("a plain song" to plain, "a skipped song" to skipped).map { (song, lines) -> song to lines.map { it.first }.filter { "skip" in it.lowercase() } }.filter { it.second.isNotEmpty() }
+        assertEquals("lines about skips", emptyList<Pair<String, List<String>>>(), aboutSkips)
+        assertEquals("the lines and where each is under the first", plain, skipped)
+    }
+
+    /** The lines of [said]'s row and of its Why this?, once it is read whole, and how far each of the sheet's is under the first. */
+    private fun sheetsLines(): List<Pair<String, Float>> {
+        settle()
+        waitFor("the row") { heard(said)?.endsWith(", $newFrom") == true }
+        val row = heard(said)!!
+        why(said, "lib_more_for")
+        fun lines() = compose.onNodeWithText(text(R.string.suggest_why_counted), useUnmergedTree = true).fetchSemanticsNode().root.let { sheet ->
+            compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().filter { it.root == sheet }
+        }.map { node -> node.config[SemanticsProperties.Text].joinToString("") { it.text } to node.positionInRoot.y }
+        waitFor("the reason and the mix's share") { lines().map { it.first }.let { shown -> newFrom in shown && shown.any { it.startsWith("About 1 suggestion in ") } } }
+        settle()
+        return listOf(row to 0f) + lines().let { shown -> shown.map { (words, y) -> words to y - shown.first().second } }
     }
 
     @Test
@@ -708,17 +733,6 @@ class ReasonLinesTest {
         page(Page.MoreLike(SeedKind.SONG, seed.path))
         assertLines("You played the two together")
         assertSheetSays("You played the two together")
-    }
-
-    @Test
-    fun aSongSkippedOnAFewDaysSaysInItsSheetWhatBringsItBack() {
-        log.plays += (3 downTo 1).map { LoggedPlay(said.ref, now - it * DAY, 3_000, false, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.NEXT, 3_000)) }
-        page(Page.ForYou)
-        waitFor("the page") { heard(said) != null }
-        why(said, "lib_more_for")
-        val left = SemanticsMatcher("left out") { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { "it is left out until" in it.text } == true }
-        waitFor("held out") { compose.onAllNodes(left, useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
-        nodes("You skipped it on a few days, so it is left out until you play it through.").assertCountEquals(1)
     }
 
     /** Two things brought [quiet] with the genre and one without it, so only the row's own parts say which reason it had. */

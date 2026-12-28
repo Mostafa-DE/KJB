@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -57,7 +56,6 @@ import app.lyrify.suggestions.NOT_NOW_MS
 import app.lyrify.suggestions.Reason
 import app.lyrify.suggestions.ReasonKind
 import app.lyrify.suggestions.Suggestions
-import app.lyrify.suggestions.WhyNow
 import app.lyrify.suggestions.reasonIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -207,10 +205,9 @@ internal fun AdventureChoice(adventure: Adventure, modifier: Modifier = Modifier
 
 /**
  * Why this? for [song], from a list of suggestions with its row's reason ([why]) or as [item] of [queue]: what counted
- * most, whether the user's skips hold it back, the mix right now with Familiar, Mix and Discover, when it can come back,
- * and Not now and Never, which close it and go to [onHold] (the caller's, whose scope outlives the sheet: [hold]; none for
- * a song not suggested). While the queue is [keeping] a mood it is the mood's drawer, the player having no room: its help,
- * first when [lost].
+ * most, the mix right now with Familiar, Mix and Discover, when it can come back, and Not now and Never, which close it and
+ * go to [onHold] (the caller's, whose scope outlives the sheet: [hold]; none for a song not suggested). While the queue is
+ * [keeping] a mood it is the mood's drawer, the player having no room: its help, first when [lost].
  */
 @Composable
 internal fun WhySheet(
@@ -228,7 +225,7 @@ internal fun WhySheet(
     val ui = rememberLibraryUi()
     val adventure = rememberSettings().suggestions.adventure
     val read = if (queue != null && item != null) rememberQueueWhy(queue, item) else ui?.let { WhyRead(reasonIn(why?.let(Json::parseToJsonElement))?.let { reason -> whyLine(context, reason, it) }) }
-    val now by produceState<WhyNow?>(null, song, adventure) { value = suggestions.why(song) }
+    val oneIn by produceState<Int?>(null, adventure) { value = suggestions.mix().oneIn }
     val hold = { never: Boolean ->
         onDismiss()
         onHold?.invoke(never)
@@ -260,11 +257,14 @@ internal fun WhySheet(
         // A song nobody suggested, in the mood's drawer, has nothing to explain.
         if (onHold != null) {
             SectionTitle(stringResource(R.string.suggest_why_counted))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                read?.let { if (it.line != null) WhyRow(it.line, colors.surfaceContainerHighest, colors.onSurfaceVariant) else Text(stringResource(R.string.suggest_why_nothing), style = MaterialTheme.typography.bodyMedium) }
-                now?.let { known ->
-                    val held = if (known.leftOut) stringResource(R.string.suggest_why_left_out) else known.restsUntil?.let { stringResource(R.string.suggest_why_rests, dayWords(context, it)) }
-                    if (held != null) WhyRow(WhyLine(held, R.drawable.ic_skip_next_fill), colors.errorContainer, colors.onErrorContainer)
+            read?.let {
+                if (it.line == null) {
+                    Text(stringResource(R.string.suggest_why_nothing), style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Tile(it.line.icon, colors.surfaceContainerHighest, colors.onSurfaceVariant, size = 32.dp)
+                        Text(it.line.words, style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
             }
         }
@@ -275,7 +275,7 @@ internal fun WhySheet(
             Text(stringResource(R.string.suggest_mix_now), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Text(mixWords(adventure), style = MaterialTheme.typography.bodyMedium)
             AdventureChoice(adventure)
-            now?.mix?.let { Text(stringResource(R.string.suggest_mix_share, it.oneIn), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+            oneIn?.let { Text(stringResource(R.string.suggest_mix_share, it), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
         }
         Text(stringResource(R.string.suggest_why_fresh), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         if (keeping && !lost) {
@@ -288,14 +288,6 @@ internal fun WhySheet(
                 PlayerGraph.connection(context).keepMood(false)
             }
         }
-    }
-}
-
-@Composable
-private fun WhyRow(line: WhyLine, container: Color, ink: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Tile(line.icon, container, ink, size = 32.dp)
-        Text(line.words, style = MaterialTheme.typography.bodyLarge)
     }
 }
 

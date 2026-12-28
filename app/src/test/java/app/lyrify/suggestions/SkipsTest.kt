@@ -225,7 +225,7 @@ class SkipsTest {
         assertGone(TARGET, out, muchLater(out))
         val again = out + heard(TARGET, evening + 5 * day)
         assertOffered(TARGET, again, evening + 7 * day)
-        // Three fifths of it is no listen, four fifths one: what the sheet's words promise.
+        // Three fifths of it is no listen, four fifths one.
         fun partly(share: Double) = out + play(songs[TARGET], evening + 5 * day, StartedBy.PICKED, PlayEnd.NEXT, (songs[TARGET].durationMs * share).toLong())
         assertGone(TARGET, partly(0.6), evening + 7 * day)
         assertOffered(TARGET, partly(weights.heardShare), evening + 7 * day)

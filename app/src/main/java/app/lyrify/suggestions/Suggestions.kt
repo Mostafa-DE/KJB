@@ -110,12 +110,6 @@ fun SuggestionSettings.heldPaths(now: Long, library: Library): Set<String> =
 /** Songs suggestions put into queue [queueId], each after the item with the uid it names, marked [by]. */
 data class Feed(val queueId: String, val by: Suggested, val songs: List<Pair<Long, SongRef>>)
 
-/**
- * What Why this? tells beside a song's reason: whether the user's skips hold it out until it is heard again ([leftOut]) or
- * let it rest until [restsUntil] (wall-clock millis), and the mix right now.
- */
-data class WhyNow(val leftOut: Boolean, val restsUntil: Long?, val mix: Mix)
-
 /** The reason as it is kept with its list or queue. */
 fun Reason.kept(): JsonElement = json.encodeToJsonElement(Reason.serializer(), this)
 
@@ -609,15 +603,6 @@ class Suggestions(
             val avoid = inQueue + taste.recentPaths + settings.heldPaths(clock(), library)
             val mix = mixOf(settings.adventure, taste.outcomes)
             smartInserts(taste, library, mix, playing, upcoming, avoid, random, zone(), startedAlbum, leading(plays, library, clock()).songs, closeShare(settings.adventure, mix))
-        }
-    }
-
-    /** What Why this? tells of [song] beside its reason; null while the library is read. */
-    suspend fun why(song: Song): WhyNow? = withContext(compute) {
-        lock.withLock {
-            val (_, taste) = current() ?: return@withLock null
-            val mine = taste.songs[song.path]
-            WhyNow(mine?.heldOut == true, mine?.restsUntil?.takeIf { clock() < it }, mixOf(held().adventure, taste.outcomes))
         }
     }
 
