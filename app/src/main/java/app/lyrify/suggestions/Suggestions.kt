@@ -25,6 +25,7 @@ import app.lyrify.player.ShuffleStep
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.partScope
+import app.lyrify.settings.Adventure
 import app.lyrify.settings.HeldSong
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
@@ -132,6 +133,9 @@ private val json: Json = Json { ignoreUnknownKeys = true }
 /** Suggestions health and when it was worked out (wall-clock millis). */
 data class HealthNow(val health: Health, val at: Long)
 
+/** For you's [picks], when their list was made (wall-clock millis; null for one of 4.7.0), and the [day] it is for. */
+data class ForYou(val picks: List<Pick>, val at: Long? = null, val day: LocalDate? = null) : List<Pick> by picks
+
 /** The weekly mix (KJB 4.2) as it stands this week: none yet, or made. */
 sealed interface WeeklyMix {
     /** When the next mix is made: the next mix day. */
@@ -149,7 +153,7 @@ sealed interface WeeklyMix {
 
 /**
  * Suggestions over [log], [library] (null while it is read), the favourite songs with the date each became one
- * ([favourites]; 0 unknown) and the user's [settings]; today's For you kept in [forYouFile], this week's mix in
+ * ([favourites]; 0 unknown) and the user's [settings]; For you's last lists kept in [forYouFile], this week's mix in
  * [weeklyFile] and why each song came into a queue in [queueReasonsFile] (none in tests: memory only).
  * The other sources ([interactions], [similar], [friends]) add small boosts and give nothing when missing or failing.
  * Keep this mood also reads the [playlists] (each one's songs, by its id), the script of a song's [lyrics] when known, and
@@ -256,25 +260,31 @@ class Suggestions(
     }
 
     /**
-     * Today's For you: worked out once a day (the phone's day) and kept, so it stays the same all day whatever is played;
-     * songs held out since leave it at once. Each song with the reason it came for when the list was made, which stays as
-     * said; only two are ever taken back ([stillTrue]). [stays]: the list read last, also once its day is over.
+     * For you: made when it is looked at and kept until the phone's day turns, its mix is changed in Settings, or
+     * [FOR_YOU_SONGS] songs were heard or skipped since. For those songs alone it waits while it [stays], and at the first
+     * look after KJB starts. Songs held out since leave it at once. Each song with the reason it came for when the list was
+     * made, which stays as said; only two are ever taken back ([stillTrue]).
      */
-    suspend fun forYou(stays: Boolean = false): List<Pick> = withContext(compute) {
+    suspend fun forYou(stays: Boolean = false): ForYou = withContext(compute) {
         lock.withLock {
-            val library = read() ?: return@withLock emptyList()
+            val library = read() ?: return@withLock ForYou(emptyList())
             val zone = zone()
             val now = clock()
             val settings = held()
             val held = settings.heldPaths(now, library)
             val day = dayOf(now, zone).date.toString()
-            val mix = today?.takeIf { stays || it.day == day } ?: loadMix(forYouFile, day, library, zone) ?: run {
-                val taste = tasteTo(library)
+            val kept = today?.takeIf { it.day == day } ?: loadMix(forYouFile, day, library, zone)
+            val anew = kept?.at != null && (kept.by != settings.adventure || (today != null && !stays && !kept.few && playedSince(kept.at, now) >= FOR_YOU_SONGS))
+            val mix = kept?.takeUnless { anew } ?: run {
+                // With the play of a moment ago too: a song just skipped doesn't come back.
+                val taste = tasteTo(library, exactly = true)
                 val picks = forYou(taste, library, mixOf(settings.adventure, taste.outcomes), taste.recentPaths + held, random, zone)
-                KeptMix(day, picks.map(::stored), said = true).also { save(forYouFile, KeptMix.serializer(), it) }
+                val before = (today ?: load(forYouFile, KeptMix.serializer()))?.let { listOf(it.copy(before = emptyList())) + it.before }.orEmpty().take(LISTS_BEFORE)
+                (kept?.takeIf { picks.size < LEAST_ANEW }?.copy(by = settings.adventure, few = true) ?: KeptMix(day, picks.map(::stored), said = true, at = now, by = settings.adventure, before = before))
+                    .also { save(forYouFile, KeptMix.serializer(), it) }
             }
             today = mix
-            picksOf(mix, library, held)
+            ForYou(picksOf(mix, library, held), mix.at, LocalDate.parse(mix.day))
         }
     }
 
@@ -302,11 +312,19 @@ class Suggestions(
         }
     }
 
-    /** Why the song at [path] in the library is in the For you, or the [weekly] mix, made last, whatever day it is now: read as kept, never made here. Null when nothing says. */
-    suspend fun keptReason(weekly: Boolean, path: String): Reason? = withContext(compute) {
+    /** The songs heard or skipped since [at]; one others chose, one still going and one dated ahead are none. */
+    private fun playedSince(at: Long, now: Long): Int =
+        plays.takeLastWhile { it.startedAt >= at }.count { it.startedAt <= now && it.end != null && (it.counted || earlySkip(it)) && !othersChose(it) }
+
+    /**
+     * Why the song at [path] in the library is in the [weekly] mix made last, or in the For you made [at], the last or one
+     * of the [LISTS_BEFORE] before it, whatever day it is now: read as kept, never made here. Null when nothing says.
+     */
+    suspend fun keptReason(weekly: Boolean, path: String, at: Long? = null): Reason? = withContext(compute) {
         lock.withLock {
             val library = read() ?: return@withLock null
-            val mix = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
+            val last = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
+            val mix = (listOf(last) + last?.before.orEmpty()).firstOrNull { it?.at == at }
             val song = library.resolver.find(SongRef(path)) ?: return@withLock null
             stillTrue(listOf(song to mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why), library).single()
         }
@@ -620,10 +638,21 @@ class Suggestions(
     /**
      * For you or the weekly mix as kept: the day it is for (the weekly mix's: the day it was made), its songs by path with
      * their id hint, bucket and reason, whether it was made after a [quiet] week, whether its news was [told], and whether its
-     * reasons were kept with it ([said]; 4.7.0 kept none).
+     * reasons were kept with it ([said]; 4.7.0 kept none). For For you alone: when it was made ([at]; 4.7.0 kept none), its
+     * mix in Settings then ([by]), the lists [before] it, the newest first, and [few] when too little was left to make another today.
      */
     @Serializable
-    private data class KeptMix(val day: String, val songs: List<StoredPick>, val quiet: Boolean = false, val told: Boolean = false, val said: Boolean = false)
+    private data class KeptMix(
+        val day: String,
+        val songs: List<StoredPick>,
+        val quiet: Boolean = false,
+        val told: Boolean = false,
+        val said: Boolean = false,
+        val at: Long? = null,
+        val by: Adventure? = null,
+        val before: List<KeptMix> = emptyList(),
+        val few: Boolean = false,
+    )
 
     /** [why]: read on its own ([reasonIn]), so one this KJB does not know costs its line, never the list. */
     @Serializable
@@ -650,6 +679,12 @@ class Suggestions(
         const val STALE_MS: Long = 10 * 60_000L
 
         const val TMP: String = ".tmp"
+
+        /** A new For you shorter than this doesn't take the old one's place. */
+        const val LEAST_ANEW: Int = 10
+
+        /** The For you lists before the last whose reasons are kept, as their queues may still play. */
+        const val LISTS_BEFORE: Int = 3
 
         /** Keep this mood looks at this many songs before its picks, for the artist and album rules. */
         const val MOOD_BEFORE: Int = 10

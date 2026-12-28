@@ -86,7 +86,7 @@ fun earlySkip(play: LoggedPlay, weights: Weights = Weights()): Boolean {
 internal fun startedBy(play: LoggedPlay): StartedBy? = play.start?.let { if (it.by == StartedBy.PICKED && it.source == SourceKind.CAMP) StartedBy.AUTO else it.by }
 
 /** Whether others chose [play]'s song: its skip in a Camp or a Huddle queue says nothing of what this user likes. */
-private fun othersChose(play: LoggedPlay): Boolean = play.start?.source == SourceKind.CAMP || play.start?.source == SourceKind.HUDDLE
+internal fun othersChose(play: LoggedPlay): Boolean = play.start?.source == SourceKind.CAMP || play.start?.source == SourceKind.HUDDLE
 
 /** Whether [play] was heard to its end or nearly ([Weights.heardShare] of [durationMs]). */
 fun heardToEnd(play: LoggedPlay, durationMs: Long, weights: Weights = Weights()): Boolean {

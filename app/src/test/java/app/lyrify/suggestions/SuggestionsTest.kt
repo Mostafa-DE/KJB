@@ -25,6 +25,7 @@ import app.lyrify.stats.PlayEnded
 import app.lyrify.stats.PlayLogStore
 import app.lyrify.stats.PlayStart
 import app.lyrify.stats.StartedBy
+import app.lyrify.ui.listReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -155,6 +156,205 @@ class SuggestionsTest {
         val picks = suggestions().forYou()
         assertTrue(picks.isNotEmpty())
         assertFalse(picks.any { it.song == songs[5] || it.song == songs[6] })
+    }
+
+    // For you during the day
+
+    /** [n] more plays, a minute apart, of the songs [of] gives by turn. */
+    private fun hear(n: Int, change: (LoggedPlay) -> LoggedPlay = { it }, of: (Int) -> Int) {
+        log.plays += List(n) { change(play(of(it), now + it * 60_000L, by = StartedBy.AUTO)) }
+        now += n * 60_000L
+    }
+
+    private fun skipped(play: LoggedPlay, atMs: Long = 3_000) = play.copy(counted = false, heardMs = atMs, end = PlayEnded(PlayEnd.NEXT, atMs))
+
+    private fun List<Pick>.paths() = map { it.song.path }
+
+    /** The first song not in [list]. */
+    private fun other(list: List<Pick>): Int = songs.indices.first { songs[it].path !in list.paths() }
+
+    @Test
+    fun `For you is made anew once 20 songs were heard or skipped, and has none of them`() = runBlocking {
+        val service = suggestions()
+        val first = service.forYou()
+        val own = first.map { songs.indexOf(it.song) }
+        hear(9) { own[it] }
+        hear(10, change = ::skipped) { own[it + 9] }
+        assertEquals("19", first.paths(), service.forYou().paths())
+        hear(1, change = ::skipped) { own[19] }
+        val second = service.forYou()
+        assertEquals(FOR_YOU_SONGS, second.size)
+        assertEquals("20, the last skipped a moment ago", emptySet<String>(), second.paths().toSet() intersect first.paths().toSet())
+        hear(19) { own[0] }
+        assertEquals("counted from the new list", second.paths(), service.forYou().paths())
+    }
+
+    @Test
+    fun `what others chose, a play still going, one left halfway, one dated ahead and one from before the list bring no new For you`() = runBlocking {
+        val service = suggestions()
+        val first = service.forYou()
+        val other = other(first)
+        val made = now
+        hear(25, change = { it.copy(startedAt = it.startedAt - 3 * 3_600_000) }) { other }
+        assertEquals("before the list", first.paths(), service.forYou().paths())
+        for (source in listOf(SourceKind.CAMP, SourceKind.HUDDLE)) {
+            hear(25, change = { it.copy(start = it.start!!.copy(source = source)) }) { other }
+            assertEquals("$source", first.paths(), service.forYou().paths())
+        }
+        hear(25, change = { it.copy(end = null) }) { other }
+        assertEquals("still going", first.paths(), service.forYou().paths())
+        hear(25, change = { skipped(it, atMs = 40_000) }) { other }
+        assertEquals("left at 40 seconds", first.paths(), service.forYou().paths())
+        log.plays += List(25) { play(other, now + 3_600_000 + it * 60_000L) }
+        assertEquals("dated ahead", first.paths(), service.forYou().paths())
+        assertTrue(now > made)
+        hear(20) { other }
+        assertNotEquals("20 that count", first.paths(), service.forYou().paths())
+    }
+
+    @Test
+    fun `For you stays while it is open or plays, and at the first look after KJB starts`() = runBlocking {
+        val service = suggestions()
+        val first = service.forYou()
+        hear(25) { other(first) }
+        assertEquals("open, or playing", first.paths(), service.forYou(stays = true).paths())
+        val again = suggestions()
+        assertEquals("the first look after a start", first.paths(), again.forYou().paths())
+        assertNotEquals("the next look", first.paths(), again.forYou().paths())
+        now += day
+        val old = service.forYou(stays = true)
+        assertNotEquals("the next day, open too", first.paths(), old.paths())
+    }
+
+    @Test
+    fun `another mix in Settings makes For you anew at once, open or not, and leaves the weekly mix and 4_7_0's list of the day`() = runBlocking {
+        val service = suggestions()
+        val first = service.forYou()
+        val week = weekly().weekly().made().picks.paths()
+        settings.now.value = Settings(suggestions = SuggestionSettings(adventure = Adventure.DISCOVER))
+        log.plays += first.take(10).mapIndexed { at, pick -> skipped(play(songs.indexOf(pick.song), now + (at + 1) * 1_000L)) }
+        now += 12_000
+        val second = service.forYou(stays = true)
+        assertNotEquals("open", first.paths(), second.paths())
+        assertEquals("skipped a few seconds ago", emptySet<String>(), second.paths().toSet() intersect first.take(10).paths().toSet())
+        assertEquals("the same mix", second.paths(), service.forYou().paths())
+        settings.now.value = Settings(suggestions = SuggestionSettings(adventure = Adventure.FAMILIAR))
+        now += 60_000
+        assertNotEquals("the first look after a start", second.paths(), suggestions().forYou().paths())
+        assertEquals(week, weekly().weekly().made().picks.paths())
+
+        File(folder.root, "for-you.json").writeText(oldJson.encodeToString(OldMix("2026-11-22", songs.take(20).map { OldPick(it.path, it.ref.mediaStoreId, Bucket.FAMILIAR) })))
+        val updated = suggestions()
+        assertEquals(songs.take(20), updated.forYou().map { it.song })
+        hear(25) { 40 }
+        assertEquals("until midnight", songs.take(20), updated.forYou().map { it.song })
+        now += day
+        assertNotEquals(songs.take(20), updated.forYou().map { it.song })
+    }
+
+    @Test
+    fun `a song said Not now, one said Never and one skipped come back in no new For you of the day`() = runBlocking {
+        val service = suggestions()
+        var list = service.forYou()
+        val gone = list.take(3).map { it.song }
+        assertTrue(service.notNow(gone[0].ref) && service.never(gone[1].ref))
+        hear(1, change = ::skipped) { songs.indexOf(gone[2]) }
+        val other = other(list)
+        repeat(8) { round ->
+            hear(20) { other }
+            val next = service.forYou()
+            assertNotEquals("round $round", list.paths(), next.paths())
+            assertEquals("round $round, others in their places", FOR_YOU_SONGS, next.size)
+            assertEquals("round $round", emptySet<Song>(), next.map { it.song }.toSet() intersect gone.toSet())
+            list = next
+        }
+    }
+
+    @Test
+    fun `a new For you of fewer than 10 songs never takes the old one's place that day`() = runBlocking {
+        val small = Library.of(songs.take(25), Settings())
+        fun service() = Suggestions(
+            log, { small }, { emptyMap() }, settings, File(folder.root, "small.json"), clock = { now }, zone = { amman }, compute = Dispatchers.Unconfined, random = Random(7),
+        )
+        for ((heard, anew) in listOf(16 to false, 15 to true)) {
+            log.plays.clear()
+            File(folder.root, "small.json").delete()
+            val service = service()
+            val first = service.forYou()
+            assertEquals(FOR_YOU_SONGS, first.size)
+            hear(20) { it % heard }
+            val next = service.forYou()
+            if (anew) {
+                assertEquals("${25 - heard} left", songs.subList(heard, 25).toSet(), next.map { it.song }.toSet())
+            } else {
+                assertEquals("${25 - heard} left", first.paths(), next.paths())
+                assertEquals("its queue's key", first.at, next.at)
+                settings.now.value = Settings(suggestions = SuggestionSettings(adventure = Adventure.DISCOVER))
+                assertEquals("another mix in Settings", first.paths(), service.forYou().paths())
+                // All its songs to choose from again, but it isn't tried again before midnight.
+                log.plays.clear()
+                assertEquals(first.paths(), service.forYou().paths())
+                hear(20) { 0 }
+                assertEquals(first.paths(), service.forYou().paths())
+                service().let { again -> repeat(2) { assertEquals("after a start", first.paths(), again.forYou().paths()) } }
+                now += day
+                assertNotEquals(first.at, service.forYou().at)
+            }
+        }
+    }
+
+    @Test
+    fun `a queue of one of the three For you lists before the last has its own list's reasons, and an older one none`() = runBlocking {
+        fun reasonsBy(service: Suggestions, key: String, of: List<Pick>) = runBlocking { of.map { service.listReason(QueueSource(SourceKind.SUGGESTIONS, key, ""), library, it.song.path) } }
+        val service = suggestions()
+        val lists = ArrayList<ForYou>()
+        repeat(5) { round ->
+            lists += service.forYou()
+            hear(20) { other(lists.last()) }
+            assertEquals("list $round has its time", round + 1, lists.mapNotNull { it.at }.toSet().size)
+        }
+        lists.drop(1).forEach { list ->
+            assertTrue(list.any { it.reason != null })
+            assertEquals(list.picks.map { it.reason }, reasonsBy(service, "for-you ${list.at}", list))
+            assertEquals("its New queue, after a start", list.picks.map { it.reason }, reasonsBy(suggestions(), "for-you ${list.at}#q12", list))
+        }
+        assertEquals("the fifth from the end", List(FOR_YOU_SONGS) { null }, reasonsBy(service, "for-you ${lists[0].at}", lists[0]))
+        assertEquals("the file: the last and three before, none with others of its own", 4 to 1, File(folder.root, "for-you.json").readText().let { it.split("\"songs\":").size - 1 to it.split("\"before\":").size - 1 })
+        assertEquals("as 4.7.0 reads the file", lists.last().paths(), oldJson.decodeFromString<OldMix>(File(folder.root, "for-you.json").readText()).songs.map { it.path })
+    }
+
+    @Test
+    fun `a For you that plays keeps each song's line after Discover and Mix again`() = runBlocking {
+        val service = suggestions()
+        val playing = service.forYou()
+        assertTrue(playing.any { it.reason != null })
+        for (adventure in listOf(Adventure.DISCOVER, Adventure.MIX)) {
+            now += 60_000
+            settings.now.value = Settings(suggestions = SuggestionSettings(adventure = adventure))
+            assertEquals("$adventure: a new list", now, service.forYou(stays = true).at)
+        }
+        assertEquals(playing.picks.map { it.reason }, playing.map { service.listReason(QueueSource(SourceKind.SUGGESTIONS, "for-you ${playing.at}", ""), library, it.song.path) })
+    }
+
+    @Test
+    fun `a song in two lists has each list's own reason, and a queue of 4_7_0 only that of a list without a time`() = runBlocking {
+        fun list(at: Long?, why: Reason) = """"day":"2026-11-22","said":true,${at?.let { """"at":$it,""" }.orEmpty()}"songs":[{"path":"${songs[1].path}","bucket":"FAMILIAR","why":${why.kept()}}]"""
+        val file = File(folder.root, "for-you.json")
+        suspend fun says(key: String) = suggestions().listReason(QueueSource(SourceKind.SUGGESTIONS, "for-you$key", ""), library, songs[1].path)
+        file.writeText("{${list(30, Reason.Favourite)},\"before\":[{${list(20, Reason.LikedGenre("Genre 1"))}}]}")
+        assertEquals(listOf(Reason.Favourite, Reason.LikedGenre("Genre 1"), Reason.LikedGenre("Genre 1"), null, null), listOf(" 30", " 20", " 20#q4", "", " 10").map { says(it) })
+        file.writeText("{${list(30, Reason.Favourite)},\"before\":[{${list(null, Reason.LikedGenre("Genre 1"))}}]}")
+        assertEquals("of 4.7.0", listOf(Reason.LikedGenre("Genre 1"), Reason.LikedGenre("Genre 1")), listOf("", "#q4").map { says(it) })
+        // The list before is corrected by the plays like the last: this song was heard at least once.
+        for ((since, line) in listOf(0L to null, now to Reason.NotSince(now))) {
+            file.writeText("{${list(30, Reason.Favourite)},\"before\":[{${list(20, Reason.NotSince(since))}}]}")
+            assertEquals("not played since $since", line, says(" 20"))
+        }
+        file.writeText("{${list(30, Reason.Favourite)}}")
+        // KJB started again the next morning, its first look at For you making the day's list.
+        now += day
+        assertNotEquals(30L, suggestions().forYou().at)
+        assertEquals("yesterday's", listOf(Reason.Favourite, Reason.Favourite, null), listOf(" 30", " 30#q4", "").map { says(it) })
     }
 
     // The weekly mix (KJB 4.2): now is Sunday 22 November, so the week's Monday is the 16th.
