@@ -120,7 +120,7 @@ class WhatsNewTest {
         assertEquals(listOf(TryIt.PLAYER, null, null), own.cards.map { it.tryIt })
         assertEquals(
             listOf(
-                "Skip a few songs, then stay with one: Autoplay goes on with songs like that one, and Smart shuffle mixes some in. A song you skip isn't disliked, KJB just doesn't suggest it for a while.",
+                "Skip a few songs, then stay with one: Autoplay goes on with songs like that one, and Smart shuffle mixes some in. A song you skip isn't disliked. KJB just doesn't suggest it for a while.",
                 "Why this? now tells you what really brought a song up. When nothing stood out, it says so. No playing to the crowd.",
                 "A finished audiobook stays finished. Going back right after a flick now closes a song's menu. Backups got small fixes, so make a new one after this update. Rock on \uD83E\uDD18",
             ),
