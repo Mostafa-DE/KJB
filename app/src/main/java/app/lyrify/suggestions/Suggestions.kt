@@ -12,7 +12,9 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.CampPart
 import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
@@ -41,6 +43,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.BufferOverflow
@@ -54,6 +57,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -157,7 +161,8 @@ sealed interface WeeklyMix {
  *
  * The plays are read whole once a day (a restore or an import may add old ones), and otherwise only from a while before
  * the latest one, so a play still going, written again as it closes, is read as it is now. The taste is built again
- * when the plays, the library or Favourites changed, at most every minute, and every few minutes as recency fades.
+ * when the plays, the library or Favourites changed, at most every minute, and every few minutes as recency fades; a
+ * list already made needs only the plays.
  */
 @Suppress("LongParameterList", "TooManyFunctions")
 class Suggestions(
@@ -202,14 +207,17 @@ class Suggestions(
      * The library and the taste now, the taste built again when it is due (see the class), or whenever the plays changed
      * when it must hold [exactly] the plays read (Suggestions health replays the plays against it).
      */
-    private suspend fun current(exactly: Boolean = false): Pair<Library, Taste>? {
-        val library = library() ?: return null
+    private suspend fun current(exactly: Boolean = false): Pair<Library, Taste>? = read()?.let { it to tasteTo(it, exactly) }
+
+    /** The library now, the plays read; null while the library is read or the play log was never read. */
+    private suspend fun read(): Library? = library()?.takeIf { read(clock()) }
+
+    private suspend fun tasteTo(library: Library, exactly: Boolean = false): Taste {
         val now = clock()
-        if (!read(now)) return null
         val liked = favourites().mapNotNull { (ref, at) -> library.resolver.find(ref)?.let { it.path to at } }.toMap()
         val old = built
         val same = builtFrom?.let { it.first === library && it.second == liked } == true
-        if (old != null && same && now - old.now < STALE_MS && (!playsChanged || (!exactly && now - old.now < REBUILD_MS))) return library to old
+        if (old != null && same && now - old.now < STALE_MS && (!playsChanged || (!exactly && now - old.now < REBUILD_MS))) return old
         val taste = Taste.of(
             plays, library, liked, now, zone(),
             interactions = quietly { interactions.since(now - INTEREST_MS) }.orEmpty(),
@@ -219,7 +227,7 @@ class Suggestions(
         built = taste
         builtFrom = library to liked
         playsChanged = false
-        return library to taste
+        return taste
     }
 
     /** The play log into [plays] ([Suggestions]); false while it was never read. */
@@ -259,18 +267,18 @@ class Suggestions(
      */
     suspend fun forYou(stays: Boolean = false): ForYou = withContext(compute) {
         lock.withLock {
-            val (library, taste) = current() ?: return@withLock ForYou(emptyList())
+            val library = read() ?: return@withLock ForYou(emptyList())
             val zone = zone()
             val now = clock()
             val settings = held()
             val held = settings.heldPaths(now, library)
             val day = dayOf(now, zone).date.toString()
-            val kept = today?.takeIf { it.day == day } ?: loadMix(forYouFile, day, library, taste, zone)
+            val kept = today?.takeIf { it.day == day } ?: loadMix(forYouFile, day, library, zone)
             val anew = kept?.at != null && (kept.by != settings.adventure || (today != null && !stays && !kept.few && playedSince(kept.at, now) >= FOR_YOU_SONGS))
             val mix = kept?.takeUnless { anew } ?: run {
                 // With the play of a moment ago too: a song just skipped doesn't come back.
-                val (_, upToNow) = current(exactly = true) ?: return@withLock ForYou(emptyList())
-                val picks = forYou(upToNow, library, mixOf(settings.adventure, upToNow.outcomes), upToNow.recentPaths + held, random, zone)
+                val taste = tasteTo(library, exactly = true)
+                val picks = forYou(taste, library, mixOf(settings.adventure, taste.outcomes), taste.recentPaths + held, random, zone)
                 val before = (today ?: load(forYouFile, KeptMix.serializer()))?.copy(before = null)
                 (kept?.takeIf { picks.size < LEAST_ANEW }?.copy(by = settings.adventure, few = true) ?: KeptMix(day, picks.map(::stored), said = true, at = now, by = settings.adventure, before = before))
                     .also { save(forYouFile, KeptMix.serializer(), it) }
@@ -314,7 +322,7 @@ class Suggestions(
      */
     suspend fun keptReason(weekly: Boolean, path: String, at: Long? = null): Reason? = withContext(compute) {
         lock.withLock {
-            val (library) = current() ?: return@withLock null
+            val library = read() ?: return@withLock null
             val last = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
             val mix = listOf(last, last?.before).firstOrNull { it?.at == at }
             val song = library.resolver.find(SongRef(path)) ?: return@withLock null
@@ -324,17 +332,18 @@ class Suggestions(
 
     /** [weekly] under the lock. */
     private suspend fun week(): WeeklyMix? {
-        val (library, taste) = current() ?: return null
+        val library = read() ?: return null
         val zone = zone()
         val now = clock()
         val settings = held()
         val held = settings.heldPaths(now, library)
         val made = dayOf(now, zone).date.with(TemporalAdjusters.previousOrSame(settings.weeklyDay.toJavaDayOfWeek()))
         val start = made.atStartOfDay(zone).toInstant().toEpochMilli()
-        val mix = thisWeek?.takeIf { it.day == made.toString() } ?: loadMix(weeklyFile, made.toString(), library, taste, zone) ?: run {
+        val mix = thisWeek?.takeIf { it.day == made.toString() } ?: loadMix(weeklyFile, made.toString(), library, zone) ?: run {
             if (plays.count { it.counted && it.startedAt < start } < WEEKLY_FIRST_PLAYS) return WeeklyMix.Waiting(plays.count { it.counted }, made.plusWeeks(1))
             val weekBefore = made.minusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val quiet = plays.count { it.counted && it.startedAt in weekBefore until start } < QUIET_WEEK_PLAYS
+            val taste = tasteTo(library)
             val usual = mixOf(settings.adventure, taste.outcomes)
             // About half to rediscover or new (For you has about a third); after a quiet week, mostly songs loved before.
             val share = if (quiet) Mix(QUIET_EXPLORE, QUIET_DISCOVER) else usual.copy(explore = max(usual.explore, WEEKLY_EXPLORE))
@@ -383,9 +392,10 @@ class Suggestions(
      * The mix for [day] kept in [file]; null for none. One a KJB made that kept no reasons (4.7.0) gets them once, by the
      * taste now, and keeps them.
      */
-    private fun loadMix(file: File?, day: String, library: Library, taste: Taste, zone: ZoneId): KeptMix? {
+    private suspend fun loadMix(file: File?, day: String, library: Library, zone: ZoneId): KeptMix? {
         val mix = load(file, KeptMix.serializer())?.takeIf { it.day == day } ?: return null
         if (mix.said) return mix
+        val taste = tasteTo(library)
         val songs = mix.songs.map { stored -> stored.copy(why = library.resolver.find(SongRef(stored.path, stored.id))?.let { reasonNow(it, stored.bucket, taste, library, zone) }?.kept()) }
         return mix.copy(songs = songs, said = true).also { save(file, KeptMix.serializer(), it) }
     }
@@ -419,13 +429,21 @@ class Suggestions(
         }
     }
 
-    /** Why each of [picks] came into queue [queueId], kept for Up next and Why this?; written only when it says something new. */
-    private suspend fun keep(queueId: String, picks: List<Pick>) = lock.withLock {
+    /**
+     * Why each of [picks] came into [queue], kept for Up next and Why this?; written only when it says something new. A song
+     * that left the queue keeps its reason for an Undo, but is the first to go once there are [REASONS_KEPT].
+     */
+    private suspend fun keep(queue: Queue, library: Library, picks: List<Pick>) = lock.withLock {
         val before = queueReasons()
-        val paths = picks.mapTo(HashSet()) { it.song.ref.path }
-        val others = before.queues.firstOrNull { it.id == queueId }?.songs.orEmpty().filter { it.path !in paths }
+        val paths = picks.mapTo(HashSet()) { it.song.path }
+        val inQueue = queue.items.mapTo(HashSet()) { it.song.path }
+        val others = before.queues.firstOrNull { it.id == queue.id }?.songs.orEmpty()
+            .map { it to (library.resolver.find(SongRef(it.path, it.id))?.path ?: it.path) }
+            .filter { (_, path) -> path !in paths }
+            .sortedBy { (_, path) -> path in inQueue }
+            .map { (kept) -> kept }
         val songs = (others + picks.mapNotNull { pick -> pick.reason?.let { QueueReason(pick.song.ref.path, pick.song.ref.mediaStoreId, it.kept()) } }).takeLast(REASONS_KEPT)
-        val after = KeptReasons((before.queues.filter { it.id != queueId } + QueueReasons(queueId, songs)).filter { it.songs.isNotEmpty() }.takeLast(QUEUES_KEPT))
+        val after = KeptReasons((before.queues.filter { it.id != queue.id } + QueueReasons(queue.id, songs)).filter { it.songs.isNotEmpty() }.takeLast(QUEUES_KEPT))
         if (after == before) return@withLock
         queueReasons = after
         save(queueReasonsFile, KeptReasons.serializer(), after)
@@ -510,8 +528,19 @@ class Suggestions(
             val (library, taste) = current() ?: return@withLock emptyList()
             val settings = held()
             val avoid = inQueue + taste.recentPaths + settings.heldPaths(clock(), library)
-            autoplay(taste, library, mixOf(settings.adventure, taste.outcomes), queue, avoid, random, zone())
+            val mix = mixOf(settings.adventure, taste.outcomes)
+            autoplay(taste, library, mix, queue, avoid, random, zone(), lead = leading(plays, library, clock()).songs, close = closeShare(settings.adventure, mix))
         }
+    }
+
+    /**
+     * What the log says leads now ([leading]), by the plays that began up to [upTo]; null while the library is read, or when
+     * the log cannot be.
+     */
+    suspend fun lead(upTo: Long = Long.MAX_VALUE): Lead? = withContext(compute) {
+        val library = library() ?: return@withContext null
+        val now = clock()
+        quietly { log.since(now - REREAD_MS) }?.let { plays -> leading(plays.filter { it.startedAt <= upTo }, library, now) }
     }
 
     /** More like this for [seed] from [bases], without the songs held out. */
@@ -524,14 +553,15 @@ class Suggestions(
 
     /**
      * What suggestions add to [queue] now: under Smart shuffle, suggestions among its songs to come; with Autoplay on
-     * ([autoplay]) and Repeat off, once its last song plays, Autoplay's songs after it. A book's queue gets none, and a
-     * queue keeping a mood none either (Keep this mood picks its songs, [MoodKeeper]). Off the main thread, even for a
-     * queue of thousands of songs. Why each came is kept first, so Up next has its line as the song comes in.
+     * ([autoplay]) and Repeat off, once its last song plays ([ended]), Autoplay's songs after it. A book's queue gets none, and a
+     * queue keeping a mood none either (Keep this mood picks its songs, [MoodKeeper]). None of the songs at [without]. Off
+     * the main thread, even for a queue of thousands of songs. Why each came is kept first, so Up next has its line as the
+     * song comes in.
      */
-    suspend fun feed(queue: Queue, repeat: Repeat, autoplay: Boolean): List<Feed> = withContext(compute) feed@{
+    suspend fun feed(queue: Queue, repeat: Repeat, autoplay: Boolean, ended: Boolean = queue.index == queue.items.lastIndex, without: Set<String> = emptySet()): List<Feed> = withContext(compute) feed@{
         if (queue.source.kind == SourceKind.BOOK || queue.items.isEmpty() || queue.mood != null) return@feed emptyList()
         val library = library() ?: return@feed emptyList()
-        val inQueue = queue.items.mapTo(HashSet()) { it.song.path }
+        val inQueue = queue.items.mapTo(HashSet(without)) { it.song.path }
         val out = ArrayList<Feed>()
         val put = ArrayList<Pick>()
         if (queue.shuffleStep == ShuffleStep.SMART) {
@@ -544,14 +574,32 @@ class Suggestions(
             if (songs.isNotEmpty()) out += Feed(queue.id, Suggested.SMART_SHUFFLE, songs)
             inserts.mapTo(put) { it.pick }
         }
-        if (autoplay && repeat == Repeat.OFF && queue.index == queue.items.lastIndex) {
+        if (autoplay && repeat == Repeat.OFF && ended) {
             val last = queue.items.last().uid
             val picks = autoplay(queue.items.mapNotNull { library.resolver.find(it.song) }, inQueue)
             if (picks.isNotEmpty()) out += Feed(queue.id, Suggested.AUTOPLAY, picks.map { last to it.song.ref })
             put += picks
         }
-        if (put.isNotEmpty()) keep(queue.id, put)
+        if (put.isNotEmpty()) keep(queue, library, put)
         out
+    }
+
+    /** [feed], whose songs [put] puts in: when they don't go in after all, the reasons are again as they were. Whether they went in. */
+    suspend fun feed(queue: Queue, repeat: Repeat, autoplay: Boolean, ended: Boolean, without: Set<String>, put: (List<Feed>) -> Boolean): Boolean {
+        val before = withContext(compute) { lock.withLock { queueReasons() } }
+        var went = false
+        try {
+            went = put(feed(queue, repeat, autoplay, ended, without))
+        } finally {
+            if (!went) withContext(NonCancellable + compute) {
+                lock.withLock {
+                    if (queueReasons() == before) return@withLock
+                    queueReasons = before
+                    save(queueReasonsFile, KeptReasons.serializer(), before)
+                }
+            }
+        }
+        return went
     }
 
     private suspend fun smart(playing: Song?, upcoming: List<Upcoming>, inQueue: Set<String>, startedAlbum: String?): List<Insert> = withContext(compute) {
@@ -559,7 +607,8 @@ class Suggestions(
             val (library, taste) = current() ?: return@withLock emptyList()
             val settings = held()
             val avoid = inQueue + taste.recentPaths + settings.heldPaths(clock(), library)
-            smartInserts(taste, library, mixOf(settings.adventure, taste.outcomes), playing, upcoming, avoid, random, zone(), startedAlbum)
+            val mix = mixOf(settings.adventure, taste.outcomes)
+            smartInserts(taste, library, mix, playing, upcoming, avoid, random, zone(), startedAlbum, leading(plays, library, clock()).songs, closeShare(settings.adventure, mix))
         }
     }
 
@@ -705,21 +754,41 @@ object SuggestionsGraph {
 /**
  * Suggestions in the playback service: Autoplay's songs after the queue's end and Smart shuffle's among its songs, put in
  * as the queue playing, its song, its length, Shuffle, Repeat or Autoplay change; Autoplay's songs still to come leave
- * when Autoplay is turned off or Repeat on.
+ * when Autoplay is turned off or Repeat on. Once a search (a run of early skips) has found a song, what still waits is
+ * picked again, close to that song; and when Familiar, Mix or Discover is chosen.
  */
 class SuggestionsPart : ServicePart {
     private var scope: CoroutineScope? = null
 
-    private data class Moment(val queue: String?, val uid: Long?, val size: Int, val step: ShuffleStep?, val repeat: Repeat, val autoplay: Boolean)
+    private data class Moment(val queue: String?, val uid: Long?, val size: Int, val step: ShuffleStep?, val repeat: Repeat, val autoplay: Boolean, val due: Due?)
+
+    /** What waits is to be picked again: [queue] as it was then. Each its own, so one that comes during a picking counts. */
+    private class Due(val queue: Queue)
 
     override fun start(service: PlaybackService, session: MediaLibraryService.MediaLibrarySession) {
         val scope = partScope().also { scope = it }
         val core = PlayerGraph.core(service)
         val suggestions = SuggestionsGraph.suggestions(service)
-        val autoplay = Lyrify.settings(service).settings.map { it.suggestions.autoplay }.distinctUntilChanged()
+        val settings = Lyrify.settings(service).settings.map { it.suggestions }
+        val autoplay = settings.map { it.autoplay }.distinctUntilChanged()
+        val counter = StatsGraph.counter(service)
+        val due = MutableStateFlow<Due?>(null)
         scope.launch {
-            combine(core.book, core.repeat, autoplay) { book, repeat, on -> Triple(book.current, repeat, on) }
-                .distinctUntilChangedBy { (queue, repeat, on) -> Moment(queue?.id, queue?.current?.uid, queue?.items?.size ?: 0, queue?.shuffleStep, repeat, on) }
+            var searching = false
+            counter.closed.collectLatest { closed ->
+                // However late this runs, the song after it does not end the search unseen.
+                val lead = suggestions.lead(upTo = closed.startedAt) ?: return@collectLatest
+                searching = lead.searching || (searching && lead.songs.isNotEmpty())
+                if (!searching) return@collectLatest
+                counter.written.first { suggestions.lead()?.songs?.isNotEmpty() == true }
+                searching = false
+                due.value = core.book.value.current?.let(::Due)
+            }
+        }
+        scope.launch { settings.map { it.adventure }.distinctUntilChanged().drop(1).collect { due.value = core.book.value.current?.let(::Due) } }
+        scope.launch {
+            combine(core.book, core.repeat, autoplay, due) { book, repeat, on, _ -> Triple(book.current, repeat, on) }
+                .distinctUntilChangedBy { (queue, repeat, on) -> Moment(queue?.id, queue?.current?.uid, queue?.items?.size ?: 0, queue?.shuffleStep, repeat, on, due.value) }
                 .collectLatest { (queue, repeat, on) ->
                     if (queue == null) return@collectLatest
                     val waiting = queue.items.drop(queue.index + 1).any { it.suggested == Suggested.AUTOPLAY }
@@ -727,9 +796,39 @@ class SuggestionsPart : ServicePart {
                         core.upkeep { it.unsuggest(queue.id, Suggested.AUTOPLAY) }
                         return@collectLatest
                     }
-                    val feeds = suggestions.feed(queue, repeat, on)
-                    if (feeds.isNotEmpty()) core.upkeep { book -> feeds.fold(book) { fed, feed -> fed.suggest(feed.queueId, feed.songs, feed.by) } }
+                    val asked = due.value
+                    // A live Camp's songs to come stay: everybody in it sees them.
+                    if (asked != null && CampPart.liveCamp.value == null) {
+                        again(core, suggestions, asked.queue, repeat, on)
+                    } else {
+                        val feeds = suggestions.feed(queue, repeat, on)
+                        if (feeds.isNotEmpty()) core.upkeep { book -> feeds.fold(book) { fed, feed -> fed.suggest(feed.queueId, feed.songs, feed.by) } }
+                    }
+                    due.compareAndSet(asked, null)
                 }
+        }
+    }
+
+    /**
+     * The suggestions still to come in the queue playing picked again, out and in as one change and only for new ones, so Up
+     * next never runs empty; those the user placed stay. When the user changed the queue while the songs were picked,
+     * theirs stands: they are picked for the queue as it is then, none that left it since [asked].
+     */
+    private suspend fun again(core: PlayerCore, suggestions: Suggestions, asked: Queue, repeat: Repeat, autoplay: Boolean) {
+        while (true) {
+            val queue = core.book.value.current?.takeIf { it.id == asked.id } ?: return
+            val gone = asked.items.map { it.song.path }.toSet() - queue.items.map { it.song.path }.toSet()
+            val left = core.book.value.unsuggest(queue.id, Suggested.AUTOPLAY, evenPlaced = false).unsuggest(queue.id, Suggested.SMART_SHUFFLE, evenPlaced = false).queue(queue.id) ?: return
+            val ended = left.index == left.items.lastIndex || queue.items.drop(queue.index + 1).any { it.suggested == Suggested.AUTOPLAY }
+            val went = suggestions.feed(left, repeat, autoplay, ended, without = gone) { feeds ->
+                var same = false
+                core.upkeep { book ->
+                    same = book.current?.copy(positionMs = queue.positionMs, updatedAt = queue.updatedAt) == queue
+                    if (same) feeds.fold(book) { fed, feed -> fed.unsuggest(feed.queueId, feed.by, evenPlaced = false).suggest(feed.queueId, feed.songs, feed.by) } else book
+                }
+                same
+            }
+            if (went) return
         }
     }
 
@@ -738,7 +837,6 @@ class SuggestionsPart : ServicePart {
         scope = null
     }
 }
-
 
 /** Keep this mood's recovery chips on the player: "More like the first song", "Change it up". */
 enum class MoodChip { FIRST_SONG, CHANGE_IT_UP }

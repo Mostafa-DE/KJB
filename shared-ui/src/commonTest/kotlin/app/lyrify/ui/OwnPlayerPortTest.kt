@@ -195,6 +195,29 @@ class OwnPlayerPortTest {
     }
 
     @Test
+    fun aWaitingSuggestionAddedToTheQueueMovedOrPutBackIsPlacedByTheUserAndSaidToBeThere() = runTest {
+        fun Port.ember() = book.value.current!!.items.single { it.song == ember.ref }
+        val kept = smart()
+        val added = port(kept, suggests = true)
+        assertFalse(added.ember().placed)
+        assertNull(added.addToQueue(listOf(ember.ref)))
+        assertTrue(added.ember().placed)
+        assertEquals(kept.current!!.items.map { it.uid }, added.book.value.current!!.items.map { it.uid })
+        val sheet = port(kept, suggests = true)
+        val said = sheet.addToQueue(kept.currentId!!, listOf(ember.ref))
+        assertEquals(listOf(0, 1, null), listOf(said?.added, said?.already, said?.undo))
+        assertTrue(sheet.ember().placed)
+        val moved = port(kept, suggests = true)
+        moved.move(kept.currentId!!, 1, 2)
+        assertTrue(moved.ember().placed)
+        val back = port(kept, suggests = true)
+        val undo = assertNotNull(back.remove(kept.currentId!!, back.ember().uid))
+        undo.undo()
+        assertTrue(back.ember().placed)
+        assertEquals(kept.current!!.items.map { it.uid }, back.book.value.current!!.items.map { it.uid })
+    }
+
+    @Test
     fun repeatGoesRoundAndTheLiveCampsQueueKeepsIt() = runTest {
         val copy = QueueBook().play(music.map { it.ref }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), now = 1).book
         val port = port(copy)

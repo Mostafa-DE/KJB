@@ -61,6 +61,7 @@ import app.lyrify.stats.PlayCounter
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEnded
 import app.lyrify.stats.PlayEvent
+import app.lyrify.stats.PlayLogStore
 import app.lyrify.stats.PlayStart
 import app.lyrify.stats.StartedBy
 import app.lyrify.stats.StatsGraph
@@ -105,8 +106,11 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
+import kotlinx.datetime.toKotlinDayOfWeek
 
 /**
  * A suggested song's line on the app's own pages: For you, the weekly mix, More like this and Up next. The row says why
@@ -132,6 +136,13 @@ class ReasonLinesTest {
 
     /** How often the suggestions were asked for anything: each asks for the library once. */
     private val reads = AtomicInteger()
+
+    /** How often a taste was built: each asks once who is similar. */
+    private val tastes = AtomicInteger()
+
+    /** Run once the log was read whole, before the suggestions have it. */
+    @Volatile
+    private var onceRead: () -> Unit = {}
 
     private val log = FakePlayLog()
     private val source = FakeLibrarySource()
@@ -164,13 +175,16 @@ class ReasonLinesTest {
             LoggedPlay(song.ref, now - days * DAY, song.durationMs, true, PlayStart(StartedBy.PICKED, SourceKind.SONGS, false, null), 180, PlayEnded(PlayEnd.FINISHED, song.durationMs))
         }.sortedBy { it.startedAt }
         val alike = object : SimilarArtistSource {
-            override suspend fun similar(artists: Collection<String>) = mapOf("Mira Solen" to listOf(SimilarArtist("Halden", 0.5f))).filterKeys { it in artists }
+            override suspend fun similar(artists: Collection<String>) = mapOf("Mira Solen" to listOf(SimilarArtist("Halden", 0.5f))).filterKeys { it in artists }.also { tastes.incrementAndGet() }
 
             override suspend fun genres(artists: Collection<String>): Map<String, List<String>> = emptyMap()
         }
         val app = compose.activity.application
+        val plays = object : PlayLogStore by log {
+            override suspend fun all() = log.all().also { onceRead() }
+        }
         val made = Suggestions(
-            log, { reads.incrementAndGet(); (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library }, { mapOf(quiet.ref to 0L) }, Lyrify.settings(compose.activity),
+            plays, { reads.incrementAndGet(); (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library }, { mapOf(quiet.ref to 0L) }, Lyrify.settings(compose.activity),
             forYouFile = File(folder.root, "for-you.json"), clock = { clock }, similar = alike, weeklyFile = File(folder.root, "weekly-mix.json"), queueReasonsFile = File(folder.root, "queue-reasons.json"),
         )
         inPlace(SuggestionsGraph, "suggestions", made)
@@ -258,11 +272,20 @@ class ReasonLinesTest {
         counter.onEvent(PlayEvent.Position(plays, song.ref, clock, to, playing = true))
     }
 
+    /** [song] plays until [to], and the log has it. */
+    private fun playLogged(song: Song, to: Long) {
+        val written = StatsGraph.counter(compose.activity).written
+        val before = written.value
+        play(song, to)
+        waitFor("the play written") { written.value > before }
+        settle()
+    }
+
     /** [song], which plays, ends at [at]. */
     private fun end(song: Song, at: Long, how: PlayEnd) = StatsGraph.counter(compose.activity).onEvent(PlayEvent.Ended(plays, song.ref, clock, at, how))
 
-    /** Today's For you with a line for [quiet], a rediscovery; the file as it then is. */
-    private fun quietNotPlayedSince(): String = File(folder.root, "for-you.json").run {
+    /** Today's For you, or the list kept in [name], with a line for [quiet], a rediscovery; the file as it then is. */
+    private fun quietNotPlayedSince(name: String = "for-you.json"): String = File(folder.root, name).run {
         writeText(readText().replace(""""${quiet.path}","bucket":"DISCOVER"""", """"${quiet.path}","bucket":"REDISCOVER","why":${Reason.NotSince(now - 20 * DAY).kept()}"""))
         readText()
     }
@@ -396,17 +419,13 @@ class ReasonLinesTest {
         settle()
         val asked = reads.get()
 
-        play(quiet, to = 130_000)
-        waitFor("a read while it plays") { reads.get() > asked }
-        settle()
+        playLogged(quiet, to = 130_000)
+        assertEquals("reads while it plays", asked, reads.get())
         assertEquals("while it plays", quietBefore, heard(quiet))
         end(quiet, 130_000, PlayEnd.NEXT)
         assertSoon("once it was heard", quietBefore.substringBefore(NOT_SINCE)) { heard(quiet) }
 
-        val before = reads.get()
-        play(said, to = 130_000)
-        waitFor("a read while the other plays") { reads.get() > before }
-        settle()
+        playLogged(said, to = 130_000)
         assertEquals("while the other plays", saidBefore, heard(said))
         end(said, 130_000, PlayEnd.NEXT)
         settle()
@@ -444,8 +463,25 @@ class ReasonLinesTest {
 
     @Test
     fun forYouIsNotReadWhileTheAppIsStoppedAndOnceWhenItIsBackWithTheSameSongsUntilTheDayTurns() {
-        val kept = quietNotPlayedSince()
-        page(Page.ForYou)
+        assertNotReadWhileStopped(Page.ForYou, "for-you.json")
+        val (kept, asked) = forYouFile.readText() to reads.get()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        clock += DAY
+        play(quiet, quiet.durationMs)
+        end(quiet, quiet.durationMs, PlayEnd.FINISHED)
+        settle()
+        assertEquals("the day turned while stopped", asked, reads.get())
+        assertEquals("nothing made while stopped", kept, forYouFile.readText())
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitFor("the new day's list, once back") { forYouFile.readText().startsWith("""{"day":"${dayOf(clock)}"""") }
+    }
+
+    @Test
+    fun theWeeklyMixIsNotReadWhileTheAppIsStoppedAndOnceWhenItIsBackWithTheSameSongs() = assertNotReadWhileStopped(Page.WeeklyMix, "weekly-mix.json")
+
+    private fun assertNotReadWhileStopped(page: Page.SuggestionPages, name: String) {
+        val kept = quietNotPlayedSince(name)
+        page(page)
         linesShown()
         settle()
         val (before, order, asked) = Triple(heard(quiet)!!, rows(), reads.get())
@@ -463,18 +499,97 @@ class ReasonLinesTest {
         settle()
         assertEquals("reads once back", asked + 1, reads.get())
         assertEquals(order, rows())
-        val file = File(folder.root, "for-you.json")
-        assertEquals("the list", kept, file.readText())
+        assertEquals("the list", kept, File(folder.root, name).readText())
+    }
 
-        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-        clock += DAY
+    @Test
+    fun aSongThatEndsWhileForYouIsClosedHasLostItsLineWhenItOpensAgain() = assertNotMissedWhileClosed(Page.ForYou, "for-you.json")
+
+    @Test
+    fun aSongThatEndsWhileTheWeeklyMixIsClosedHasLostItsLineWhenItOpensAgain() = assertNotMissedWhileClosed(Page.WeeklyMix, "weekly-mix.json")
+
+    private fun assertNotMissedWhileClosed(page: Page.SuggestionPages, name: String) {
+        quietNotPlayedSince(name)
+        var open by mutableStateOf(true)
+        compose.setContent { Shell { if (open) SuggestionPage(page) } }
+        linesShown()
+        val before = heard(quiet)!!
+        open = false
+        settle()
+        val asked = reads.get()
+
         play(quiet, quiet.durationMs)
         end(quiet, quiet.durationMs, PlayEnd.FINISHED)
         settle()
-        assertEquals("the day turned while stopped", asked + 1, reads.get())
-        assertEquals("nothing made while stopped", kept, file.readText())
-        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        waitFor("the new day's list, once back") { file.readText().startsWith("""{"day":"${dayOf(clock)}"""") }
+        assertEquals("reads while closed", asked, reads.get())
+
+        open = true
+        assertSoon("its row", before.substringBefore(NOT_SINCE)) { heard(quiet) }
+    }
+
+    @Test
+    fun aSongThatEndsWhileForYouIsFirstReadStillLosesItsLine() = assertNotMissedInTheFirstRead(Page.ForYou, "for-you.json")
+
+    @Test
+    fun aSongThatEndsWhileTheWeeklyMixIsFirstReadStillLosesItsLine() = assertNotMissedInTheFirstRead(Page.WeeklyMix, "weekly-mix.json")
+
+    private fun assertNotMissedInTheFirstRead(page: Page.SuggestionPages, name: String) {
+        quietNotPlayedSince(name)
+        val read = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        onceRead = {
+            read.countDown()
+            goOn.await(30, TimeUnit.SECONDS)
+        }
+        page(page)
+        waitFor("the log read") { read.count == 0L }
+
+        play(quiet, quiet.durationMs)
+        end(quiet, quiet.durationMs, PlayEnd.FINISHED)
+        settle()
+        assertEquals("the play logged", PlayEnd.FINISHED, log.plays.last { it.song.path == quiet.path }.end?.how)
+        goOn.countDown()
+
+        assertSoon("its row without the line", false) { heard(quiet)?.contains(NOT_SINCE) }
+    }
+
+    @Test
+    fun aSongThatEndsWithForYouOpenBuildsNoTaste() = assertNoTasteBuilt(Page.ForYou, "for-you.json")
+
+    @Test
+    fun aSongThatEndsWithTheWeeklyMixOpenBuildsNoTaste() = assertNoTasteBuilt(Page.WeeklyMix, "weekly-mix.json")
+
+    /** Two minutes on, so a taste would be built again. */
+    private fun assertNoTasteBuilt(page: Page.SuggestionPages, name: String) {
+        quietNotPlayedSince(name)
+        page(page)
+        linesShown()
+        val before = heard(quiet)!!
+        play(quiet, to = 130_000)
+        end(quiet, 130_000, PlayEnd.NEXT)
+        assertSoon("its row", before.substringBefore(NOT_SINCE)) { heard(quiet) }
+        settle()
+        assertEquals("tastes built", 0, tastes.get())
+    }
+
+    @Test
+    fun aSongOfTheWeeklyMixPlayedWithLibraryOpenIsCountedAsItEndsAndNothingIsReadBefore() {
+        // Made yesterday: on its own day the card says how many songs are new.
+        val yesterday = LocalDate.now().minusDays(1)
+        runBlocking { Lyrify.settings(compose.activity).update { it.copy(suggestions = it.suggestions.copy(weeklyDay = yesterday.dayOfWeek.toKotlinDayOfWeek())) } }
+        File(folder.root, "weekly-mix.json").run { writeText(readText().replace(Regex(""""day":"[^"]*""""), """"day":"$yesterday"""")) }
+        fun cards(line: String) = compose.onAllNodes(SemanticsMatcher("a card with $line") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { line in it } == true }).fetchSemanticsNodes().size
+        compose.setContent { Shell { rememberLibraryUi()?.let { BuiltForYouShelf(it) } } }
+        waitFor("the card") { cards("0 of 2 played") == 1 }
+        settle()
+        val asked = reads.get()
+
+        playLogged(quiet, to = 130_000)
+        assertEquals("reads while it plays", asked, reads.get())
+        end(quiet, 130_000, PlayEnd.NEXT)
+        assertSoon("counted", 1) { cards("1 of 2 played") }
+        settle()
+        assertEquals("a read for each of the two lists", asked + 2, reads.get())
     }
 
     @Test
@@ -652,7 +767,7 @@ class ReasonLinesTest {
         val core = PlayerGraph.core(compose.activity)
         waitFor("the queues read") { core.ready.value }
         val items = listOf(QueueItem(1, seed.ref), QueueItem(2, said.ref, suggested = by), QueueItem(3, quiet.ref, suggested = by))
-        compose.runOnUiThread { core.change { QueueBook(queues = listOf(Queue(id, QueueSource(SourceKind.SONGS, "made-up", "Made up"), items)), currentId = id) } }
+        compose.runOnUiThread { core.change { QueueBook(queues = listOf(Queue(id, QueueSource(SourceKind.SONGS, "made-up", "Made up"), items)), currentId = id, nextUid = 4) } }
         compose.setContent { Shell { OneQueuePage(id) } }
         waitFor("the rows") { heard(quiet) != null }
     }
@@ -897,6 +1012,21 @@ class ReasonLinesTest {
         assertSheetSays(follows, "queue_song_more")
     }
 
+    @Test
+    fun aSongPickedAgainWhileUpNextIsOpenSaysItsNewReasonInItsRowAndItsSheet() {
+        upNext(Suggested.AUTOPLAY)
+        waitFor("the line it came with first") { heard(said)?.endsWith(", $follows") == true }
+        val core = PlayerGraph.core(compose.activity)
+        val queue = core.book.value.current!!
+        val feed = runBlocking { SuggestionsGraph.suggestions(compose.activity).feed(queue.copy(items = queue.items.take(1)), Repeat.OFF, autoplay = true).single() }
+        assertTrue("${feed.songs}", feed.songs.any { it.second.path == said.path })
+        compose.runOnUiThread { core.upkeep { it.unsuggest(queue.id, Suggested.AUTOPLAY).suggest(feed.queueId, feed.songs, feed.by) } }
+        val like = text(R.string.suggest_reason_queue, "Indie folk")
+        waitFor("its new line") { heard(said)?.endsWith(", $like") == true }
+        assertSheetSays(like, "queue_song_more")
+        nodes(follows).assertCountEquals(0)
+    }
+
     // A file that moves: the library is read first, then the queue takes the new path (PlayerCore.followLibrary).
 
     /** [said]'s line in the file [name]: heard to the end every time, by its plays. Kept at a path of before a move. */
@@ -954,6 +1084,17 @@ class ReasonLinesTest {
         playing = moved
         settle()
         assertEquals("Why this? once the queue has it", 1, toEndLines())
+    }
+
+    @Test
+    fun upNextNamesTheSongThatLedAndHasNoLineOnceThatSongHasLeftThePhone() {
+        val led = """{"type":"queue","name":"Kestrel","song":"${seed.path}"}"""
+        File(folder.root, "queue-reasons.json").writeText(
+            """{"queues":[{"id":"made-up queue","songs":[{"path":"${said.path}","why":$led},{"path":"${quiet.path}","why":{"type":"queue","name":"Halden","song":"Music/Gone.mp3"}}]}]}""",
+        )
+        upNext(Suggested.AUTOPLAY)
+        assertLines("More Kestrel, like Harbour Glass")
+        assertSheetSaysNothingStoodOut("queue_song_more")
     }
 
     @Test

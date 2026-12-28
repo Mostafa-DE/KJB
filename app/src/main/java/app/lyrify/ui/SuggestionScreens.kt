@@ -38,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,6 +107,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toJavaDayOfWeek
@@ -135,7 +135,7 @@ private fun forYouSource(at: Long?): QueueSource = QueueSource(SourceKind.SUGGES
 private const val FOR_YOU_KEY = "for-you"
 
 /**
- * For you; null while it is worked out. While the app is on screen it is read again on each play logged, for its songs'
+ * For you; null while it is worked out. While the app is on screen it is read again as each play ends, for its songs'
  * lines; those plays bring a new list only at the first read, as this comes on screen or the app comes back. Not then
  * either while For you's page is on a tab's stack, but for that [page]'s own opening, nor while For you plays or waits at a
  * song of its own that isn't its queue's end.
@@ -151,19 +151,23 @@ private fun rememberForYou(library: Library?, settings: SuggestionSettings?, pag
     var opened by rememberSaveable { mutableStateOf(!page) }
     return produceState<ForYou?>(null, library, settings?.never, settings?.notNow, settings?.adventure, today) {
         if (library == null) return@produceState
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var stays = false
-            StatsGraph.counter(context).written.collect {
-                val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
-                val plays = player.ui.value?.run {
-                    queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
-                }
-                value = suggestions.forYou(stays || open || plays == true)
-                opened = true
-                stays = true
+        lifecycle.asPlaysEnd(context) { first ->
+            val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
+            val plays = player.ui.value?.run {
+                queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
             }
+            value = suggestions.forYou(stays = !first || open || plays == true)
+            opened = true
         }
     }.value
+}
+
+/**
+ * [look] at once and as each play ends, while the app is on screen; one that ends during the first look is not missed. The
+ * look as the app comes back is a first one too.
+ */
+private suspend fun Lifecycle.asPlaysEnd(context: Context, look: suspend (first: Boolean) -> Unit) = repeatOnLifecycle(Lifecycle.State.STARTED) {
+    StatsGraph.counter(context).closed.onSubscription { look(true) }.collect { look(false) }
 }
 
 /** The Weekly mix plays as one list, "From Weekly mix". */
@@ -197,17 +201,17 @@ private fun onRepeatSource(): QueueSource = QueueSource(SourceKind.PICKED, ON_RE
 private const val ON_REPEAT_KEY = "on-repeat"
 
 /**
- * This week's mix; null while it is worked out. Read again on each play logged (how many of its songs were played),
- * as the day turns (a new mix on the mix day), and as the songs held out or the mix day change.
+ * This week's mix; null while it is worked out. Read again as each play ends (how many of its songs were played), while
+ * the app is on screen, as the day turns (a new mix on the mix day), and as the songs held out or the mix day change.
  */
 @Composable
 internal fun rememberWeekly(library: Library?, settings: SuggestionSettings?): WeeklyMix? {
     val suggestions = rememberSuggestions()
     val context = LocalContext.current
-    val written by remember(context) { StatsGraph.counter(context).written }.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val today = rememberToday()
-    return produceState<WeeklyMix?>(null, library, settings?.never, settings?.notNow, settings?.adventure, settings?.weeklyDay, written, today) {
-        if (library != null) value = suggestions.weekly()
+    return produceState<WeeklyMix?>(null, library, settings?.never, settings?.notNow, settings?.adventure, settings?.weeklyDay, today) {
+        if (library != null) lifecycle.asPlaysEnd(context) { value = suggestions.weekly() }
     }.value
 }
 

@@ -80,6 +80,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.time.Duration
 import java.time.ZoneId
+import java.util.Collections
 import kotlin.math.sin
 
 /**
@@ -97,6 +98,9 @@ class PlaybackServiceCampTest {
     private val putBack = mutableListOf<() -> Unit>()
     private var movedAt = System.nanoTime()
     private val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.CAMP_LEVEL)
+
+    /** What the Camp posts, as it is sent, once a test asks for it. */
+    private var sent: MutableList<String>? = null
 
     private lateinit var ferry: Song
     private lateinit var tin: Song
@@ -124,7 +128,10 @@ class PlaybackServiceCampTest {
         val real = link.get(camp) as CampLink
         val ahead = System.currentTimeMillis() - SystemClock.elapsedRealtime()
         link.set(camp, object : CampLink by real {
-            override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer = PostAnswer.POSTED
+            override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer {
+                sent?.add(Messages.encode(make("m-${System.nanoTime()}", System.currentTimeMillis())).decodeToString())
+                return PostAnswer.POSTED
+            }
 
             override fun hold(): Job = Job()
 
@@ -266,6 +273,20 @@ class PlaybackServiceCampTest {
     private fun hosts() {
         assertTrue(asked("the Camp starts") { camp.start(listOf("f-kit"), CampSettings()) })
         waitUntil("the Camp drives the player") { camp.view.value.phase == CampPhase.HOSTING && CampPart.following.value }
+    }
+
+    @Test
+    fun `a suggestion the person placed goes on in their Camp as any song, and its mark is in no message`() {
+        plays(ferry, at = 0)
+        core.change { book -> book.suggest(book.currentId!!, listOf(book.current!!.items.single().uid to tin.ref), Suggested.SMART_SHUFFLE).let { it.addTo(it.currentId!!, listOf(tin.ref))!!.book } }
+        assertTrue(core.book.value.current!!.items.last().placed)
+        val messages = Collections.synchronizedList(mutableListOf<String>()).also { sent = it }
+        hosts()
+        waitUntil("the song is the Camp's next") { camp.view.value.state?.next?.any { it.song.title == tin.title } == true }
+        waitUntil("Kit is asked") { messages.isNotEmpty() }
+        val state = Messages.encode(camp.view.value.state!!).decodeToString()
+        assertTrue(state, tin.title in state)
+        assertEquals(emptyList<String>(), (messages + state).filter { "placed" in it || Suggested.SMART_SHUFFLE.name in it })
     }
 
     @Test

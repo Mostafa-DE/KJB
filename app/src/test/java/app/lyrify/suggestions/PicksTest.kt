@@ -325,7 +325,8 @@ class PicksTest {
         assertEquals(setOf(Part.PLAYS, Part.FAVOURITE, Part.ARTIST, Part.GENRE, Part.LIKE_ARTIST, Part.FRIENDS, Part.OTHER), seen)
 
         // Autoplay weighs them again by the queue.
-        val liked = likeQueue(pools, library, setOf("Halden", "Kestrel"), setOf("Dream pop"))
+        val leaders = listOf("Halden" to "Dream pop", "Kestrel" to null).map { (artist, genre) -> Leader(song("Music/Q/$artist.mp3", artist = artist, genre = genre), 1.0, null) }
+        val liked = likeQueue(pools, library, leaders)
         Bucket.entries.flatMap(liked::of).forEach {
             assertEquals(it.weighed.all, it.weight, 0.0)
             val times = 1 + (if (it.song.artist in setOf("Halden", "Kestrel")) 2 else 0) + if (it.song.genre == "Dream pop") 1 else 0
@@ -365,6 +366,7 @@ class PicksTest {
             Reason.LikeArtist("Kestrel", true) to """{"type":"like_artist","artist":"Kestrel","often":true}""",
             Reason.LikedGenre("Dream pop") to """{"type":"genre","genre":"Dream pop"}""",
             Reason.LikeQueue("Kestrel") to """{"type":"queue","name":"Kestrel"}""",
+            Reason.LikeQueue("Kestrel", "a.mp3") to """{"type":"queue","name":"Kestrel","song":"a.mp3"}""",
             Reason.Friends(2) to """{"type":"friends","count":2}""",
             Reason.HeardToEnd to """{"type":"to_end"}""",
             Reason.Favourite to """{"type":"favourite"}""",
@@ -415,6 +417,34 @@ class PicksTest {
         assertEquals(10, picks.count { it.bucket == Bucket.FAMILIAR })
     }
 
+    @Test
+    fun `For you draws the same songs as before from the same seed`() {
+        // Each song by its place in the library, as drawn before Autoplay's places came (4.7.1).
+        val drawn = listOf(taste, full).flatMap { of ->
+            Adventure.entries.map { forYou(of, library, startOf(it), emptySet(), Random(7), amman) } +
+                listOf(
+                    forYou(of, library, startOf(Adventure.MIX), emptySet(), Random(11), amman, WEEKLY_SONGS),
+                    // Fewer songs than asked for, so one kind fills in for the others.
+                    forYou(of, library, startOf(Adventure.MIX), songs.drop(25).mapTo(HashSet()) { it.path }, Random(3), amman),
+                )
+        }
+        assertEquals(
+            """
+            22F 13F 40R 3F 31F 21F 14F 56D 2F 23F 10F 51R 0F 24F 12F 32F 1F 54R 20F 30F
+            4F 12F 38D 21F 43R 1F 34F 24F 46D 14F 30F 53R 20F 10F 32F 9D 22F 50R 33F 13F
+            4F 19D 44R 34F 69D 2F 12F 40R 36D 0F 22F 17D 41R 32F 75D 3F 11F 50R 48D 31F
+            24F 51R 30F 6D 22F 11F 33F 9D 20F 44R 34F 3F 14F 50R 32F 26D 0F 12F 31F 28D 2F 54R 13F 23F 1F 55D 10F 40R 4F 21F
+            13F 5D 24F
+            22F 13F 52R 3F 21F 31F 14F 75D 1F 23F 11F 42R 2F 24F 10F 32F 0F 51R 12F 20F
+            22F 14F 5D 30F 41R 20F 1F 13F 62D 23F 3F 40R 32F 24F 11F 9D 33F 51R 21F 4F
+            4F 18D 43R 31F 72D 1F 12F 52R 35D 3F 21F 74D 53R 34F 68D 22F 57F 44R 16D 32F
+            57F 21F 17D 33F 53R 22F 0F 15D 32F 54R 1F 23F 14F 37D 2F 44R 20F 30F 4F 11F 29D 31F 42R 13F 24F 34F 76D 12F 43R 3F
+            13F 6D 24F
+            """.trimIndent(),
+            drawn.joinToString("\n") { picks -> picks.joinToString(" ") { "${songs.indexOf(it.song)}${it.bucket.name.first()}" } },
+        )
+    }
+
     // Autoplay
 
     @Test
@@ -430,6 +460,218 @@ class PicksTest {
         assertEquals(Pick(next, Bucket.FAMILIAR, Reason.Follows(last.path)), picks.firstOrNull())
         assertTrue(picks.none { it.song in queue })
         assertFresh(picks, before = queue)
+    }
+
+    // The song that leads
+
+    /** 60 artists of 3 songs, half of them [genres]' first and half its second: each artist's first loved, second gone quiet, third new. */
+    private val wide = Library.of(
+        (0 until 60).flatMap { a -> (0 until 3).map { n -> song("Music/Wide $a/Song $n.mp3", title = "Wide $a $n", artist = "Wide $a", album = "Wide $a", genre = genres[a % 2], id = 5_000L + a * 3 + n) } },
+        Settings(),
+    )
+    private val wideTaste = Taste.of(
+        (0 until 60).flatMap { a ->
+            val hours = a * 3_600_000L
+            List(3) { play(wide.songs[a * 3], now - (4 + it * 5) * day - hours) } + List(5) { play(wide.songs[a * 3 + 1], now - (200 + it * 4) * day - hours) }
+        }.sortedBy { it.startedAt },
+        wide, emptyMap(), now, amman,
+    )
+    private val copperSky = song("Music/Lead/Copper Sky.mp3", title = "Copper Sky", artist = "Odile Marsh", genre = genres[0], id = 4_000)
+
+    /** Autoplay's 20 songs with [copperSky] leading, for each of a few draws: how many are close to it, and the others' buckets. */
+    private fun batches(adventure: Adventure, mix: Mix = startOf(adventure)): List<Pair<Int, Map<Bucket, Int>>> = (1..5).map { seed ->
+        val picks = autoplay(wideTaste, wide, mix, listOf(copperSky), emptySet(), Random(seed), amman, lead = listOf(copperSky), close = closeShare(adventure, mix))
+        assertEquals(AUTOPLAY_SONGS, picks.size)
+        assertFresh(picks)
+        val (close, others) = picks.partition { it.song.genre == genres[0] }
+        close.size to others.groupingBy { it.bucket }.eachCount()
+    }
+
+    @Test
+    fun `of 20 Autoplay songs 18, 15 or 10 are close by the setting, the others quiet or new`() {
+        assertEquals(List(5) { 18 to mapOf(Bucket.REDISCOVER to 1, Bucket.DISCOVER to 1) }, batches(Adventure.FAMILIAR))
+        assertEquals(List(5) { 15 to mapOf(Bucket.REDISCOVER to 2, Bucket.DISCOVER to 3) }, batches(Adventure.MIX))
+        assertEquals(List(5) { 10 to mapOf(Bucket.REDISCOVER to 4, Bucket.DISCOVER to 6) }, batches(Adventure.DISCOVER))
+    }
+
+    @Test
+    fun `what the mix has learned moves the close places by as much`() {
+        fun learned(good: Boolean) = mixOf(Adventure.MIX, List(10) { Outcome(now - it, if (it % 2 == 0) Bucket.DISCOVER else Bucket.REDISCOVER, good) })
+        assertEquals(List(5) { 13 }, batches(Adventure.MIX, learned(good = true)).map { it.first })
+        assertEquals(List(5) { 17 }, batches(Adventure.MIX, learned(good = false)).map { it.first })
+    }
+
+    @Test
+    fun `Autoplay is as long as before with few songs, without genres, and with one artist only`() {
+        fun length(songs: List<Song>, plays: List<LoggedPlay>): List<Int> {
+            val small = Library.of(songs, Settings())
+            val queue = songs.take(1)
+            return (1..5).map { seed -> autoplay(Taste.of(plays, small, emptyMap(), now, amman), small, startOf(Adventure.MIX), queue, setOf(queue[0].path), Random(seed), amman).size }
+        }
+        // 4.7.0's lengths.
+        assertEquals("ten songs", List(5) { 9 }, length((0 until 10).map { of(it % 8, it / 8, 0) }, emptyList()))
+        assertEquals("no genres", List(5) { 20 }, length(songs.map { it.copy(genre = null) }, history))
+        assertEquals("one artist", List(5) { 0 }, length((0 until 10).map { of(0, it / 5, it % 5) }, emptyList()))
+    }
+
+    @Test
+    fun `a song that leads alone in its genre still leaves a whole batch, loved songs first`() {
+        // Nothing but its artist is close, and an artist comes at most every fourth song.
+        val lead = of(0, 0, 0).copy(genre = null)
+        val picks = autoplay(taste, library, startOf(Adventure.MIX), listOf(lead), setOf(lead.path), Random(3), amman, lead = listOf(lead))
+        assertEquals(AUTOPLAY_SONGS, picks.size)
+        assertFresh(picks, before = listOf(lead))
+        val others = picks.filter { it.song.artist != lead.artist }.groupingBy { it.bucket }.eachCount()
+        assertTrue(others.toString(), others.getValue(Bucket.FAMILIAR) >= 10)
+    }
+
+    @Test
+    fun `Autoplay is a whole batch when only the leader's artist is close and hardly a song is loved`() {
+        val lead = copperSky.copy(genre = null)
+        val others = (0 until 150).flatMap { a -> (0 until 4).map { n -> song("Music/Plain $a/Song $n.mp3", title = "Plain $a $n", artist = "Plain $a", id = 6_000L + a * 4 + n) } }
+        val large = Library.of(listOf(lead) + (1..25).map { song("Music/Lead/Song $it.mp3", artist = lead.artist, id = 4_000L + it) } + others, Settings())
+        val lengths = listOf(0, 2).flatMap { loved ->
+            val plays = (0 until loved).flatMap { a -> List(3) { play(others[a * 4], now - (4 + it * 5) * day - a * 3_600_000L) } }.sortedBy { it.startedAt }
+            val light = Taste.of(plays, large, emptyMap(), now, amman)
+            Adventure.entries.map { adventure ->
+                "$adventure, $loved loved" to (1..5).map { seed -> autoplay(light, large, startOf(adventure), listOf(lead), setOf(lead.path), Random(seed), amman, lead = listOf(lead), close = closeShare(adventure, startOf(adventure))).size }
+            }
+        }
+        assertEquals(lengths.map { it.first to List(5) { AUTOPLAY_SONGS } }, lengths)
+    }
+
+    @Test
+    fun `Autoplay is a whole batch when every song is close and those loved are by two artists only`() {
+        fun by(artist: String, n: Int, id: Long) = (0 until n).map { song("Music/$artist/Song $it.mp3", title = "$artist $it", artist = artist, genre = genres[0], id = id + it) }
+        val loved = by("Halden", 200, 10_000) + by("Kestrel", 200, 11_000)
+        val large = Library.of(loved + (0 until 60).flatMap { a -> by("Plain $a", 4, 12_000L + a * 4) }, Settings())
+        val plays = loved.flatMapIndexed { i, song -> List(8) { play(song, now - (4 + it * 2) * day - i * 240_000L) } }.sortedBy { it.startedAt }
+        val devoted = Taste.of(plays, large, emptyMap(), now, amman)
+        val lead = loved.first()
+        val lengths = Adventure.entries.map { adventure ->
+            adventure to (1..5).map { seed -> autoplay(devoted, large, startOf(adventure), listOf(lead), setOf(lead.path), Random(seed), amman, lead = listOf(lead), close = closeShare(adventure, startOf(adventure))).size }
+        }
+        assertEquals(Adventure.entries.map { it to List(5) { AUTOPLAY_SONGS } }, lengths)
+    }
+
+    /**
+     * A library and the taste to it, by its artists: each one's number of songs, whether they are loved, quiet, new or mixed
+     * (L, Q, N, M), and their genre (0 for none).
+     */
+    private fun made(artists: String): Pair<Library, Taste> {
+        val plays = ArrayList<LoggedPlay>()
+        val songs = artists.split(' ').flatMapIndexed { a, of ->
+            val (kind, genre) = of.takeLast(2).toList()
+            List(of.dropLast(2).toInt()) { n ->
+                val song = song("Music/Made $a/Song $n.mp3", title = "Made $a $n", artist = "Made $a", genre = genres.getOrNull(genre.digitToInt() - 1), id = 20_000L + a * 1_000 + n)
+                when (if (kind == 'M') "LQN"[n % 3] else kind) {
+                    'L' -> repeat(3) { plays += play(song, now - (4 + it * 2) * day - (a * 100 + n) * 60_000L) }
+                    'Q' -> repeat(5) { plays += play(song, now - (200 + it * 2) * day - (a * 100 + n) * 60_000L) }
+                }
+                song
+            }
+        }
+        val library = Library.of(songs, Settings())
+        return library to Taste.of(plays.sortedBy { it.startedAt }, library, emptyMap(), now, amman)
+    }
+
+    /** The lengths of a few Autoplay batches in the library of [artists], the first one's first song leading. */
+    private fun lengths(artists: String, adventure: Adventure): List<Int> {
+        val (library, taste) = made(artists)
+        val lead = library.songs.first { it.artist == "Made 0" }
+        return (1..10).map { autoplay(taste, library, startOf(adventure), listOf(lead), setOf(lead.path), Random(it), amman, lead = listOf(lead), close = closeShare(adventure, startOf(adventure))).size }
+    }
+
+    @Test
+    fun `in these libraries of 3 to 6 artists a batch may be up to 3 songs shorter than 4_7_0's, never more`() {
+        // 4.7.0's lengths at Familiar, Mix and Discover.
+        val before = mapOf(
+            "10N0 10N0 10N0" to listOf(2, 2, 2),
+            "8N1 7L0 4Q1 19N0" to listOf(18, 18, 18),
+            "12L2 12Q0 9Q1 1N3 1N2" to listOf(9, 9, 9),
+            "6M1 2L1 13L1 8L3 2N0 1N0" to listOf(20, 19, 19),
+        )
+        before.forEach { (artists, lengths) ->
+            Adventure.entries.zip(lengths).forEach { (adventure, length) ->
+                val now = lengths(artists, adventure)
+                assertTrue("$artists at $adventure: $now, $length before", now.min() >= length - 3)
+            }
+        }
+    }
+
+    @Test
+    fun `from 8 artists and 40 songs on a batch is no shorter than 4_7_0's`() {
+        for (artists in listOf("5N0 5N0 5N0 5N0 5N0 5N0 5N0 5N0", "7L1 9M1 12N1 6Q2 14N0 1Q1 14L0 2L2", "7M2 2L1 2Q2 11Q1 8N3 3L1 8M1 2Q3", "5N1 7N0 12Q0 2L0 9L0 8Q1 3M1 1Q1 1L1 8N1")) {
+            for (adventure in Adventure.entries) assertEquals("$artists at $adventure", List(10) { AUTOPLAY_SONGS }, lengths(artists, adventure))
+        }
+    }
+
+    /** What Autoplay says of each of [songs], none ever played, after [lead]. */
+    private fun saidAfter(lead: List<Song>, songs: List<Song>): Map<String, Reason?> {
+        val small = Library.of(lead + songs, Settings())
+        val fresh = Taste.of(emptyList(), small, emptyMap(), now, amman)
+        return autoplay(fresh, small, startOf(Adventure.MIX), lead.take(1), lead.mapTo(HashSet()) { it.path }, Random(1), amman, lead = lead).associate { it.song.title to it.reason }
+    }
+
+    @Test
+    fun `a genre in common is close, also of two in one tag, and Other is none`() {
+        fun tagged(title: String, genre: String?) = song("Music/Tags/$title.mp3", title = title, artist = "By $title", genre = genre)
+        val lead = tagged("Lead", "Post rock; Hip-Hop")
+        val said = saidAfter(listOf(lead), listOf(tagged("One", "Post Rock"), tagged("Two", "hip hop/Jazz"), tagged("Three", "Jazz"), tagged("Four", null)))
+        assertEquals(mapOf("One" to Reason.LikeQueue("Post Rock", lead.path), "Two" to Reason.LikeQueue("hip hop/Jazz", lead.path), "Three" to null, "Four" to null), said)
+        val other = tagged("Other lead", "Other")
+        assertEquals(mapOf("Five" to null), saidAfter(listOf(other), listOf(tagged("Five", "Other"))))
+    }
+
+    @Test
+    fun `a close song says the song that led, and one the lead gave less than half says nothing`() {
+        fun made(title: String, artist: String, genre: String?, album: String? = null) = song("Music/Made/$title.mp3", title = title, artist = artist, genre = genre, album = album, albumArtist = album?.let { "Various" })
+        val leads = listOf(made("Copper Sky", "Halden", "Post rock", album = "Night Mix"), made("Ember Road", "Kestrel", "Dream pop"))
+        val said = saidAfter(
+            leads,
+            listOf(made("By genre", "One", "Post rock"), made("By artist", "Halden", null), made("By album", "Two", null, album = "Night Mix"), made("By the older's genre", "Three", "Dream pop"), made("By the older's artist", "Kestrel", null)),
+        )
+        val expected = mapOf(
+            "By genre" to Reason.LikeQueue("Post rock", leads[0].path),
+            "By artist" to Reason.LikeQueue("Halden", leads[0].path),
+            "By album" to null,
+            "By the older's genre" to null,
+            "By the older's artist" to Reason.LikeQueue("Kestrel", leads[1].path),
+        )
+        assertEquals(expected, said)
+    }
+
+    @Test
+    fun `a song without artist, album or genre hands the lead to the one kept before it`() {
+        val bare = song("Music/Untagged.mp3", title = "Untagged", artist = null)
+        val before = song("Music/Before.mp3", title = "Before", artist = "Halden", genre = "Post rock")
+        val next = song("Music/Next.mp3", title = "Next", artist = "Kestrel", genre = "Post rock")
+        assertEquals(mapOf("Next" to Reason.LikeQueue("Post rock", before.path)), saidAfter(listOf(bare, before), listOf(next)))
+    }
+
+    /** Smart shuffle's suggestions among [count] of the queue's own songs, none of them of either genre, with [copperSky] leading. */
+    private fun mixedIn(count: Int, seed: Int, adventure: Adventure = Adventure.MIX): List<Pick> {
+        val own = (0 until count).map { Upcoming(song("Music/Own $it.mp3", artist = "Own $it", id = 4_100L + it), suggested = false) }
+        return smartInserts(wideTaste, wide, startOf(adventure), copperSky, own, emptySet(), Random(seed), amman, lead = listOf(copperSky), close = closeShare(adventure, startOf(adventure))).map { it.pick }
+    }
+
+    @Test
+    fun `three of four Smart shuffle suggestions are close at Mix, and none is a song loved now`() {
+        (1..10).forEach { seed ->
+            val picks = mixedIn(8, seed)
+            assertEquals(4, picks.size)
+            assertEquals("draw $seed", 3, picks.count { it.song.genre == genres[0] })
+            // Quiet ones and new ones come as often as before.
+            assertEquals(mapOf(Bucket.REDISCOVER to 2, Bucket.DISCOVER to 2), picks.groupingBy { it.bucket }.eachCount())
+        }
+    }
+
+    @Test
+    fun `asked for one song at a time, Smart shuffle keeps the same share of close ones`() {
+        listOf(Adventure.FAMILIAR to 0.9, Adventure.MIX to 0.75, Adventure.DISCOVER to 0.5).forEach { (adventure, share) ->
+            val picks = (1..400).map { mixedIn(startOf(adventure).oneIn, it, adventure).single() }
+            assertEquals("$adventure", share, picks.count { it.song.genre == genres[0] } / 400.0, 0.07)
+        }
     }
 
     // Smart shuffle
@@ -492,6 +734,24 @@ class PicksTest {
             val at = order.indexOf(pick)
             val near = order.subList(maxOf(0, at - 3), at) + order.subList(at + 1, minOf(order.size, at + 4))
             assertTrue(pick.title, near.none { (names(it) intersect names(pick)).isNotEmpty() })
+        }
+    }
+
+    @Test
+    fun `Smart shuffle puts in as many as 4_7_0 also where one artist has most songs, all are quiet, or there are few`() {
+        // 4.7.0's counts at Familiar, Mix and Discover, among 14 songs of the leader's artist or all it has.
+        val before = mapOf(
+            "26N0" + " 4N0".repeat(150) to listOf(3, 6, 12),
+            "26Q0" + " 4Q0".repeat(150) to listOf(3, 6, 12),
+            "10N0 10N0 10N0" to listOf(2, 4, 8),
+        )
+        before.forEach { (artists, counts) ->
+            val (library, taste) = made(artists)
+            val by = library.songs.filter { it.artist == "Made 0" }.take(15)
+            val counted = Adventure.entries.map { adventure ->
+                (1..10).map { smartInserts(taste, library, startOf(adventure), by[0], by.drop(1).map { song -> Upcoming(song, suggested = false) }, by.mapTo(HashSet()) { song -> song.path }, Random(it), amman, lead = by.take(1), close = closeShare(adventure, startOf(adventure))).size }
+            }
+            assertEquals(artists.take(20), counts.map { count -> List(10) { count } }, counted)
         }
     }
 

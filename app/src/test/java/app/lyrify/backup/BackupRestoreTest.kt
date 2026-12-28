@@ -58,6 +58,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueStorage
 import app.lyrify.player.SongState
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Suggested
 import app.lyrify.player.withPlace
 import app.lyrify.settings.BackupSettings
 import app.lyrify.settings.LibrarySettings
@@ -193,6 +194,18 @@ class BackupRestoreTest {
         assertEquals(3, stores.songState.bookmarksOf(lantern.path).map { it.id }.distinct().size)
         assertEquals(myEntry, stores.ledger.entries[other.path])
         assertEquals(4, stores.ledger.entries.size)
+    }
+
+    @Test
+    fun `a suggestion the user placed in a queue comes back from a backup placed`() {
+        val queues = BackupFixtures.queues.let { book ->
+            book.copy(queues = book.queues.map { queue -> queue.copy(items = queue.items.map { if (it.uid == 2L) it.copy(suggested = Suggested.AUTOPLAY, placed = true) else it }) })
+        }
+        val stores = MemoryStores()
+
+        runBlocking { RestorePlan(contents(BackupFixtures.zip(BackupFixtures.snapshot.copy(queues = queues))), BackupFixtures.library).apply(setOf(Section.QUEUES), stores, newId) }
+
+        assertEquals(listOf(bell.path to Suggested.AUTOPLAY), stores.queues.queues.flatMap { it.items }.filter { it.placed }.map { it.song.path to it.suggested })
     }
 
     @Test
