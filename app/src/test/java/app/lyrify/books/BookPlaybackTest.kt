@@ -200,7 +200,7 @@ class BookPlaybackTest {
 
     // The place, kept as the book plays
 
-    private class Run(val port: FakeExtrasPort, val store: BookStore, val driver: BookDriver, var playing: PlayingBook?) {
+    private inner class Run(val port: FakeExtrasPort, val store: BookStore, val driver: BookDriver, var playing: PlayingBook?) {
         /** Where the book was taken. */
         val went = mutableListOf<BookStart>()
 
@@ -210,7 +210,7 @@ class BookPlaybackTest {
 
         /** The song [uid] of the queue starts, by itself unless [picked]. */
         fun starts(uid: Long, natural: Boolean = false, picked: Boolean = false) {
-            start = SongStart("queue", null, picked)
+            start = SongStart(bookQueue().current, null, picked)
             driver.songStarted(uid, lap = false, natural)
         }
     }
@@ -222,7 +222,7 @@ class BookPlaybackTest {
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 0 }
         lateinit var run: Run
-        val driver = BookDriver(port, { run.playing }, store, goTo = { run.went += it }, savePlace = { _, _ -> }, started = { run.start }) { testScheduler.currentTime }
+        val driver = BookDriver(port, { run.playing }, store, goTo = { run.went += it }, savePlace = { _, _ -> }, started = { run.start }, library = MutableStateFlow(LibraryState.Ready(library))) { testScheduler.currentTime }
         run = Run(port, store, driver, PlayingBook(book, 0))
         backgroundScope.launch { driver.run() }
         runCurrent()
@@ -398,9 +398,17 @@ class BookPlaybackTest {
      * in the same process has the queue loaded before the driver is there.
      */
     private inner class Late(
-        private val test: TestScope, var kept: BookState, firstReadMs: Long = 0, queues: QueueBook = QueueBook(), private val books: Library = library, var known: Library? = books, var fails: Boolean = true,
+        private val test: TestScope, var kept: BookState, firstReadMs: Long = 0, queues: QueueBook = QueueBook(), private val books: Library = library, known: Library? = books, var fails: Boolean = true,
         val of: Book = book, private val anew: Late? = null, before: (BookStore) -> Unit = {},
     ) : ExtrasPort {
+        private val read = MutableStateFlow<LibraryState>(known?.let(LibraryState::Ready) ?: LibraryState.Loading)
+
+        /** The library as the player knows it, null before it is read. */
+        var known: Library?
+            get() = (read.value as? LibraryState.Ready)?.library
+            set(library) {
+                read.value = library?.let(LibraryState::Ready) ?: LibraryState.Loading
+            }
         val saves = mutableListOf<BookState>()
         private var storedQueues = queues
         private var storedPlace: PlaybackPlace? = null
@@ -438,7 +446,7 @@ class BookPlaybackTest {
         override var index: Int = -1
         override var positionMs: Long = 0
         val at: BookPlace get() = BookPlace(index, positionMs)
-        val driver = BookDriver(this, { playingBook(core.book.value.current, known, loaded.getOrNull(index)) }, store, { start -> core.upkeep { it.toPlace(start, books, core.now()).book } }, core::savePlace, core::started) { test.testScheduler.currentTime }
+        val driver = BookDriver(this, { playingBook(core.book.value.current, this@Late.known, loaded.getOrNull(index)) }, store, { start -> core.upkeep { it.toPlace(start, books, core.now()).book } }, core::savePlace, core::started, read) { test.testScheduler.currentTime }
 
         /** The screens' own port, whose Play makes this player sound. */
         val page = object : OwnPlayerPort(
@@ -1202,8 +1210,8 @@ class BookPlaybackTest {
             run.tap(1)
             run.hear(5)
             run.readAt()
-            // Kept at 0:10; the part's start would be at 0:36 now, where the chapter was left at 0:56.
-            assertEquals("late: $late", BookPlace(1, 46_000), run.at)
+            // Kept where the chapter was left, at 0:20, or before the read at the last save, 0:10; the part's start would be at 0:36 now.
+            assertEquals("late: $late", BookPlace(1, if (late) 46_000 else 56_000), run.at)
         }
     }
 
@@ -1769,6 +1777,7 @@ class BookPlaybackTest {
             else -> 9_000L
         }
         val started = read == Read.AFTER_IT_KJB_STARTED_AGAIN
+        // The parts in another order, heard to the end into the song and unmarked: the queue plays on, also after Undo, a second song by Play next, a pause, and into a part that cannot be played. Not after the [forgotten] ways: the driver no longer knows how that part ended, and the book goes to its kept place.
         val queueGoesOn = stand.another && stand.playedOn && marked == Marked.NEVER && !started && way !in forgotten
         // The part after the song cannot be played: the player goes on to the one after it, or stops at the queue's last.
         val unplayable = way == Way.PART_UNPLAYABLE
@@ -2001,11 +2010,6 @@ class BookPlaybackTest {
                 runCurrent()
                 assertEquals(left, run.at)
                 undo.undo()
-            },
-            Triple("the kept part taken out of the queue", left) { run ->
-                run.page.remove(run.core.book.value.currentId!!, run.loaded[1])
-                runCurrent()
-                run.songEnds()
             },
             Triple("a restore", BookPlace(0, 120_000)) { run ->
                 run.store.change { it.withPlace(book, BookPlace(0, 120_000), now = 9_000_000) }
@@ -2302,6 +2306,338 @@ class BookPlaybackTest {
         }
     }
 
+    /** KJB starts again on the song at [songAt] in the book's queue, which ends [before] seconds before the try to read `books.json`, with [kept], that comes 31 s after the start. */
+    private fun TestScope.songEndsUnread(songAt: Int, kept: BookState, before: Int): Late {
+        val first = Late(this, BookState(), fails = false)
+        first.goOn()
+        val queue = first.core.book.value.currentId!!
+        checkNotNull(first.page.addToQueue(listOf(music.ref)))
+        first.page.move(queue, 3, songAt)
+        runCurrent()
+        first.page.jump(queue, songAt)
+        first.hear(5)
+        first.kill()
+        val run = Late(this, kept, queues = first.stored)
+        advanceTimeBy((26 - before) * 1_000L)
+        run.page.play()
+        run.hear(5)
+        assertEquals(Triple(music.path, true, false), Triple(run.playsAt.first, run.playing, run.store.readable))
+        run.songEnds()
+        runCurrent()
+        return run
+    }
+
+    @Test
+    fun `a part picked after a song plays on once books json is read`() = runTest {
+        val run = songEndsUnread(songAt = 1, keptAt(1, 300_000), before = 9)
+        // As on the iPhone: Android's player is silent at the tap, and the place is kept then.
+        run.buffers = false
+        run.hear(3)
+        run.chapter(2)
+        run.hear(3)
+        run.fails = false
+        run.hear(5)
+        assertTrue(run.store.readable)
+        assertEquals(Triple(parts[2].path, 8_000L, true), run.playsAt)
+        run.pause()
+        assertEquals(BookPlace(2, 8_000), run.kept.placeOf(book))
+    }
+
+    @Test
+    fun `a part heard for a while after a song plays on once books json is read with no place of the book's`() = runTest {
+        for (kept in listOf(BookState(), keptAt(0, 0), BookState().finished(book, now = 1))) {
+            val run = songEndsUnread(songAt = 0, kept, before = 24)
+            run.hear(17)
+            run.fails = false
+            run.hear(10)
+            assertTrue(run.store.readable)
+            assertEquals("$kept", Triple(parts[0].path, 27_000L, true), run.playsAt)
+            run.pause()
+            assertEquals("$kept", BookPlace(0, 27_000) to false, run.kept.placeOf(book) to run.finished)
+            run.close()
+        }
+    }
+
+    @Test
+    fun `a book marked finished after a song and played again plays on once books json is read`() = runTest {
+        val run = songEndsUnread(songAt = 0, keptAt(1, 300_000), before = 9)
+        run.hear(2)
+        run.store.markFinished(book)
+        runCurrent()
+        assertEquals(Triple(parts[0].path, 0L, false), run.playsAt)
+        run.page.play()
+        run.fails = false
+        run.hear(10)
+        assertTrue(run.store.readable)
+        assertEquals(Triple(parts[0].path, 10_000L, true), run.playsAt)
+        run.pause()
+        assertEquals(BookPlace(0, 10_000) to false, run.kept.placeOf(book) to run.finished)
+    }
+
+    @Test
+    fun `a part after a song that stands near the book's kept place as books json is read plays on`() = runTest {
+        // Past the kept place by more than 3 s before the place is first kept, 10 s into the part.
+        val run = songEndsUnread(songAt = 0, keptAt(0, 4_000), before = 5)
+        run.fails = false
+        run.hear(9)
+        assertTrue(run.store.readable)
+        assertEquals(Triple(parts[0].path, 9_000L, true), run.playsAt)
+        run.pause()
+        assertEquals(BookPlace(0, 9_000), run.kept.placeOf(book))
+    }
+
+    @Test
+    fun `a place the person goes to after a song is kept without Play`() = runTest {
+        val run = Late(this, keptAt(1, 300_000), fails = false)
+        run.goOn()
+        run.hear(8)
+        checkNotNull(run.page.playNext(listOf(music.ref)))
+        runCurrent()
+        run.page.jump(run.core.book.value.currentId!!, 2)
+        run.hear(5)
+        run.pause()
+        run.swipeSong()
+        runCurrent()
+        assertEquals(Triple(parts[1].path, 308_000L, false), run.playsAt)
+        run.page.seekTo(400_000)
+        run.close()
+        assertEquals(BookPlace(1, 400_000), run.kept.placeOf(book))
+    }
+
+    @Test
+    fun `a part that came by itself before the library is read leaves the kept place, unless it is heard after that`() = runTest {
+        for (song in listOf(true, false)) for (heard in listOf(false, true)) {
+            val what = "after a song: $song, heard: $heard"
+            val first = Late(this, keptAt(0, if (song) 300_000 else 587_000), fails = false)
+            first.goOn()
+            first.hear(8)
+            if (song) {
+                checkNotNull(first.page.playNext(listOf(music.ref)))
+                runCurrent()
+                first.page.jump(first.core.book.value.currentId!!, 1)
+                first.hear(5)
+            }
+            first.kill()
+            val run = Late(this, first.kept, queues = first.stored, known = null, fails = false)
+            run.page.play()
+            run.hear(2)
+            run.byItself(run.index + 1)
+            run.hear(5)
+            if (!heard) run.pause()
+            run.known = library
+            if (heard) run.hear(2)
+            run.pause()
+            assertEquals(what, Triple(parts[1].path, if (heard) 7_000L else 5_000L, false), run.playsAt)
+            run.close()
+            assertEquals(what, if (heard) BookPlace(1, 7_000) else first.kept.placeOf(book), run.kept.placeOf(book))
+        }
+    }
+
+    /** The library with "Not a book" on the book's folder. */
+    private val asMusic = Library.of(parts + music, Settings(), BookMarks(notFolders = setOf(book.folder)))
+
+    @Test
+    fun `a book heard as music and marked as a book again goes on from where it was heard to`() = runTest {
+        val wrong = mutableListOf<String>()
+        for ((to, again) in listOf(2 to false, 1 to false, 2 to true)) for (tapped in listOf(false, true)) {
+            var end = Late(this, keptAt(0, 590_000), fails = false)
+            end.goOn()
+            end.hear(8)
+            end.known = asMusic
+            if (again) {
+                end.kill()
+                end = Late(this, end.kept, queues = end.stored, known = asMusic, fails = false)
+                end.page.play()
+            }
+            for (part in 1..to) {
+                end.byItself(part)
+                end.hear(5)
+            }
+            end.pause()
+            end.known = library
+            runCurrent()
+            if (tapped) {
+                end.playMusic()
+                runCurrent()
+                end.kill()
+            } else end.close()
+            val outside = end.stored.play(listOf(music.ref), 0, QueueSource(SourceKind.OPENED, "", ""), now = testScheduler.currentTime).book
+            val roads = mapOf(
+                "music, closed twice" to {
+                    val run = Late(this, end.kept, queues = end.stored, fails = false)
+                    run.playMusic()
+                    run.hear(20)
+                    run.pause()
+                    run.close()
+                    Late(this, run.kept, queues = run.stored, fails = false)
+                },
+                "music from another app before the queue is loaded" to { Late(this, end.kept, queues = outside, fails = false).also { it.page.play(); it.hear(20) } },
+                "a backup restored without the queue" to { Late(this, end.kept, fails = false) },
+            )
+            for ((road, start) in roads) {
+                val run = start()
+                run.goOn()
+                run.hear(2)
+                if (run.playsAt != Triple(parts[to].path, 7_000L, true)) wrong += "into ${to + 1}, started again: $again, music tapped: $tapped, $road: ${run.playsAt}"
+                run.close()
+            }
+        }
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
+    @Test
+    fun `a finished book heard as music is finished no more once its folder is a book again, one not heard stays so`() = runTest {
+        for (heard in listOf(true, false)) for (tapped in listOf(false, true)) {
+            val run = Late(this, BookState().finished(book, now = 1), queues = bookQueue(), known = asMusic, fails = false)
+            if (heard) {
+                run.page.play()
+                run.byItself(1)
+                run.hear(5)
+                run.pause()
+            }
+            run.known = library
+            runCurrent()
+            if (tapped) {
+                run.playMusic()
+                runCurrent()
+                run.kill()
+            } else run.close()
+            assertEquals("heard: $heard, music tapped: $tapped", (if (heard) BookPlace(1, 5_000) else BookPlace()) to !heard, run.kept.placeOf(book) to run.finished)
+        }
+    }
+
+    @Test
+    fun `a song heard in a finished book's queue is no listen of the part picked after it`() = runTest {
+        val run = Late(this, BookState().finished(book, now = 1), queues = bookQueue(), fails = false)
+        val queue = run.core.book.value.currentId!!
+        checkNotNull(run.page.playNext(listOf(music.ref)))
+        runCurrent()
+        run.page.jump(queue, 1)
+        run.hear(5)
+        run.page.jump(queue, 2)
+        runCurrent()
+        run.pause()
+        run.close()
+        assertEquals(BookPlace() to true, run.kept.placeOf(book) to run.finished)
+    }
+
+    @Test
+    fun `a part taken out once its folder is a book again stays out`() = runTest {
+        for (plays in listOf(false, true)) {
+            val run = Late(this, keptAt(0, 590_000), queues = bookQueue(1), known = asMusic, fails = false)
+            run.page.play()
+            run.hear(5)
+            if (!plays) run.pause()
+            run.known = library
+            runCurrent()
+            run.page.remove(run.core.book.value.currentId!!, run.loaded[1])
+            runCurrent()
+            assertEquals("plays: $plays", Triple(parts[2].path, 0L, plays) to 2, run.playsAt to run.loaded.size)
+            run.close()
+            assertEquals("plays: $plays", BookPlace(2, 0), run.kept.placeOf(book))
+        }
+    }
+
+    @Test
+    fun `a book marked again while it plays, or as KJB closes before the library is grouped, is kept where the part began or was heard to`() = runTest {
+        for ((grouped, place) in listOf(true to BookPlace(1, 5_000), false to BookPlace(1, 0))) {
+            val run = Late(this, keptAt(0, 590_000), fails = false)
+            run.goOn()
+            run.hear(8)
+            run.known = asMusic
+            run.byItself(1)
+            run.hear(5)
+            if (grouped) run.known = library
+            run.close()
+            assertEquals("grouped: $grouped", place, run.kept.placeOf(book))
+        }
+    }
+
+    @Test
+    fun `a part come to after a song, its folder marked as a book again before it is heard, leaves the kept place when it is taken out, once heard it is kept`() = runTest {
+        for (heard in listOf(false, true)) {
+            val run = Late(this, keptAt(1, 300_000), fails = false)
+            run.goOn()
+            run.hear(1)
+            checkNotNull(run.page.playNext(listOf(music.ref)))
+            run.page.jump(run.core.book.value.currentId!!, 2)
+            run.hear(5)
+            run.pause()
+            val kept = run.kept.placeOf(book)
+            run.known = asMusic
+            run.page.play()
+            run.byItself(3)
+            run.known = library
+            runCurrent()
+            if (heard) run.hear(5)
+            run.page.remove(run.core.book.value.currentId!!, run.loaded[3])
+            runCurrent()
+            run.close()
+            assertEquals("heard: $heard", if (heard) BookPlace(2, 5_000) else kept, run.kept.placeOf(book))
+        }
+    }
+
+    @Test
+    fun `a part picked after one found late is kept when it is left for music unheard`() = runTest {
+        val run = Late(this, keptAt(0, 590_000), queues = bookQueue(), known = asMusic, fails = false)
+        // Loading would keep the part picked at once.
+        run.buffers = false
+        run.page.play()
+        run.hear(5)
+        run.byItself(1)
+        run.known = library
+        runCurrent()
+        run.page.jump(run.core.book.value.currentId!!, 2)
+        runCurrent()
+        run.playMusic()
+        runCurrent()
+        run.kill()
+        assertEquals(BookPlace(2, 0), run.kept.placeOf(book))
+    }
+
+    @Test
+    fun `a part left before its end is kept where it was last heard, also one taken out`() = runTest {
+        for (finished in listOf(false, true)) {
+            val kept = if (finished) BookState().finished(book, now = 1) else keptAt(1, 300_000)
+            val heard = if (finished) BookPlace(0, 5_000) else BookPlace(1, 305_000)
+            val ways = listOf<Triple<String, BookPlace, (Late) -> Unit>>(
+                Triple("taken out", heard) { run -> run.page.remove(run.core.book.value.currentId!!, run.loaded[run.index]) },
+                Triple("the next picked", heard) { run -> run.page.jump(run.core.book.value.currentId!!, 2) },
+            )
+            for ((way, place, leave) in ways) {
+                val run = Late(this, kept, fails = false)
+                // Loading would keep the part picked at once.
+                run.buffers = false
+                run.goOn()
+                run.hear(5)
+                leave(run)
+                runCurrent()
+                run.kill()
+                assertEquals("$way, finished: $finished", place to false, run.kept.placeOf(book) to run.finished)
+            }
+        }
+    }
+
+    @Test
+    fun `a part that came by itself before books json and its marks are read leaves the kept place`() = runTest {
+        val first = Late(this, keptAt(0, 587_000), fails = false)
+        first.goOn()
+        first.hear(8)
+        first.kill()
+        val run = Late(this, first.kept, queues = first.stored, known = asMusic)
+        run.page.play()
+        run.hear(2)
+        run.byItself(1)
+        run.hear(5)
+        run.pause()
+        run.fails = false
+        advanceTimeBy(31_100)
+        assertTrue(run.store.readable)
+        run.known = library
+        run.close()
+        assertEquals(first.kept.placeOf(book), run.kept.placeOf(book))
+    }
+
     @Test
     fun `whatever is taken out of the queue or moved in it during the song, the part after the song plays`() = runTest {
         val ways = listOf<Triple<String, Int, (Late) -> Unit>>(
@@ -2366,18 +2702,18 @@ class BookPlaybackTest {
         last.hear(5)
         last.songEnds()
         runCurrent()
-        assertEquals(Triple(parts[2].path, 0L, false), last.playsAt)
+        assertEquals(Triple(parts[0].path, 0L, false), last.playsAt)
         last.driver.stopped()
         runCurrent()
         assertEquals(BookPlace(2, 0), last.kept.placeOf(book))
     }
 
     @Test
-    fun `once the queue has ended, a song above the book is followed by the book's kept place`() = runTest {
+    fun `once the queue has ended, a song above the book is followed by its first part when the kept place's part is taken out`() = runTest {
         // The song above, 1, 2, a song with 3 taken out; and the song above, 2, 3, a song with 1 taken out.
         for ((from, out, right) in listOf(
-            Triple(1, 2, Triple(parts[2].path, 0L, true)),
-            Triple(2, 0, Triple(parts[0].path, 0L, false)),
+            Triple(1, 2, Triple(parts[0].path, 0L, true)),
+            Triple(2, 0, Triple(parts[1].path, 0L, true)),
         )) {
             val run = Late(this, keptAt(from, 590_000), books = shelf, fails = false)
             run.goOn()
@@ -2405,25 +2741,166 @@ class BookPlaybackTest {
     }
 
     @Test
-    fun `a part taken out of the queue keeps its place till the part after it is heard`() = runTest {
-        val run = Late(this, keptAt(1, 300_000), fails = false)
-        run.goOn()
-        run.hear(8)
-        run.pause()
-        run.page.remove(run.core.book.value.currentId!!, run.loaded[1])
-        runCurrent()
-        assertEquals(Triple(parts[2].path, 0L, false), run.playsAt)
-        run.driver.stopped()
-        runCurrent()
-        assertEquals(BookPlace(1, 308_000), run.kept.placeOf(book))
-        run.page.play()
-        run.hear(2)
-        run.pause()
-        assertEquals(BookPlace(2, 2_000), run.kept.placeOf(book))
+    fun `a song below or above parts in another order is followed by the part after the one heard, or by the finished book's start`() = runTest {
+        // 1, 3, 2, the song; and the song, 1, 3, 2.
+        for ((above, right) in listOf(false to BookPlace(2, 0), true to BookPlace())) {
+            val run = Late(this, keptAt(1, 590_000), fails = false)
+            run.goOn()
+            run.hear(8)
+            val queue = run.core.book.value.currentId!!
+            run.page.move(queue, 1, 2)
+            checkNotNull(run.page.addToQueue(listOf(music.ref)))
+            if (above) run.page.move(queue, 3, 0)
+            runCurrent()
+            if (above) {
+                run.queueEnds()
+                run.page.play()
+            } else {
+                run.byItself(3)
+            }
+            run.hear(5)
+            run.songEnds()
+            runCurrent()
+            assertEquals("above: $above", Triple(parts[right.partIndex].path, 0L, false), run.playsAt)
+            run.close()
+            assertEquals("above: $above", right to above, run.kept.placeOf(book) to run.finished)
+        }
     }
 
     @Test
-    fun `a part not heard yet and left for music leaves the book where it was`() = runTest {
+    fun `a part taken out of the queue leaves the book at the part after it, also for music from another app or once KJB is killed`() = runTest {
+        for (plays in listOf(false, true)) {
+            val run = Late(this, keptAt(1, 300_000), fails = false)
+            run.goOn()
+            run.hear(8)
+            if (!plays) run.pause()
+            run.page.remove(run.core.book.value.currentId!!, run.loaded[1])
+            runCurrent()
+            assertEquals("plays: $plays", Triple(parts[2].path, 0L, plays), run.playsAt)
+            run.kill()
+            // The player falls silent for a moment to load the next part, which keeps it; paused, nothing does.
+            val kept = if (plays) BookPlace(2, 0) else BookPlace(1, 308_000)
+            assertEquals("plays: $plays", kept, run.kept.placeOf(book))
+            val music = Late(this, run.kept, queues = run.stored.play(listOf(music.ref), 0, QueueSource(SourceKind.OPENED, "opened", ""), now = 9_000_000).book, fails = false)
+            music.page.play()
+            music.hear(5)
+            music.goOn()
+            assertEquals("plays: $plays, then music", Triple(parts[kept.partIndex].path, kept.positionMs, true), music.playsAt)
+            music.hear(2)
+            music.pause()
+            assertEquals("plays: $plays, then music", kept.copy(positionMs = kept.positionMs + 2_000), music.kept.placeOf(book))
+            music.close()
+        }
+    }
+
+    @Test
+    fun `a part taken out of the queue before or during a song after it stays out, and the part after the song plays`() = runTest {
+        for (way in listOf("the song heard", "the song taken out too", "taken out during the song")) {
+            val run = Late(this, keptAt(1, 300_000), fails = false)
+            run.goOn()
+            run.hear(8)
+            val queue = run.core.book.value.currentId!!
+            checkNotNull(run.page.playNext(listOf(music.ref)))
+            runCurrent()
+            if (way == "taken out during the song") run.page.jump(queue, 2)
+            run.page.remove(queue, run.loaded[1])
+            runCurrent()
+            if (way == "the song taken out too") {
+                run.page.remove(queue, run.loaded[1])
+            } else {
+                run.hear(5)
+                run.songEnds()
+            }
+            runCurrent()
+            assertEquals(way, Triple(parts[2].path, 0L, true), run.playsAt)
+            assertFalse(way, run.core.book.value.current!!.items.any { it.song.path == parts[1].path })
+            assertEquals(way, BookPlace(2, 0), run.kept.placeOf(book))
+            run.hear(2)
+            run.pause()
+            assertEquals(way, BookPlace(2, 2_000), run.kept.placeOf(book))
+            run.close()
+        }
+    }
+
+    @Test
+    fun `a part taken out before a song stays out also when books json is read only after that song`() = runTest {
+        for (kept in listOf(BookState(), BookState().finished(book, now = 1))) {
+            val first = Late(this, kept, fails = false)
+            first.goOn()
+            runCurrent()
+            val queue = first.core.book.value.currentId!!
+            checkNotNull(first.page.playNext(listOf(music.ref)))
+            first.page.jump(queue, 1)
+            first.page.remove(queue, first.loaded[0])
+            runCurrent()
+            first.pause()
+            first.kill()
+            val run = Late(this, first.kept, queues = first.stored)
+            run.page.play()
+            run.hear(5)
+            run.songEnds()
+            run.fails = false
+            advanceTimeBy(31_000)
+            runCurrent()
+            assertTrue(run.store.readable)
+            assertEquals("$kept", Triple(parts[1].path, 0L, true) to 3, run.playsAt to run.loaded.size)
+            run.close()
+        }
+    }
+
+    @Test
+    fun `a finished book heard before books json is read is finished no more, also when the part heard is taken out`() = runTest {
+        val run = Late(this, BookState().finished(book, now = 1), queues = bookQueue(1))
+        run.page.play()
+        run.hear(5)
+        run.page.remove(run.core.book.value.currentId!!, run.loaded[1])
+        runCurrent()
+        run.pause()
+        run.fails = false
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertTrue(run.store.readable)
+        assertEquals(BookPlace(2, 0) to false, run.store.state.value.placeOf(book) to run.finished)
+    }
+
+    @Test
+    fun `a part found again as a book's counts as heard or played to its end also when nothing was saved or left to save`() = runTest {
+        val heard = Late(this, keptAt(0, 300_000), queues = bookQueue(1), known = asMusic, fails = false)
+        heard.page.play()
+        heard.hear(5)
+        heard.known = library
+        runCurrent()
+        heard.playMusic()
+        runCurrent()
+        heard.kill()
+        assertEquals(BookPlace(1, 5_000), heard.kept.placeOf(book))
+
+        // The library read late, and left before books.json can be read.
+        val unread = Late(this, keptAt(0, 300_000), queues = bookQueue(1), known = null)
+        unread.page.play()
+        unread.hear(2)
+        unread.known = library
+        unread.hear(3)
+        unread.playMusic()
+        unread.readAt()
+        assertTrue(unread.store.readable)
+        assertEquals(BookPlace(1, 5_000), unread.store.state.value.placeOf(book))
+
+        // Saved in the very second it ends.
+        val ended = Late(this, keptAt(0, 300_000), queues = bookQueue(2), known = asMusic, fails = false)
+        checkNotNull(ended.page.playNext(listOf(music.ref)))
+        ended.page.play()
+        ended.hear(5)
+        ended.known = library
+        ended.hear(10)
+        assertEquals(BookPlace(2, 15_000), ended.kept.placeOf(book))
+        ended.byItself(3)
+        runCurrent()
+        assertTrue(ended.finished)
+    }
+
+    @Test
+    fun `a part after one taken out, not heard yet and left for music, is where the book goes on`() = runTest {
         val run = Late(this, keptAt(1, 300_000), fails = false)
         run.goOn()
         run.hear(8)
@@ -2432,7 +2909,7 @@ class BookPlaybackTest {
         runCurrent()
         run.playMusic()
         run.hear(5)
-        assertEquals(BookPlace(1, 308_000), run.kept.placeOf(book))
+        assertEquals(BookPlace(2, 0), run.kept.placeOf(book))
     }
 
     @Test
@@ -2752,7 +3229,7 @@ class BookPlaybackTest {
     @Test
     fun `the service hands the book driver the way to a kept place, and a part picked in the car to the store`() {
         val part = File("src/main/java/app/lyrify/books/BookPlayback.kt").readText()
-        assertTrue(part.contains("BookDriver(EngineExtras(engine), ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, core::savePlace, core::started, System::currentTimeMillis)"))
+        assertTrue(part.contains("BookDriver(EngineExtras(engine), ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, core::savePlace, core::started, library, System::currentTimeMillis)"))
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText()
         val beforeSeek = service.substringAfter("beforeSeek = {").substringBefore("campTap = {").filterNot(Char::isWhitespace)
         assertTrue(beforeSeek, "playingBook(core.book.value.current,library.value,it)" in beforeSeek && "BooksGraph.store(this).chose(it.book)" in beforeSeek)

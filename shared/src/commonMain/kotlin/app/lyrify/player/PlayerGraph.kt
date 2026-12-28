@@ -151,8 +151,8 @@ internal class OkioQueueFiles(
     }
 }
 
-/** A song's start in queue [queueId], which stood at the song [from] till then (null: at this one); [picked] by the user or not. */
-class SongStart(val queueId: String?, val from: String?, val picked: Boolean)
+/** A song's start in [queue], as it was then, which stood at the song [from] till then (null: at this one); [picked] by the user or not. */
+class SongStart(val queue: Queue?, val from: String?, val picked: Boolean)
 
 /**
  * The queues of the whole app, one per process: the [book] (every queue, the one playing, Recent and Saved), [repeat],
@@ -429,7 +429,7 @@ class PlayerCore(
     fun takeMove(uid: Long): Move? {
         val taken = move?.takeIf { it.first == uid }?.second
         move = null
-        started = SongStart(_book.value.currentId, _book.value.current?.current?.takeIf { it.uid != uid }?.song?.path, picked = taken != null)
+        started = SongStart(_book.value.current, _book.value.current?.current?.takeIf { it.uid != uid }?.song?.path, picked = taken != null)
         return taken
     }
 
