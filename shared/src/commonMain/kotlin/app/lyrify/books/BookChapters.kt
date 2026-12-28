@@ -1,5 +1,8 @@
 package app.lyrify.books
 
+import app.lyrify.decodeWindows1252
+import app.lyrify.decodeWindows1256
+import app.lyrify.latin1
 import app.lyrify.library.Song
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.regexText
@@ -9,8 +12,14 @@ import app.lyrify.utf16
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okio.IOException
 import okio.Path
@@ -26,8 +35,8 @@ import okio.use
  * Ogg Vorbis and Opus chapters from the file's comments ([comments], key and value as written): `CHAPTER001` is a start
  * as `HH:MM:SS.mmm` and `CHAPTER001NAME` its title. The number only orders them, from 000 (ffmpeg) or 001 (the Vorbis
  * convention); a chapter whose time cannot be read, or that starts past the end of the file, is left out, the rest kept.
- * Each ends where the next starts, the last at [durationMs] (0 when unknown: then nothing is left out by time). At most
- * [BookState.MAX_CHAPTERS].
+ * Each ends where the next starts, the last at [durationMs] (0 when unknown: then nothing is left out by time). Every
+ * one: the book keeps [BookState.MAX_CHAPTERS] and counts the rest ([BookState.withChapters]).
  */
 fun oggChapters(comments: List<Pair<String, String>>, durationMs: Long): List<Chapter> {
     val starts = HashMap<Int, Long>()
@@ -37,7 +46,7 @@ fun oggChapters(comments: List<Pair<String, String>>, durationMs: Long): List<Ch
         val number = match.groupValues[1].toIntOrNull() ?: return@forEach
         if (match.groupValues[2].isEmpty()) chapterTime(value)?.let { starts[number] = it } else names[number] = value
     }
-    val ordered = starts.entries.sortedWith(compareBy<Map.Entry<Int, Long>> { it.value }.thenBy { it.key }).filter { inFile(it.value, durationMs) }.take(BookState.MAX_CHAPTERS)
+    val ordered = starts.entries.sortedWith(compareBy<Map.Entry<Int, Long>> { it.value }.thenBy { it.key }).filter { inFile(it.value, durationMs) }
     return ordered.mapIndexed { at, (number, start) ->
         val end = ordered.getOrNull(at + 1)?.value ?: durationMs
         Chapter(start, endIn(end, start, durationMs), names[number]?.trim()?.takeIf(String::isNotEmpty))
@@ -69,18 +78,19 @@ private val CHAPTER_TIME = Regex("""(\p{Nd}{1,4}):(\p{Nd}{2}):(\p{Nd}{2})(?:\.(\
 
 /**
  * A file's [marks] as a book's chapters: in time order (those that start together as they are given), a blank title none, one
- * past the end of the file left out, and so a second one of the same start and title. A mark that ends no later than it
- * starts has no known end: it takes the next later chapter's start, the last one [durationMs]; every end is within the file.
+ * past the end of the file left out, and so a second one of the same start and title. Each ends at the earlier of its own
+ * end (none when no later than its start) and the next later chapter's start, the last without one at [durationMs]; every
+ * end is within the file.
  */
 fun chaptersInOrder(marks: List<Chapter>, durationMs: Long): List<Chapter> {
     val ordered = marks.map { it.copy(startMs = it.startMs.coerceAtLeast(0), title = it.title?.trim()?.takeIf(String::isNotEmpty)) }
         .filter { inFile(it.startMs, durationMs) }
         .sortedBy { it.startMs }
         .distinctBy { it.startMs to it.title }
-        .take(BookState.MAX_CHAPTERS)
-    return ordered.mapIndexed { at, mark ->
-        val next = ordered.subList(at + 1, ordered.size).firstOrNull { it.startMs > mark.startMs }?.startMs
-        val end = mark.endMs.takeIf { it > mark.startMs } ?: next ?: durationMs
+    val starts = ordered.map { it.startMs }.distinct()
+    return ordered.map { mark ->
+        val next = starts.getOrNull(starts.binarySearch(mark.startMs) + 1)
+        val end = listOfNotNull(mark.endMs.takeIf { it > mark.startMs }, next).minOrNull() ?: durationMs
         mark.copy(endMs = endIn(end, mark.startMs, durationMs))
     }
 }
@@ -89,17 +99,18 @@ fun chaptersInOrder(marks: List<Chapter>, durationMs: Long): List<Chapter> {
  * The chapters of an MP4's QuickTime chapter track, the shape most m4b books have (LibriVox's among them): the text track a
  * `moov/trak/tref/chap` box names, the audio track's first, one chapter a sample, starting at its `stts` time in that
  * track's own `mdhd` timescale and lasting its duration; the sample's place from `stsz` or `stz2`, `stsc` and `stco` or
- * `co64`; its text a 16-bit length, then UTF-8, or UTF-16 after its byte order mark. [chaptersInOrder]
- * orders and limits them as any other. Media3's MetadataRetriever never gives these: it reads an MP4 without sample
+ * `co64`; its text a 16-bit length, then UTF-8 or UTF-16, or an 8-bit code page ([chapterText]). [chaptersInOrder]
+ * orders them as any other. Media3's MetadataRetriever never gives these: it reads an MP4 without sample
  * tables, and Media3 reads a chapter track only with every track's table built (a 6 h book's half million audio samples)
  * and its text as UTF-8 only. Empty for a file that is no MP4 or has no such track. Bounded for any file: at most
  * [BookState.MAX_CHAPTERS] samples and [Mp4Boxes.MAX_BOXES] box headers, every table read only as far as its box and
  * those samples, nothing past the file's end. The [file] is only read.
  */
-internal fun quickTimeChapters(file: PayloadFile): List<Chapter> {
+internal fun quickTimeChapters(file: PayloadFile): QuickTimeRead {
     val boxes = Mp4Boxes(file)
-    val moov = boxes.children(0, file.size()).firstOrNull { it.type == MOOV } ?: return emptyList()
-    val tracks = boxes.children(moov).filter { it.type == TRAK }.map { trak ->
+    val moov = boxes.children(0, file.size()).firstOrNull { it.type == MOOV } ?: return QuickTimeRead(emptyList(), 0, null)
+    val top = boxes.children(moov)
+    val tracks = top.filter { it.type == TRAK }.map { trak ->
         val inside = boxes.children(trak)
         val chapters = inside.firstOrNull { it.type == TREF }?.let(boxes::children)?.firstOrNull { it.type == CHAP }?.let(boxes::trackIds).orEmpty()
         val media = inside.firstOrNull { it.type == MDIA }
@@ -107,12 +118,31 @@ internal fun quickTimeChapters(file: PayloadFile): List<Chapter> {
     }
     // The audio track's references first: they name the book's chapters. Another track's chap box (a subtitle track's,
     // naming itself, say) is tried only after them, as Media3 takes one from any track.
-    return tracks.sortedByDescending { it.sound }.flatMap { it.chapters }.distinct().asSequence()
+    val chapterTrack = tracks.sortedByDescending { it.sound }.flatMap { it.chapters }.distinct().asSequence()
         .mapNotNull { id -> tracks.firstOrNull { it.id == id }?.media }
-        .map(boxes::chapterTrack)
-        .firstOrNull { it.isNotEmpty() }
-        .orEmpty()
+        .map { media -> media to boxes.chapterTrack(media) }
+        .firstOrNull { (_, chapters) -> chapters.isNotEmpty() }
+    return QuickTimeRead(chapterTrack?.second.orEmpty(), chapterTrack?.first?.let(boxes::sampleCount) ?: 0, top.firstOrNull { it.type == MVHD }?.let(boxes::lengthMs))
 }
+
+/**
+ * What [quickTimeChapters] reads in an MP4: its chapter track's first [chapters], how many samples that track holds in all
+ * ([count]), and the movie's length ([durationMs], null when its `mvhd` says none).
+ */
+class QuickTimeRead(val chapters: List<Chapter>, val count: Long, val durationMs: Long?) {
+    /** The chapters past [BookState.MAX_CHAPTERS], which are not read. */
+    val leftOut: Int get() = (count - BookState.MAX_CHAPTERS).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+}
+
+/**
+ * The length a file's chapters are read in: the library's ([knownMs]), as an end marker a little past the audio is no
+ * chapter, and Next would go to it and finish the book. The file's own ([ownMs]) when the library's is unknown or more than
+ * [END_MARKER_MS] short, which would leave the last chapters out; one over ten times the library's is broken.
+ */
+fun chaptersLengthMs(ownMs: Long?, knownMs: Long): Long = ownMs?.takeIf { if (knownMs <= 0) it > 0 else it > knownMs + END_MARKER_MS && it <= 10 * knownMs } ?: knownMs
+
+/** How far past the audio a file may put its end marker. */
+private const val END_MARKER_MS: Long = 10_000
 
 /**
  * An MP4's Nero chapters (`moov/udta/chpl`), as Media3 reads them on Android: after the version, the flags and one byte more,
@@ -166,6 +196,14 @@ private class Mp4Boxes(private val file: PayloadFile) {
     /** A `tkhd`'s track id, after the creation and change times of its version. */
     fun trackId(tkhd: Mp4Box): Long? = body(tkhd, 0, 1)?.let { version -> body(tkhd, if (version[0].toInt() == 1) 20 else 12, 4)?.u32(0) }
 
+    /** An `mvhd`'s length in ms, after the creation and change times of its version; null when it says none (0, or all ones). */
+    fun lengthMs(mvhd: Mp4Box): Long? {
+        val wide = body(mvhd, 0, 1)?.get(0)?.toInt() == 1
+        val scale = body(mvhd, if (wide) 20 else 12, 4)?.u32(0)?.takeIf { it > 0 } ?: return null
+        val ticks = (if (wide) body(mvhd, 24, 8)?.long(0) else body(mvhd, 16, 4)?.u32(0)?.takeIf { it != 0xFFFF_FFFFL }) ?: return null
+        return ticks.takeIf { it in 1..Long.MAX_VALUE / 1_000 }?.let { it * 1_000 / scale }
+    }
+
     /** The track ids a `chap` box names, at most [MAX_REFERENCES]. */
     fun trackIds(chap: Mp4Box): List<Long> {
         val count = minOf(chap.size / 4, MAX_REFERENCES.toLong()).toInt()
@@ -194,6 +232,12 @@ private class Mp4Boxes(private val file: PayloadFile) {
             // At most MAX_CHAPTERS samples of at most 2^32 ticks each: in milliseconds, far inside a Long.
             Chapter(start * 1_000 / timescale, (start + duration) * 1_000 / timescale, text.takeIf(String::isNotEmpty))
         }
+    }
+
+    /** How many samples the track whose `mdia` is [media] holds, as its `stsz` or `stz2` says; 0 without either. */
+    fun sampleCount(media: Mp4Box): Long {
+        val tables = children(media).firstOrNull { it.type == MINF }?.let(::children)?.firstOrNull { it.type == STBL }?.let(::children) ?: return 0
+        return tables.firstOrNull { it.type == STSZ || it.type == STZ2 }?.let { body(it, 8, 4) }?.u32(0) ?: 0
     }
 
     /** The chapters a `chpl` lists; none unless it holds every one it counts, up to [BookState.MAX_CHAPTERS]. */
@@ -294,7 +338,7 @@ private class Mp4Boxes(private val file: PayloadFile) {
     private fun text(offset: Long, size: Long): String? {
         if (size < 2 || offset < 0 || offset > length - size) return null
         val sample = bytes(offset, minOf(size, 2L + MAX_TEXT_BYTES).toInt()) ?: return null
-        return chapterText(sample.copyOfRange(2, 2 + minOf(sample.u16(0), sample.size - 2)))
+        return chapterText(sample.copyOfRange(2, 2 + minOf(sample.u16(0), sample.size - 2)), cut = sample.u16(0) > MAX_TEXT_BYTES && sample.size == 2 + MAX_TEXT_BYTES)
     }
 
     /** [count] bytes from [offset] into [box]'s body; null when they are not all inside it. */
@@ -331,17 +375,57 @@ private class Mp4Boxes(private val file: PayloadFile) {
     }
 }
 
-/** A chapter sample's text: UTF-16 after its byte order mark, else UTF-8 (its own mark dropped); up to a NUL, trimmed. */
-private fun chapterText(bytes: ByteArray): String {
+/**
+ * A chapter sample's text, up to a NUL, its line breaks one space, trimmed: UTF-16 after its byte order mark; else UTF-8
+ * (its own mark dropped), or UTF-16 without a mark when that UTF-8 has a control other than a tab or line break, or a
+ * NUL before the end, and a byte order reads every byte up to the last that is not NUL (4 or more) as Latin-1 other
+ * than controls and, past it, letters, digits, marks, spaces and punctuation of one block of 256 (one script), marks
+ * aside; of two such orders, the one with more Latin-1. Bytes that are no UTF-8 are that UTF-16 when every unit is
+ * below U+0800 (8-bit text read so lands in Hangul or CJK), else in the 8-bit code page they look like: windows-1256
+ * when they hold an Arabic word there, else windows-1252. Only a title [cut] at [Mp4Boxes.MAX_TEXT_BYTES] may end in part
+ * of a UTF-8 character.
+ */
+private fun chapterText(bytes: ByteArray, cut: Boolean): String {
     fun marked(vararg mark: Int) = bytes.size >= mark.size && mark.indices.all { bytes[it].toInt() and 0xFF == mark[it] }
     val text = when {
         marked(0xFE, 0xFF) -> utf16(bytes.copyOfRange(2, bytes.size), littleEndian = false)
         marked(0xFF, 0xFE) -> utf16(bytes.copyOfRange(2, bytes.size), littleEndian = true)
         marked(0xEF, 0xBB, 0xBF) -> bytes.decodeToString(3)
-        else -> bytes.decodeToString()
+        else -> {
+            val until = bytes.copyOf(bytes.indexOf(0).takeIf { it >= 0 } ?: bytes.size)
+            val end = bytes.indexOfLast { it.toInt() != 0 } + 1
+            val units = (end + 1) and -2
+            // UTF-16 without a mark, every unit at most [top]. Of two orders that read, the one with more Latin-1:
+            // little-endian "II" read big-endian is two CJK letters.
+            fun wide(top: Int) = listOf(false, true).takeIf { units in 4..bytes.size }?.map { utf16(bytes.copyOf(units), littleEndian = it) }?.filter { text ->
+                text.all { it.code <= top && if (it.code <= 0xFF) it in ' '..'~' || it.code >= 0xA0 else it.isLetterOrDigit() || it.category.code[0] in "PMZ" } &&
+                    text.filter { it.code > 0xFF && it.category.code[0] != 'M' }.map { it.code shr 8 }.distinct().size <= 1
+            }?.maxByOrNull { text -> text.count { it.code <= 0xFF } }
+            // A character cut at MAX_TEXT_BYTES is no sign of another code page.
+            val eight = (0..if (cut) 3 else 0).firstNotNullOfOrNull { less ->
+                val whole = until.copyOf((until.size - less).coerceAtLeast(0))
+                whole.decodeToString().takeIf { it.encodeToByteArray().contentEquals(whole) }
+            }
+            when {
+                // 8-bit text read as UTF-16 lands past U+07FF (Hangul, CJK), past the scripts written without a mark.
+                eight == null -> wide(0x7FF) ?: decodeWindows1256(until).takeIf(ARABIC_WORD::containsMatchIn) ?: decodeWindows1252(until).takeUnless { '\uFFFD' in it } ?: latin1(until)
+                // Line breaks are text; another control, or a NUL before the end, is how UTF-16 without a mark reads as UTF-8.
+                end <= until.size && eight.none { it < ' ' && it !in "\t\r\n\u000B\u000C" } -> eight
+                else -> wide(0xFFFF) ?: eight
+            }
+        }
     }
-    return text.substringBefore('\u0000').trim()
+    return text.substringBefore('\u0000').replace(LINE_BREAKS, " ").trim()
 }
+
+/** Line breaks inside a title, read as one space. */
+private val LINE_BREAKS = Regex("[\r\n\u000B\u000C]+")
+
+/**
+ * Three Arabic letters in a row, harakat between them: a word, where Western text read in windows-1256 gives stray ones
+ * (accented capitals in a row aside). Not a repeated group: Kotlin/Native's may match fewer, and goes a call deeper a letter.
+ */
+private val ARABIC_WORD = Regex("[\u0621-\u063A\u0641-\u064A][\u064B-\u0652]*[\u0621-\u063A\u0641-\u064A][\u064B-\u0652]*[\u0621-\u063A\u0641-\u064A]")
 
 private fun ByteArray.u16(at: Int): Int = (this[at].toInt() and 0xFF shl 8) or (this[at + 1].toInt() and 0xFF)
 
@@ -354,6 +438,7 @@ private fun ByteArray.long(at: Int): Long = u32(at) shl 32 or u32(at + 4)
 private fun fourcc(type: String): Int = type.fold(0) { code, char -> code shl 8 or char.code }
 
 private val MOOV = fourcc("moov")
+private val MVHD = fourcc("mvhd")
 private val TRAK = fourcc("trak")
 private val TKHD = fourcc("tkhd")
 private val TREF = fourcc("tref")
@@ -378,22 +463,51 @@ private val TEXT_HANDLERS = setOf(fourcc("text"), fourcc("sbtl"), fourcc("subt")
 /** The handler of an audio track, whose `tref/chap` names the book's chapter track. */
 private val SOUN = fourcc("soun")
 
-/** What makes a single file's kept chapters still its own: its size and change time ([BookEntry.chaptersStamp]). */
-fun chaptersStamp(song: Song): String = "${song.sizeBytes}:${song.modifiedAt ?: 0}"
+/**
+ * What makes a single file's kept chapters still its own ([BookEntry.chaptersStamp]): the reader's version, so that a
+ * newer reader reads each file once again, then its size and change time.
+ */
+fun chaptersStamp(song: Song): String = "2:${song.sizeBytes}:${song.modifiedAt ?: 0}"
+
+/** A file's chapters as read, and how many more the file holds past those ([leftOut]: a QuickTime track is read only to [BookState.MAX_CHAPTERS]). */
+data class ReadChapters(val chapters: List<Chapter>, val leftOut: Int = 0)
 
 /** Reads a file's chapters: Media3Chapters on Android, [FileChapters] on the iPhone, made up in tests. */
 fun interface ChapterReader {
     /** The chapters of the file at [path], [durationMs] long; null when it could not be read. */
-    suspend fun read(path: String, durationMs: Long): List<Chapter>?
+    suspend fun read(path: String, durationMs: Long): ReadChapters?
 }
 
 /**
+ * Whether the player says [book] has no chapters: a single file without any kept, whose chapters could not be read
+ * ([failed]: [BookChapters.failed]), or were read and none found in a file over an hour, where a book is expected to
+ * have some. Not while they are still to be read.
+ */
+fun noChapters(book: Book, state: BookState, failed: Set<String>): Boolean {
+    if (book.kind != BookKind.SINGLE) return false
+    val file = book.parts.single()
+    val entry = state.entryOf(book)
+    return entry?.chapters.isNullOrEmpty() && (book.id in failed || entry?.chaptersStamp == chaptersStamp(file) && file.durationMs > LONG_FILE_MS)
+}
+
+/** A file this long without chapters is worth a word: a book's chapters would be expected. */
+private const val LONG_FILE_MS: Long = 3_600_000
+
+/**
  * Keeps the single files' chapters in `books.json`: [ensure] reads a book's when they are not kept for its file as it is
- * now, once at a time, on [scope] ([reader] works off the main thread). A file that cannot be read keeps nothing and is
- * read again at the next [ensure]. Main thread.
+ * now, once at a time and [AT_ONCE] books together, on [scope] ([reader] works off the main thread). A file that cannot be
+ * read keeps what it had and is read again at the next [ensure]. Main thread.
  */
 class BookChapters(private val store: BookStore, private val reader: ChapterReader, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val reading = HashSet<String>()
+
+    /** The Books tab asks for every book at once. Android's reader has a time limit, which starts with the read's turn. */
+    private val turns = Semaphore(AT_ONCE)
+
+    private val failing = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The books whose file could not be read at the last try, until one works ([noChapters]). */
+    val failed: StateFlow<Set<String>> = failing.asStateFlow()
 
     fun ensure(book: Book) {
         if (book.kind != BookKind.SINGLE) return
@@ -404,17 +518,23 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
             try {
                 store.ready.first { it }
                 if (store.state.value.entryOf(book)?.chaptersStamp == stamp) return@launch
-                val read = reader.read(file.path, file.durationMs)
+                val read = turns.withPermit { reader.read(file.path, file.durationMs) }
                 if (read == null) {
-                    // Nothing kept: read again the next time it is asked for.
+                    // What it had stays: read again the next time it is asked for.
                     log("books: chapters not read")
+                    failing.update { it + book.id }
                     return@launch
                 }
-                store.change { it.withChapters(book, stamp, read) }
+                failing.update { it - book.id }
+                store.change { it.withChapters(book, stamp, read.chapters, read.leftOut) }
             } finally {
                 reading.remove(book.id)
             }
         }
+    }
+
+    private companion object {
+        const val AT_ONCE = 4
     }
 }
 
@@ -423,14 +543,16 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
  * ([quickTimeChapters]), else its Nero chpl ([neroChapters]), else the chapters of the ID3 tag any file may start with, else
  * a FLAC's comments. The chapters Media3Chapters reads on Android, save an Ogg's, which the iPhone does not play, and those
  * of a few ID3v2.4 tags written against the standard: plain frame sizes, or unsynchronised by the tag's flag alone. [fileOf]
- * is the file a song's stored path names now, null when there is none.
+ * is the file a song's stored path names now, null when there is none. In the length of [chaptersLengthMs].
  */
 class FileChapters(private val fileOf: (String) -> Path?, private val log: (String) -> Unit = {}) : ChapterReader {
-    override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
+    override suspend fun read(path: String, durationMs: Long): ReadChapters? = withContext(Dispatchers.IO) {
         try {
             PayloadHash.handle(fileOf(path) ?: return@withContext null).use { file ->
-                val marks = quickTimeChapters(file).ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }
-                if (marks.isEmpty()) oggChapters(EmbeddedLyrics.flacComments(file), durationMs) else chaptersInOrder(marks, durationMs)
+                val mp4 = quickTimeChapters(file)
+                val lengthMs = chaptersLengthMs(mp4.durationMs, durationMs)
+                val marks = mp4.chapters.ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }
+                ReadChapters(if (marks.isEmpty()) oggChapters(EmbeddedLyrics.flacComments(file), lengthMs) else chaptersInOrder(marks, lengthMs), mp4.leftOut)
             }
         } catch (e: IOException) {
             log("books: chapters not read (${e::class.simpleName})")

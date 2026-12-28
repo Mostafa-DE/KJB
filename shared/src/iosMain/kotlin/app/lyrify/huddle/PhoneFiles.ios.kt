@@ -9,6 +9,7 @@ import app.lyrify.dupes.ContentKeys
 import app.lyrify.library.FolderSource
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.keepOrigin
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -17,6 +18,8 @@ import app.lyrify.lyrics.LrcFormat
 import app.lyrify.moveWithoutReplacing
 import app.lyrify.normalize
 import app.lyrify.phoneLog
+import app.lyrify.player.QueueBook
+import app.lyrify.settings.ReceivedSongs
 import app.lyrify.settings.Settings
 import app.lyrify.syncFile
 import app.lyrify.tags.PayloadHash
@@ -63,6 +66,12 @@ internal class IosPhoneFiles(
     private val noName: String,
     /** Where songs, parts and their maps are made ([UnlockedFiles]). */
     private val files: FileSystem,
+    /** The player's queues, once read; null while they cannot be. */
+    private val queues: Flow<QueueBook?>,
+    /** The playlists and Favourites; null while they cannot be read. */
+    private val playlists: Flow<PlaylistsState?>,
+    /** A change made in them; false when it was not stored. */
+    private val updateLists: suspend ((PlaylistsState) -> PlaylistsState) -> Boolean,
 ) : FilePhone {
     private val keys = ContentKeys()
 
@@ -151,7 +160,15 @@ internal class IosPhoneFiles(
 
     override suspend fun askFirst(): Boolean = settings.first().huddle.askFirst
 
-    override suspend fun autoDownload(): Boolean = settings.first().huddle.autoDownload
+    override suspend fun receivedSongs(): ReceivedSongs = settings.first().huddle.received
+
+    override fun queues(): Flow<QueueBook?> = queues
+
+    override fun playlists(): Flow<PlaylistsState?> = playlists
+
+    override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = updateLists(change)
+
+    override suspend fun scan(path: String) = library.refresh()
 
     // Unreadable (the phone not unlocked since it started) is null, never empty: a friend's ask then waits (fx16).
     override suspend fun songs(): List<Song>? = (library.state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs

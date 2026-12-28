@@ -1,9 +1,20 @@
 package app.lyrify.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.PhoneNotices
+import app.lyrify.huddle.PushNotice
 import app.lyrify.uiSources
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.StringResource
@@ -15,10 +26,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.w3c.dom.Element
-import java.io.File
-import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Every string of :shared-ui has words in each language KJB ships, and one that :app keeps a copy of reads through
@@ -40,6 +50,33 @@ class StringsParityTest {
 
     @Test
     fun `in Swedish, whose own minus and grouping are others, the numbers stay plain`() = assertSame("sv-rSE", "1234", "-5")
+
+    @Test
+    fun `an iPhone's own notification says what Android's does`() {
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val harbour = CardSong("Harbour Lights", "Auk", null, 200_000)
+        val nameless = harbour.copy(artist = null)
+        val notices = listOf(
+            PushNotice.CampStarted("f-kit", "Kit", "camp", harbour),
+            PushNotice.CardSent("f-kit", "Kit", "m1", Card(CardKind.SONG, listOf(harbour))),
+            PushNotice.CardSent("f-kit", "Kit", "m2", Card(CardKind.SONG, listOf(harbour), note = "for the drive")),
+            PushNotice.CardSent("f-kit", "Kit", "m3", Card(CardKind.ALBUM, listOf(harbour, nameless), name = "Low Tide")),
+            PushNotice.CardSent("f-kit", "Kit", "m4", Card(CardKind.PLAYLIST, listOf(harbour), name = "Coast", note = "all of it")),
+            PushNotice.SongAsked("f-kit", "Kit", harbour),
+            PushNotice.SongAsked("f-kit", "Kit", harbour, copy = true),
+            PushNotice.SongAsked("f-kit", "Kit", nameless, copy = true),
+        )
+        val android = notices.map { notice ->
+            manager.cancelAll()
+            PhoneNotices(context).show(notice)
+            // Beside a friend's own notification stands their group's, which holds no words.
+            val extras = shadowOf(manager).allNotifications.single { it.flags and Notification.FLAG_GROUP_SUMMARY == 0 }.extras
+            extras.getCharSequence(Notification.EXTRA_TITLE).toString() to (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT) ?: "").toString()
+        }
+        assertEquals("Kit started a Camp. Join?" to "Harbour Lights", android.first())
+        assertEquals(android, notices.map { runBlocking { noticeWords(it) } })
+    }
 
     @Test
     fun `each language with words of its own in KJB is one these tests read`() {
@@ -71,11 +108,11 @@ class StringsParityTest {
         // The strings Status.kt, IndexStrip.kt, OnboardingScreen.kt, BottomBar.kt, Lists.kt, Sheets.kt, Controls.kt, Huddle.kt, Camp.kt, HuddleParts.kt, HuddleInvite.kt, HuddleProfile.kt, CampSheets.kt, CampScreen.kt, CampRecap.kt, InsightsParts.kt, HuddleSheets.kt, SentToYou.kt, HuddleScreen.kt, HuddleHistory.kt, HuddleEverywhere.kt, SongFilter.kt, ArtistNames.kt, SongActions.kt, LibraryHiding.kt, SongsScreen.kt, CustomOrder.kt, LibraryParts.kt, LibraryPages.kt, NowBar.kt, PlayerControls.kt, PlayerChips.kt, LibraryLists.kt, LibraryTabs.kt, LibraryScreen.kt, ShareSheets.kt, SongSheets.kt, PlayerCover.kt, PlayerFrame.kt, BookmarksScreen.kt, BooksScreen.kt, PlayerSheets.kt, UiGraph.ios.kt, CollectionPages.kt, SearchScreen.kt, SettingsParts.kt, SettingsSearch.kt, SettingsScreen.kt, BottomBarScreen.kt, ToolsScreen.kt, LicencesScreen.kt, Tour.kt, WhatsNew.kt, FullLyrics.kt, LyricsLines.kt, QueueScreens.kt, PlayerScreen.kt, AddMusic.ios.kt, CollectionScreens.kt, SongSheetsHost.kt, AddToSheet.kt, QueuesPage.kt, MainViewController.kt and IosTools.kt read.
         val read = uiSources().filter { it.name in setOf("Status.kt", "IndexStrip.kt", "OnboardingScreen.kt", "BottomBar.kt", "Lists.kt", "Sheets.kt", "Controls.kt", "Huddle.kt", "Camp.kt", "HuddleParts.kt", "HuddleInvite.kt", "HuddleProfile.kt", "CampSheets.kt", "CampScreen.kt", "CampRecap.kt", "InsightsParts.kt", "HuddleSheets.kt", "SentToYou.kt", "HuddleScreen.kt", "HuddleHistory.kt", "HuddleEverywhere.kt", "SongFilter.kt", "ArtistNames.kt", "SongActions.kt", "LibraryHiding.kt", "SongsScreen.kt", "CustomOrder.kt", "LibraryParts.kt", "LibraryPages.kt", "NowBar.kt", "PlayerControls.kt", "PlayerChips.kt", "LibraryLists.kt", "LibraryTabs.kt", "LibraryScreen.kt", "ShareSheets.kt", "SongSheets.kt", "PlayerCover.kt", "PlayerFrame.kt", "BookmarksScreen.kt", "BooksScreen.kt", "PlayerSheets.kt", "UiGraph.ios.kt", "CollectionPages.kt", "SearchScreen.kt", "SettingsParts.kt", "SettingsSearch.kt", "SettingsScreen.kt", "BottomBarScreen.kt", "ToolsScreen.kt", "LicencesScreen.kt", "Tour.kt", "WhatsNew.kt", "FullLyrics.kt", "LyricsLines.kt", "QueueScreens.kt", "PlayerScreen.kt", "AddMusic.ios.kt", "CollectionScreens.kt", "SongSheetsHost.kt", "AddToSheet.kt", "QueuesPage.kt", "MainViewController.kt", "IosTools.kt") }
             .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
-        assertEquals(1537, read.size)
+        assertEquals(1568, read.size)
         assertEquals(read, strings.keys.toSortedSet())
         assertEquals(emptyList<String>(), strings.filter { runBlocking { getString(it.value) }.isBlank() }.map { it.key })
         val (kept, onlyShared) = strings.entries.partition { resources.getIdentifier(it.key, "string", context.packageName) != 0 }
-        assertEquals(setOf("ai_title", "backup_lost_title", "backup_start_fresh", "book_no_lyrics", "bookmarks_title", "camp_add_song", "camp_added_by", "camp_added_by_you", "camp_away", "camp_host", "camp_leave", "camp_left", "camp_not_now", "camp_notice_knock", "camp_queue", "camp_request_ended", "camp_request_left", "camp_save_ask", "camp_start", "camp_you", "check_back", "check_no_artist", "check_title", "connect_sheet", "crashes_sentence", "dl_title", "dupes_title", "edit_photo_failed", "edit_rename_artist", "filter_count", "group_to_check", "health_sentence", "huddle_file_asks", "huddle_file_not_now", "huddle_file_not_sent", "huddle_file_send_again", "huddle_file_wants", "huddle_from", "huddle_invite", "huddle_join", "huddle_joined", "huddle_no_answer", "huddle_not_found", "huddle_not_now", "huddle_paste", "huddle_profile_title", "huddle_restore_row", "huddle_save", "huddle_send", "huddle_sent_album", "huddle_sent_playlist", "huddle_sent_song", "huddle_you", "import_row_detail", "index_row_state", "insights_close", "insights_open", "insights_plus", "launch_unreadable", "lib_built_for_you", "lib_done", "lib_edit_album", "lib_edit_tags", "lib_favourite_song", "lib_favourites", "lib_most_played", "lib_new_playlist", "lib_not_played", "lib_play_next", "lib_recently_added", "lib_recently_played", "lib_shuffle", "lib_tab_count", "lib_trash_changed", "lib_undo", "lib_unfavourite", "lib_unreadable_title", "lib_view_all", "lib_your_playlists", "library_tab_albums", "library_tab_artists", "library_tab_books", "library_tab_genres", "library_tab_songs", "lyrics_edit_timing", "lyrics_make_synced", "menu_more", "nav_library", "nav_playlists", "never_sentence", "open_app_info", "open_queue", "player_next", "player_no_lyrics", "player_not_on_phone", "player_pause", "player_play", "player_position", "player_previous", "player_repeat_all", "player_repeat_off", "player_repeat_one", "player_shuffle_off", "player_shuffle_on", "player_undo", "queue_name_made", "queue_title", "remove_cancel", "retry_failed", "set_adventure_detail", "set_auto_backup_detail", "set_autoplay_detail", "set_autostart", "set_crashes", "set_dl_audio_folder", "set_dl_audio_folder_sheet", "set_dl_clipboard_detail", "set_dl_copies_detail", "set_dl_language_detail", "set_dl_quality", "set_dl_quality_sheet", "set_dl_video_folder", "set_dl_video_folder_sheet", "set_health", "set_hidden_none", "set_notifications_detail", "set_offload_detail", "set_reasons_detail", "set_skips_value", "set_smart_shuffle", "set_smart_shuffle_detail", "set_theme", "set_weekly_detail", "set_weekly_notify_detail", "set_widget", "settings_battery", "settings_files", "settings_not_saved", "settings_title", "setup_battery_title", "setup_done", "setup_not_now", "stats_all_time", "stats_title", "suggest_autoplay", "suggest_keep_mood", "suggest_keep_mood_stop", "suggest_more_like", "suggest_never", "suggest_not_now", "suggest_on_repeat", "suggest_weekly", "suggest_why", "sweep_count", "tones_title", "tools_bookmarks_none", "tools_covers", "tour_open_player", "tour_play_song", "trash_title", "widget_cover_detail", "widget_transparency", "widget_transparency_detail"), kept.map { it.key }.toSet())
+        assertEquals(setOf("ai_title", "backup_lost_title", "backup_start_fresh", "book_no_lyrics", "bookmarks_title", "camp_add_song", "camp_added_by", "camp_added_by_you", "camp_away", "camp_host", "camp_leave", "camp_left", "camp_not_now", "camp_notice_knock", "camp_queue", "camp_request_ended", "camp_request_left", "camp_save_ask", "camp_start", "camp_you", "check_back", "check_no_artist", "check_title", "connect_sheet", "crashes_sentence", "dl_title", "dupes_title", "edit_photo_failed", "edit_rename_artist", "filter_count", "group_to_check", "health_sentence", "huddle_camp_started", "huddle_file_asks", "huddle_file_not_now", "huddle_file_not_sent", "huddle_file_send_again", "huddle_file_wants", "huddle_from", "huddle_invite", "huddle_join", "huddle_joined", "huddle_no_answer", "huddle_not_found", "huddle_not_now", "huddle_paste", "huddle_profile_title", "huddle_restore_row", "huddle_save", "huddle_send", "huddle_sent_album", "huddle_sent_playlist", "huddle_sent_song", "huddle_you", "import_row_detail", "index_row_state", "insights_close", "insights_open", "insights_plus", "launch_unreadable", "lib_built_for_you", "lib_done", "lib_edit_album", "lib_edit_tags", "lib_favourite_song", "lib_favourites", "lib_most_played", "lib_new_playlist", "lib_not_played", "lib_play_next", "lib_recently_added", "lib_recently_played", "lib_shuffle", "lib_tab_count", "lib_trash_changed", "lib_undo", "lib_unfavourite", "lib_unreadable_title", "lib_view_all", "lib_your_playlists", "library_tab_albums", "library_tab_artists", "library_tab_books", "library_tab_genres", "library_tab_songs", "lyrics_edit_timing", "lyrics_make_synced", "menu_more", "nav_library", "nav_playlists", "never_sentence", "open_app_info", "open_queue", "player_next", "player_no_lyrics", "player_not_on_phone", "player_pause", "player_play", "player_position", "player_previous", "player_repeat_all", "player_repeat_off", "player_repeat_one", "player_shuffle_off", "player_shuffle_on", "player_undo", "queue_name_made", "queue_title", "remove_cancel", "retry_failed", "set_adventure_detail", "set_auto_backup_detail", "set_autoplay_detail", "set_autostart", "set_crashes", "set_dl_audio_folder", "set_dl_audio_folder_sheet", "set_dl_clipboard_detail", "set_dl_copies_detail", "set_dl_language_detail", "set_dl_quality", "set_dl_quality_sheet", "set_dl_video_folder", "set_dl_video_folder_sheet", "set_health", "set_hidden_none", "set_notifications_detail", "set_offload_detail", "set_reasons_detail", "set_skips_value", "set_smart_shuffle", "set_smart_shuffle_detail", "set_theme", "set_weekly_detail", "set_weekly_notify_detail", "set_widget", "settings_battery", "settings_files", "settings_not_saved", "settings_title", "setup_battery_title", "setup_done", "setup_not_now", "stats_all_time", "stats_title", "suggest_autoplay", "suggest_keep_mood", "suggest_keep_mood_stop", "suggest_more_like", "suggest_never", "suggest_not_now", "suggest_on_repeat", "suggest_weekly", "suggest_why", "sweep_count", "tones_title", "tools_bookmarks_none", "tools_covers", "tour_open_player", "tour_play_song", "trash_title", "widget_cover_detail", "widget_transparency", "widget_transparency_detail"), kept.map { it.key }.toSet())
         val (keptPlurals, onlySharedPlurals) = sharedResources<PluralStringResource>("getAllPluralStringResources").entries.partition { resources.getIdentifier(it.key, "plurals", context.packageName) != 0 }
         assertEquals(setOf("lib_minutes", "lib_noun_songs", "lib_songs", "player_back_seconds", "player_forward_seconds", "tones_seconds", "tools_bookmarks"), keptPlurals.map { it.key }.toSet())
         // A leftover %d would show as written; a %s is filled by the screen (ob_files_hint).

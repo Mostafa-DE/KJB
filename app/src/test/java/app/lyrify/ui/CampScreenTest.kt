@@ -351,9 +351,17 @@ class CampScreenTest {
         assertEquals("a full disk is still no room", CampWait.NO_ROOM, campWaitWords(playing, emptyMap(), mapOf("file-1" to "h-lantern"), member()))
         // The heart, More and the cover's double tap offer Save for it (CampSaveAsk).
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().substringAfter("fun CampRow(").substringBefore("\n}\n")
-        assertEquals(2, Regex("reason == CampWait.SAVE_ASK").findAll(row).count())
+        // Your own Listen first copy playing in a Camp: the heart and More open Keep this song? too.
+        assertEquals(2, Regex("reason == CampWait.SAVE_ASK \\|\\| reason == CampWait.KEEP_ASK").findAll(row).count())
         val cover = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun CoverFace(").substringBefore("\n}\n")
-        assertTrue(cover.contains("ask = { saving = true }.takeIf { reason == CampWait.SAVE_ASK }"))
+        assertTrue(cover.contains("ask = { saving = true }.takeIf { reason == CampWait.SAVE_ASK || reason == CampWait.KEEP_ASK }"))
+        // A friend's Listen first copy is no song here till Keep, and asks Keep this song? in Save's place.
+        val listen = mapOf("file-1" to IncomingFile("file-1", "f-kit", lantern, file, FileStage.SAVED, saved = "/data/listen/file-1.mp3", listen = true))
+        assertNull(campOwnSong(playing, listen))
+        assertEquals(CampWait.KEEP_ASK, campWaitWords(playing, listen, emptyMap(), member()))
+        for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING)) {
+            assertEquals("still coming: nothing to keep yet", CampWait.DOWNLOAD, campWaitWords(playing, mapOf("file-1" to listen.getValue("file-1").copy(stage = stage, saved = null)), emptyMap(), member()))
+        }
     }
 
     @Test

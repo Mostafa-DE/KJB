@@ -2,4 +2,4 @@ camp/
 huddle-files.json
 received/
 
-{"sent":[],"incoming":[],"asks":[],"wants":[],"owed":[]}
+{"sent":[],"incoming":[],"asks":[],"wants":[],"owed":[],"leaving":[]}

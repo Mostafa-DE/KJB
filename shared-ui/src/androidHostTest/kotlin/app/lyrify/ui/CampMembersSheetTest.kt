@@ -12,9 +12,11 @@ import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.camp_getting_song
 import app.lyrify.sharedui.camp_host
 import app.lyrify.sharedui.camp_listening
+import app.lyrify.sharedui.camp_member_old_social
 import app.lyrify.sharedui.camp_you
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,5 +41,20 @@ class CampMembersSheetTest {
             compose.onNode(hasText("Wren") and hasText(words)).assertExists("getting $value")
             compose.onNode(hasText("Kit") and hasText("$host · $listening")).assertExists("getting $value")
         }
+    }
+
+    @Test
+    fun theHostsListSaysAMemberOnAKjbBefore45NeedsAnUpdateForHeartsAndPhrases() {
+        val people = listOf(
+            CampFace("Wren", "s-wren", you = true, host = true, away = false),
+            CampFace("Auk", "f-auk", you = false, host = false, away = false, oldSocial = true),
+            CampFace("Kit", "f-kit", you = false, host = false, away = false),
+        )
+        compose.setContent { CompositionLocalProvider(LocalToasts provides ToastState()) { CampMembersSheet(people, getting = false, onDismiss = {}) } }
+        val (listening, update) = runBlocking { listOf(Res.string.camp_listening, Res.string.camp_member_old_social).map { getString(it) } }
+        // Their KJB shows every other reaction.
+        assertEquals("Needs a KJB update for hearts and phrases", update)
+        compose.onNode(hasText("Auk") and hasText("$listening · $update")).assertExists()
+        compose.onNode(hasText("Kit") and hasText(listening)).assertExists()
     }
 }

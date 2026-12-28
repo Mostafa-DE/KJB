@@ -36,10 +36,11 @@ in an app store.
   amounts) and Large (4 by 3, with the current queue: tap a song to play it). A tap anywhere opens KJB. Their theme
   (light, dark, as your phone, or from the cover), transparency, cover and buttons are in Settings > Display > Widget,
   or the widget's Reconfigure on the home screen.
-- Suggestions from your own plays (Settings > Suggestions): Autoplay goes on with songs like your queue when it ends,
-  Smart shuffle (the Shuffle button's third step) mixes suggestions in, For you has 20 songs a day, and More like this
-  starts from any song, album or artist. Each one says why; Not now and Never suggest this keep a song out. KJB also
-  learns slowly, in the background, which artists are like the ones you play (see "What leaves your phone").
+- Suggestions from your own plays (Settings > Suggestions): when your queue ends, Autoplay goes on with songs like the
+  last ones you stayed with, Smart shuffle (the Shuffle button's third step) mixes suggestions in, For you has 20
+  songs a day, and More like this starts from any song, album or artist. Each one says why when one thing stood out;
+  Not now and Never suggest this keep a song out. A song you skip rests for a while instead of being liked less. KJB
+  also learns slowly, in the background, which artists are like the ones you play (see "What leaves your phone").
 - Keep this mood (the player's menu, or a song's): the queue goes on with songs of the same mood, learning from what
   you keep and skip. KJB listens to each song once, on your phone, while it charges and you are not using it, to know
   how songs sound (Settings > Suggestions shows how far it is, with a Pause switch). Its sound models download once,
@@ -87,9 +88,9 @@ in an app store.
   look like two spellings of one. Every edit is listed in History with Undo.
 - Duplicates: finds songs stored twice. You pick which copies go to your phone's trash.
 - Tones: makes a ringtone, alarm or notification sound from part of a song.
-- Playlists to and from `.m3u` files, and backup and restore of everything KJB keeps: playlists, queues, favourites,
-  plays, bookmarks, equalizer profiles, lyrics choices, settings, the Downloads list and Huddle (your friends and your
-  history with them; a backup passphrase, in Huddle's menu, locks them).
+- Playlists to and from `.m3u` files, and backup and restore of everything KJB keeps except past Camps and Undo
+  history: playlists, queues, favourites, plays, bookmarks, equalizer profiles, lyrics choices, settings, the Downloads
+  list and Huddle (your friends and your history with them; a backup passphrase, in Huddle's menu, locks them).
 - Import from other apps (Settings > Backup > Import from app): m3u, m3u8, pls and XSPF playlists, playlists other
   apps saved on your phone, Musicolet backups (playlists, favourites, play counts and queues), and Samsung Music
   playlists and favourites. It only adds to what you have, and one Undo takes it back.
@@ -162,8 +163,9 @@ gets covers from the Cover Art Archive and archive.org.
   them.
 - KJB uses Google's Firebase to wake your phone when a friend sends you something. Google sees that a wake-up came,
   never from whom, or what your friend sent. On Android the wake-up is empty, and KJB then fetches what came from its
-  own server, locked. On iPhone Apple's push service delivers it, it always says the same, and KJB fetches what came
-  once you open it. Without Google Play services there are no wake-ups; KJB gets what came when you open it.
+  own server, locked. On iPhone Apple's push service delivers it, it always says the same, and your phone then
+  fetches what came itself, so the notification can say who sent what. Without Google Play services there are no
+  wake-ups; KJB gets what came when you open it.
 - Your friends' KJB knows your phone's Firebase address, locked, and gets a new one when a friend leaves. The server
   passes it to Google to wake your phone and never stores it; it keeps only a fingerprint of it in memory until it next
   restarts, to count wake-ups. To give your phone that address, Google is told which version of KJB you have and, on
@@ -189,7 +191,9 @@ gets covers from the Cover Art Archive and archive.org.
 - No account, no ads, no analytics. ONNX Runtime's telemetry is switched off.
 - Backups hold no songs, no `.lrc` files, no Bluetooth addresses and no sound analysis (after a restore it runs again,
   once, while the phone charges). Without a backup passphrase they hold your Huddle friends and their keys as they
-  are, so anyone with the file can read them.
+  are, so anyone with the file can read them. A passphrase locks your friends, their keys and
+  your history with them. Everything else in a backup, such as the names of your songs, your playlists, plays and
+  settings, isn't locked. Past Camps aren't in backups.
 - The app's log (logcat) holds counts, status codes and error types only: never titles, artists, paths, web addresses
   or lyrics. See "Logs".
 
@@ -219,14 +223,14 @@ over.
 
 ## Install
 
-1. On your phone, download `KJB-4.6.0.apk` (about 25 MB) from the
+1. On your phone, download `KJB-4.7.1.apk` (about 25 MB) from the
    [release page](https://github.com/Mostafa-DE/KJB/releases/latest).
 2. Open it. If asked, allow your browser or file manager to install apps.
 3. Open KJB and allow All files access. "See what's playing" and "Keep running" are optional.
 4. If a switch is greyed out ("Restricted setting"), your phone blocks it for apps from outside an app store: in KJB tap
    **Greyed out?**, open App info, tap the three dots at the top right, then **Allow restricted settings**, and try again.
 
-With adb instead: `adb install -r KJB-4.6.0.apk`.
+With adb instead: `adb install -r KJB-4.7.1.apk`.
 
 ## Add-ons
 

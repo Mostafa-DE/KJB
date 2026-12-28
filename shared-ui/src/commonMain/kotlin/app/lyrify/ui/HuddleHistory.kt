@@ -176,7 +176,7 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
                 EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_gone_title), text = stringResource(Res.string.huddle_gone))
             }
         } else {
-            IndexedList(rememberListIndex(cards.orEmpty()) { IndexKey.Added(it.at) }, list, padding) {
+            IndexedList(rememberListIndex(cards.orEmpty(), rowKey = { it.id }) { IndexKey.Added(it.at) }, list, padding) {
                 LazyColumn(
                     state = list,
                     modifier = Modifier.fillMaxSize(),
@@ -283,7 +283,7 @@ private fun CardsPage(onBack: () -> Unit) {
         // is of these same rows.
         val shown = cards.orEmpty().filter { it.friend in names }
         LaunchedEffect(shown.isNotEmpty()) { if (shown.isNotEmpty()) sent.seen = true }
-        IndexedList(rememberListIndex(shown) { IndexKey.Added(it.at) }, list, padding, after = if (pages.failed && shown.isNotEmpty()) 1 else 0) {
+        IndexedList(rememberListIndex(shown, rowKey = { it.id }) { IndexKey.Added(it.at) }, list, padding, after = if (pages.failed && shown.isNotEmpty()) 1 else 0) {
             LazyColumn(
                 state = list,
                 modifier = Modifier.fillMaxSize(),
@@ -382,7 +382,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
         } else {
             // A day's heading over its first play, as playDays groups them.
             val rows = plays.orEmpty()
-            IndexedList(rememberListIndex(rows, zone, headed = { it == 0 || dayOf(rows[it].at, zone).date != dayOf(rows[it - 1].at, zone).date }) { IndexKey.Added(it.at) }, list, padding) {
+            IndexedList(rememberListIndex(rows, zone, headed = { it == 0 || dayOf(rows[it].at, zone).date != dayOf(rows[it - 1].at, zone).date }, rowKey = { Triple(it.at, it.song, it.favourite) }) { IndexKey.Added(it.at) }, list, padding) {
                 LazyColumn(
                     state = list,
                     modifier = Modifier.fillMaxSize(),

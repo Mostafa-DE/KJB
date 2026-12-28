@@ -76,19 +76,10 @@ class TasteTest {
     }
 
     @Test
-    fun `an early skip is a minus, half that under Shuffle, and a late skip is about zero`() {
-        assertEquals(-1.0, playValue(play(copper, now, how = PlayEnd.NEXT, leftAtMs = 10_000), copper.durationMs), 1e-9)
-        assertEquals(-0.5, playValue(play(copper, now, how = PlayEnd.NEXT, leftAtMs = 10_000, shuffled = true), copper.durationMs), 1e-9)
-        assertEquals(0.0, playValue(play(copper, now, how = PlayEnd.NEXT, leftAtMs = 150_000), copper.durationMs), 1e-9)
-        // Between the early skip's end (30 s, 15%) and half the song: from half an early skip down to nothing.
-        assertEquals(-0.5 * (0.5 - 0.4) / (0.5 - 0.15), playValue(play(copper, now, how = PlayEnd.NEXT, leftAtMs = 80_000), copper.durationMs), 1e-9)
-    }
-
-    @Test
-    fun `a jump away is half a skip, and Previous or a stop is none`() {
-        assertEquals(-0.5, playValue(play(copper, now, how = PlayEnd.JUMP, leftAtMs = 5_000), copper.durationMs), 1e-9)
-        assertEquals(0.0, playValue(play(copper, now, how = PlayEnd.BACK, leftAtMs = 5_000), copper.durationMs), 1e-9)
-        assertEquals(0.0, playValue(play(copper, now, how = PlayEnd.STOPPED, leftAtMs = 5_000), copper.durationMs), 1e-9)
+    fun `a song left before its last part says nothing of how it is liked, wherever and however it was left`() {
+        for (how in PlayEnd.entries - PlayEnd.FINISHED) for (leftAtMs in listOf(5_000L, 29_999L, 80_000L, 150_000L)) {
+            assertEquals("$how at $leftAtMs", 0.0, playValue(play(copper, now, how = how, leftAtMs = leftAtMs), copper.durationMs), 0.0)
+        }
     }
 
     @Test
@@ -176,11 +167,12 @@ class TasteTest {
     }
 
     @Test
-    fun `one song skipped a lot pulls its artist down only a little`() {
+    fun `a song skipped a lot leaves its artist as it was`() {
         val skips = List(10) { play(ember, daysAgo(1.0 + it), how = PlayEnd.NEXT, leftAtMs = 3_000) }
-        val taste = Taste.of(skips + play(copper, daysAgo(1.0)), library, emptyMap(), now, amman)
-        assertTrue(taste.score(ember.path) < -1.0)
-        assertTrue(taste.artist("Kestrel") > 0)
+        val heard = listOf(play(copper, daysAgo(12.0)), play(paper, daysAgo(11.0)))
+        val taste = Taste.of(heard + skips.reversed(), library, emptyMap(), now, amman)
+        assertEquals(0.0, taste.score(ember.path), 0.0)
+        assertEquals(Taste.of(heard, library, emptyMap(), now, amman).likedArtists, taste.likedArtists)
     }
 
     // The next-song table

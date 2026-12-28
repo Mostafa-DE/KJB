@@ -25,6 +25,18 @@
     <!-- A friend's song file whose song this phone has in another version (u6): Get it downloads theirs, No thanks lets it go. -->
     <string name="huddle_file_other_copy">You have a copy of this song. Get theirs too?</string>
     <string name="huddle_file_expired">This song expired</string>
+    <!-- A friend's song on Listen first: plays from its card, gone in so many days unless kept. -->
+    <plurals name="huddle_listen_left">
+        <item quantity="one">Goes away in %1$s day</item>
+        <item quantity="other">Goes away in %1$s days</item>
+    </plurals>
+    <string name="huddle_listen_stays">Not in your library yet</string>
+    <string name="huddle_listen_gone">Gone after 7 days</string>
+    <string name="huddle_listen_note">Songs you listen to first go after 7 days. Tap Keep and it stays.</string>
+    <string name="huddle_keep_ask">Keep this song?</string>
+    <string name="huddle_keep_ask_text">It stays in your library.</string>
+    <!-- Read by TalkBack only, for the mark on a song a friend sent that you have not played yet. -->
+    <string name="huddle_not_played">Not played yet</string>
     <string name="huddle_file_failed">Couldn't receive this song</string>
     <string name="huddle_file_no_room">No room on your phone for this song</string>
     <string name="huddle_no_answer">Couldn't reach Huddle. Check your connection and try again.</string>
@@ -42,7 +54,7 @@
     <string name="huddle_get_no_room">No room for this song. Try again</string>
     <string name="huddle_file_ask_again">Ask %1$s to send it again</string>
     <string name="huddle_file_asked">Asked %1$s to send it again</string>
-    <!-- Download songs friends send me off (fx13): the file waits on the server till it expires, 3 days from its send. -->
+    <!-- Songs friends send me on Ask before downloading (fx13): the file waits on the server till it expires, 3 days from its send. -->
     <plurals name="huddle_file_held">
         <item quantity="one">Available to download for %1$s day</item>
         <item quantity="other">Available to download for %1$s days</item>
@@ -301,7 +313,6 @@
     <string name="camp_added_by_you">added by you</string>
     <!-- The heart after who added a song: it is one of their favourites (TalkBack). -->
     <string name="camp_in_favourites">In %1$s's Favourites</string>
-    <string name="camp_in_your_favourites">In your Favourites</string>
     <string name="camp_play_row">Play %1$s now</string>
     <string name="camp_take_out">Take %1$s out</string>
     <!-- A member's Next while only the host controls. -->
@@ -413,6 +424,10 @@
     <string name="camp_host_newer">%1$s needs KJB 4.4 to Camp with you</string>
     <!-- ss1: on a 4.4 phone, the button of a Camp whose host is on a KJB before 4.4: the host is the one who needs it. -->
     <string name="camp_host_old">Host needs KJB 4.4</string>
+    <!-- 4.5: a KJB before reads none of a Camp's hearts and phrases. On the host's list of who is in it, after a member's state. -->
+    <string name="camp_member_old_social">Needs a KJB update for hearts and phrases</string>
+    <!-- 4.5: in a member's reaction picker, where the hearts and phrases would be, when the host's KJB is before 4.5. -->
+    <string name="camp_host_old_social">%1$s needs a KJB update for hearts and phrases</string>
     <!-- cj1: the host invites more friends while the Camp runs, from Who's in the Camp. -->
     <string name="camp_not_let_in">%1$s didn't let you in this time</string>
     <string name="camp_not_open">%1$s's Camp isn't open any more.</string>
@@ -533,6 +548,13 @@
     <string name="camp_dedication_note">%1$s: %2$s</string>
     <string name="camp_thanks">❤️ Thanks</string>
     <string name="camp_thanked">%1$s: ❤️ Thanks</string>
+    <!-- Who moved the song for everyone: "Auk skipped the track ⏭", "Auk cued up Paper Lantern 🎸", "Auk jumped to 1:23". -->
+    <string name="camp_moved_next">%1$s skipped the track ⏭</string>
+    <string name="camp_moved_previous">%1$s spun it back a track ⏮</string>
+    <string name="camp_moved_pick">%1$s cued up %2$s 🎸</string>
+    <string name="camp_moved_seek">%1$s jumped to %2$s</string>
+    <string name="camp_moved_top">%1$s ran it back from the top 🔁</string>
+    <string name="camp_moved_called">%1$s called the skip ⏭</string>
     <!-- Song requests (4.5, social): a member the host doesn't let add suggests one song. "Sent to Kit. Fingers crossed 🤘". -->
     <string name="camp_suggest_song">Suggest a song</string>
     <string name="camp_suggest_yes">%1$s added your song 🤘</string>
@@ -675,7 +697,7 @@
     <string name="huddle_backup_off">Off. Anyone with your backup file can read your friends and keys</string>
     <string name="huddle_backup_on">On. Backups lock your friends and keys</string>
     <string name="huddle_passphrase_title">Backup passphrase</string>
-    <string name="huddle_passphrase_text">Locks your friends and their keys in your backups. Without one, anyone with the backup file can read them. You need it to bring them back on a new phone. KJB can't show it to you again.</string>
+    <string name="huddle_passphrase_text">Locks your friends and their keys in your backups. Without one, anyone with the backup file can read them. Your songs, playlists, plays, searches and settings are never locked. You need the passphrase to bring your friends back on a new phone. KJB can't show it to you again.</string>
     <string name="huddle_passphrase_field">Passphrase</string>
     <string name="huddle_passphrase_again">Passphrase again</string>
     <string name="huddle_passphrase_short">At least 8 characters</string>
@@ -693,9 +715,9 @@
     <string name="huddle_privacy_tells">When a friend asks for a song you don't have, or one KJB can't send, your phone tells them by itself that they can't get it from you. It also tells a friend who sends you a song file whether you already have the song. KJB's storage, where song files wait, sees a file's size, your phone's internet address and which version of KJB you have, never the song.</string>
     <string name="huddle_privacy_plays">Share what I play is on for each friend from the moment they join. They see each song you play, with a small picture of its cover, whether it is one of your favourites, where you are in it, when you started playing and when you last paused or stopped. You can stop sharing with any of them, or listen privately, any time.</string>
     <string name="huddle_privacy_server">Huddle's server keeps no names, accounts or phone numbers. It sees that two phones exchange messages, when, and each one's kind and size, never what is in it. While you're connected it sees your phone's internet address and which version of KJB you have. It saves neither, but keeps the address in its memory until it next restarts, to stop too many requests. The company that runs its computers may keep both in a log for a while. The server deletes most messages once they are delivered, and every one within 30 days.</string>
-    <!-- One of these two: KJB is woken and fetches by itself, or the phone shows the wake-up and KJB fetches once it is open. -->
+    <!-- One of these two: KJB is woken and fetches by itself, or its notification extension does. -->
     <string name="huddle_privacy_wake">KJB uses Google's Firebase to wake your phone when a friend sends you something. Google delivers an empty wake-up. It sees that one came, never from whom, or what your friend sent. KJB then fetches that from its own server, sealed. To give your phone its Firebase address, Google is told its brand, model and system version, what kind of device it is, which version of KJB you have and which app installed it. Like any server your phone talks to, Google also sees its internet address.</string>
-    <string name="huddle_privacy_wake_iphone">KJB uses Google's Firebase and Apple's push service to tell your phone when a friend sends you something. They deliver a wake-up that always says the same. They see that one came, never from whom, or what your friend sent. KJB fetches that from its own server, sealed, once you open it. To give your phone its Firebase address, Google is told its model, system version, language and time zone, which version of KJB you have, whether it came from the App Store, and the address Apple gives your phone for wake-ups. Like any server your phone talks to, Google also sees its internet address. Apple sees it too: your phone stays connected to Apple for every app's notifications.</string>
+    <string name="huddle_privacy_wake_iphone">KJB uses Google's Firebase and Apple's push service to tell your phone when a friend sends you something. They deliver a wake-up that always says the same. They see that one came, never from whom, or what your friend sent. Your phone then fetches that from KJB's own server, sealed, and opens it itself, so the notification can say who sent what. To give your phone its Firebase address, Google is told its model, system version, language and time zone, which version of KJB you have, whether it came from the App Store, and the address Apple gives your phone for wake-ups. Like any server your phone talks to, Google also sees its internet address. Apple sees it too: your phone stays connected to Apple for every app's notifications. If you delete KJB, your friends' names and keys for this stay in your phone's keychain until you install and open KJB again.</string>
     <string name="huddle_privacy_address">Your friends' KJB knows your phone's Firebase address, sealed. Huddle's server passes it to Google to wake your phone, and never stores it. It keeps only a fingerprint of it in memory until it next restarts, to count wake-ups.</string>
     <!-- These five only where there are Camps; the fourth names "Send songs friends don't have" as the Camp's settings do. -->
     <string name="huddle_privacy_camp">In a Camp, what you do goes sealed to its host. The host's phone tells everyone in it, also people who aren't your friends: your name and random number, whether you are there, away, getting the song or grabbing a drink, whether the host lets you control the music, and whether your KJB can take friend requests from people in it.</string>
@@ -781,14 +803,20 @@
     <string name="huddle_select_cards">Select cards</string>
     <string name="set_huddle">Huddle</string>
     <string name="set_huddle_wifi">Download received songs on Wi-Fi only</string>
-    <string name="set_huddle_download">Download songs friends send me</string>
+    <!-- Settings > Huddle: what happens to a song file a friend sends. -->
+    <string name="set_huddle_received">Songs friends send me</string>
+    <string name="set_huddle_received_sheet">When a friend sends you a song</string>
+    <string name="set_huddle_listen_first">Listen first</string>
+    <string name="set_huddle_listen_first_text">Play it from the card, then tap Keep to add it to your library. It goes after 7 days if you don't</string>
+    <string name="set_huddle_always_keep">Always keep</string>
+    <string name="set_huddle_always_keep_text">Songs friends send go straight to your library</string>
+    <string name="set_huddle_ask_download">Ask before downloading</string>
+    <string name="set_huddle_ask_download_text">Songs friends send wait 3 days for you to download them</string>
     <string name="set_huddle_ask">Song requests from friends</string>
     <string name="set_huddle_open_camps">Friends' open Camps</string>
     <string name="set_huddle_ask_sheet">When a friend asks for your copy of a song</string>
     <string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi. A Camp plays on any network</string>
     <string name="set_huddle_wifi_off">Songs friends send come on any network</string>
-    <string name="set_huddle_download_on">Songs friends send come to your phone at once</string>
-    <string name="set_huddle_download_off">Songs friends send wait 3 days for you to download them</string>
     <string name="set_huddle_open_camps_on">A notification when a friend opens a Camp</string>
     <string name="set_huddle_open_camps_off">They show in KJB only</string>
     <string name="set_huddle_ask_me">Ask me</string>
@@ -797,7 +825,7 @@
     <string name="set_huddle_ask_on_iphone">You choose Send or Not now on the Huddle page</string>
     <string name="set_huddle_ask_off">Songs friends ask for go from your phone at once</string>
     <string name="huddle_tool_none">Send songs to friends</string>
-    <!-- The iPhone's notifications while KJB is not in front, the second Android's too; the first as Huddle's server writes it (huddle-server/src/lib/push.ts). -->
-    <string name="huddle_notice_sent">Your friends sent something. Open KJB to see it.</string>
+    <!-- The iPhone's notifications while KJB is not in front, as Android's; "Auk started a Camp. Join?". -->
+    <string name="huddle_camp_started">%1$s started a Camp. Join?</string>
     <string name="camp_notice_knock">A friend asks to join your Camp. Open KJB to answer.</string>
 </resources>

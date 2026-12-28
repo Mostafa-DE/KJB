@@ -464,15 +464,59 @@ class BookStartTest {
     }
 
     @Test
-    fun `the place an Opened file queue goes on at is written into books json, and music writes nothing`() {
+    fun `a books json stamp after now gives the place further on, from a far-future stamp or a clock set back a little`() {
+        // Listened to as an opened file at 250, and books.json stamped just after now (it is 300) or far ahead.
+        for (stamp in listOf(350L, 4_102_444_800_000L)) {
+            for ((booksPlace, goesOn) in listOf(500_000L to 600_000L, 700_000L to 700_000L)) {
+                val ahead = state.withPlace(oneFile, BookPlace(0, booksPlace), now = stamp)
+                val left = openedLeft(listOf(orchard.ref), 0, 600_000, at = 250)
+                assertEquals("stamp $stamp, books.json at $booksPlace", goesOn, left.goesOnAsBook(ahead, noCopy).current!!.positionMs)
+            }
+        }
+        // The part first, then the time in it.
+        val ahead = state.withPlace(folderBook, BookPlace(1, 90_000), now = 350)
+        val further = openedLeft(listOf(parts[2].ref), 0, 30_000, at = 250).goesOnAsBook(ahead, noCopy).current!!
+        assertEquals(2 to 30_000L, further.index to further.positionMs)
+        // A stamp of now is no stamp after it.
+        assertEquals(500_000L, openedLeft(listOf(orchard.ref), 0, 600_000, at = 250).goesOnAsBook(state.withPlace(oneFile, BookPlace(0, 500_000), now = 300), noCopy).current!!.positionMs)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `an Opened file queue started again goes on at the place further on when books json is stamped after now`() = runTest {
+        for ((booksPlace, goesOn) in listOf(500_000L to 600_000L, 700_000L to 700_000L)) {
+            val ahead = state.withPlace(oneFile, BookPlace(0, booksPlace), now = 1_000)
+            val core = PlayerCore(Stored(openedLeft(listOf(orchard.ref), 0, 600_000, at = 900)), backgroundScope, wall = { 950 })
+            val books = BookStore(object : BookStorage {
+                override suspend fun load(): BookState = ahead
+
+                override suspend fun save(state: BookState): Boolean = true
+            }, backgroundScope)
+            runCurrent()
+            core.openedIntoBook(library, books, { null }) { true }
+            assertEquals(goesOn, core.book.value.current!!.positionMs)
+            assertEquals(BookPlace(0, goesOn), books.state.value.placeOf(oneFile))
+        }
+    }
+
+    @Test
+    fun `the place an Opened file queue goes on at is written into books json, and music writes nothing`() = runTest {
         val converted = openedLeft(listOf(orchard.ref), 0, 600_000, at = 100).goesOnAsBook(state, noCopy)
-        val kept = state.keptFor(converted, library, now = 300)
+        val books = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = state
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        runCurrent()
+        books.keepFor(musicPlaying, library, now = 300, listenedTo = true)
+        books.keepFor(converted, null, now = 300, listenedTo = true)
+        assertEquals(state, books.state.value)
+        books.keepFor(converted, library, now = 300, listenedTo = true)
+        val kept = books.state.value
         assertEquals(BookPlace(0, 600_000), kept.placeOf(oneFile))
         assertEquals(300L, kept.entryOf(oneFile)?.lastPlayedAt)
         // The folder book's other place is left as it was.
         assertEquals(state.placeOf(folderBook), kept.placeOf(folderBook))
-        assertSame(state, state.keptFor(musicPlaying, library, now = 300))
-        assertSame(state, state.keptFor(converted, null, now = 300))
         // Resume on the queues pages writes it too.
         val connection = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText()
         assertTrue(connection.contains("if (core.resumeIntoBook(queueId, library(), bookStore) { path -> library()?.let { copyOf(path, it) } }) play()"))

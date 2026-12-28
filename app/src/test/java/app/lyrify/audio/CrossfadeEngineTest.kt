@@ -27,6 +27,7 @@ import app.lyrify.player.SleepTimer
 import app.lyrify.player.SongState
 import app.lyrify.player.SongStateStorage
 import app.lyrify.player.Speed
+import app.lyrify.player.edits
 import app.lyrify.player.repeatWhilePlaying
 import app.lyrify.player.sessionView
 import app.lyrify.player.sleepAfter
@@ -698,6 +699,32 @@ class CrossfadeEngineTest {
         assertEquals(listOf(rig.uids[0], rig.uids[3], rig.uids[5], rig.uids[1], rig.uids[4]), rig.engine.loaded)
         rig.run(3_000)
         assertEquals(rig.start(3, natural = true), rig.heard.starts.last())
+    }
+
+    /** Suggestions picked again as two songs fade into each other: other songs to come, and the fade goes on as it was. */
+    @Test
+    fun `the songs to come changed in a fade leave both songs of it as they play, and the new next song waits after it`() = runTest {
+        val rig = FadeRig(this, crossfadeSeconds = 6, songs = tones(6))
+        rig.engine.apply(Edit.Remove(4, 2))
+        rig.runToLeft(4_000)
+        val (out, coming) = rig.two(rig.live)
+        val gains = out.volume to coming.volume
+        val told = out.calls.size
+        val to = listOf(0, 1, 4, 5).map { Projected(rig.uids[it], rig.songOf(rig.uids[it])) }
+        rig.engine.applyAll(edits(rig.engine.loaded, to)!!)
+        rig.run(0)
+        assertEquals(gains, out.volume to coming.volume)
+        assertTrue(out.isPlaying && coming.isPlaying)
+        assertEquals("nothing asked of the song going out", emptyList<String>(), out.calls.drop(told))
+        assertEquals(listOf(rig.uids[1], rig.uids[4], rig.uids[5]), coming.loaded)
+        rig.run(1_000)
+        assertEquals(0.7071f, coming.volume, 0.02f)
+        assertEquals(1f, squares(out, coming), 0.02f)
+        rig.run(3_100)
+        assertTrue(out.released)
+        assertEquals(1f, coming.volume, 0f)
+        assertEquals(listOf(rig.start(0), rig.start(1, natural = true)), rig.heard.starts)
+        assertEquals(listOf(rig.uids[4], rig.uids[5]), rig.made(2).loaded)
     }
 
     /** CR2: a change that leaves the songs as they are (a queue renamed) is nothing to the players; the song waiting stays. */

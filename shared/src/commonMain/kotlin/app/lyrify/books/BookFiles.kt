@@ -105,6 +105,7 @@ object BooksJson {
             put(FINISHED_KEY, JsonPrimitive(entry.finished))
             entry.chapters?.let { chapters -> put(CHAPTERS_KEY, JsonArray(chapters.map(::chapter))) }
             entry.chaptersStamp?.let { put(CHAPTERS_STAMP_KEY, JsonPrimitive(it)) }
+            entry.chaptersLeftOut.takeIf { it > 0 }?.let { put(CHAPTERS_LEFT_OUT_KEY, JsonPrimitive(it)) }
         },
     )
 
@@ -126,6 +127,7 @@ object BooksJson {
             finished = stored[FINISHED_KEY]?.number()?.booleanOrNull ?: false,
             chapters = chapters?.let(BookState::capped),
             chaptersStamp = stored[CHAPTERS_STAMP_KEY]?.text(),
+            chaptersLeftOut = BookState.cappedLeftOut(stored[CHAPTERS_LEFT_OUT_KEY]?.number()?.intOrNull ?: 0),
         )
     }
 
@@ -184,6 +186,7 @@ object BooksJson {
     private const val FINISHED_KEY: String = "finished"
     private const val CHAPTERS_KEY: String = "chapters"
     private const val CHAPTERS_STAMP_KEY: String = "chaptersStamp"
+    private const val CHAPTERS_LEFT_OUT_KEY: String = "chaptersLeftOut"
     private const val START_KEY: String = "startMs"
     private const val END_KEY: String = "endMs"
 }

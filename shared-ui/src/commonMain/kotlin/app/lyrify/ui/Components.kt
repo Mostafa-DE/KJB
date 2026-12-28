@@ -6,6 +6,7 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
@@ -15,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -45,6 +47,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
@@ -93,6 +96,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -105,6 +109,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.CancellationException
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -128,9 +133,11 @@ import androidx.lifecycle.withResumed
 import app.lyrify.data.LyricsStatus
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 // The sung line
 
@@ -326,17 +333,18 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
 }
 
 /**
- * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content], the
- * toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
- * ModalBottomSheet's, but for a drag down on the content, on the iPhone on the strip around the handle too
- * ([dragDownCloses]); not [dismissible], none of them puts it away (a newer KJB's update sheet, a sheet at work), only
- * its buttons do; nor does any of them before its window has been in sight once. Out of sight for a second and still
- * asked for, it comes back. [padding] is the content's side margin; [scroll] where the content starts (the run log: its
- * end). Content that is a lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that
- * flow's current step, in the flow's own window; with no [window], only its card's content, where it is put (the Camp
- * queue in a page or the Queue panel). With no [toasts], its messages go to the page's slot. The content ends with [room]
- * for a message ([toastRoom]), always there, so the last row's buttons never lie under its Undo; a [list] ends with
- * [SHEET_END] only and keeps the rest as its own end padding, and a sheet with nothing to tap in its content needs none.
+ * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
+ * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
+ * ModalBottomSheet's, but for Back ([SheetWindowBack]) and a drag down on the content, a message, the footer or
+ * the strip around the handle ([dragDownCloses]); not [dismissible], none of them puts it away (a newer KJB's update
+ * sheet, a sheet at work), only its buttons do; nor does any of them before its window has been in sight once. Out of
+ * sight for a second and still asked for, it comes back. [padding] is the content's side margin; [scroll] where the
+ * content starts (the run log: its end). Content that is a lazy [list] scrolls itself, in the room the card has. Inside
+ * a [SheetFlow] it is only that flow's current step, in the flow's own window; with no [window], only its card's
+ * content, where it is put (the Camp queue in a page or the Queue panel). With no [toasts], its messages go to the
+ * page's slot. The content ends with [room] for a message ([toastRoom]), always there, so the last row's buttons never
+ * lie under its Undo; a [list] ends with [SHEET_END] only and keeps the rest as its own end padding, and a sheet with
+ * nothing to tap in its content needs none.
  */
 @Composable
 fun LyrifySheet(
@@ -428,13 +436,19 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
             } while (!seen)
         }
     }
+    // The slide away that Back began last.
+    val backs = remember { Kept<Job?>(null) }
+    // How far a back swipe has shrunk it. With reduced motion it doesn't follow the finger, as no page does.
+    val swiped = remember { Animatable(0f) }
+    val reduced = LocalReducedMotion.current
+    fun putAway() {
+        // Back before it has been in sight comes here too: Material still counts the sheet as hidden.
+        if (away || !shown) return
+        away = true
+        if (canHide) dismiss()
+    }
     ModalBottomSheet(
-        onDismissRequest = request@{
-            // The iPhone's Back without a swipe (Escape, VoiceOver's scrub) comes here whatever the state above says.
-            if (away || !shown) return@request
-            away = true
-            if (canHide) dismiss()
-        },
+        onDismissRequest = ::putAway,
         sheetState = state,
         shape = RectangleShape,
         containerColor = Color.Transparent,
@@ -443,11 +457,26 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         scrimColor = chrome.scrim,
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0) },
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible, shouldDismissOnClickOutside = dismissible),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false, shouldDismissOnClickOutside = dismissible),
     ) {
         SheetWindowExit()
+        SheetWindowBack(enabled = dismissible) { swipe ->
+            try {
+                swipe.collect { if (!reduced) swiped.snapTo(it.progress) }
+            } catch (e: CancellationException) {
+                // Not in the swipe's own job, which is over: nothing would move there.
+                scope.launch { swiped.animateTo(0f) }
+                throw e
+            }
+            scope.launch { state.hide() }.also { backs.value = it }.invokeOnCompletion {
+                if (!state.isVisible) putAway()
+                scope.launch { swiped.animateTo(0f) }
+            }
+        }
+        val tremble = with(LocalDensity.current) { FINGER_TREMBLE.toPx() }
         Column(
             Modifier
+                .nestedScroll(remember(state, tremble) { RestedPull(state, tremble, backs) })
                 .onGloballyPositioned {
                     inSight = it.positionInRoot().y < it.findRootCoordinates().size.height
                     if (inSight) shown = true
@@ -457,6 +486,11 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                     val max = if (constraints.hasBoundedHeight) (constraints.maxHeight - gap).coerceAtLeast(constraints.minHeight) else constraints.maxHeight
                     val placeable = measurable.measure(constraints.copy(maxHeight = max))
                     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
+                .graphicsLayer {
+                    scaleX = backScale(swiped.value)
+                    scaleY = scaleX
+                    transformOrigin = TransformOrigin(0.5f, 1f)
                 }
                 .fillMaxWidth()
                 .padding(horizontal = SHEET_GAP)
@@ -470,7 +504,8 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
             Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
-                    .then(if (dragsReadTheScreen) Modifier else Modifier.fillMaxWidth().dragStrip())
+                    .fillMaxWidth()
+                    .dragStrip()
                     .padding(vertical = 9.dp)
                     .size(36.dp, 4.dp)
                     .then(if (dismissible) Modifier.testTag(SHEET_HANDLE_TAG).background(colors.outline.copy(alpha = 0.5f), CircleShape) else Modifier),
@@ -483,14 +518,16 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
 /**
  * A sheet's scrolling content with its [room] for a message, its toast slot ([toasts]) and its pinned footer. A drag down
  * from anywhere on them closes the sheet once the content is scrolled to its top ([dragDownCloses]), not only from the
- * strip above (phone test 2026-11-11). A sheet with its own [list] ends as one without room, and has to keep the rest of
- * the room itself, as that list's end padding ([toastRoom] less [SHEET_END]).
+ * strip above (phone test 2026-11-11); from a message and the footer, which don't scroll, wherever the content stands.
+ * A sheet with its own [list] ends as one without room, and has to keep the rest of the room itself, as that list's end
+ * padding ([toastRoom] less [SHEET_END]).
  */
 @Composable
 private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, toasts: Boolean, room: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val sheet = remember { NestedScrollDispatcher() }
     val kept = remember { mutableSetOf<PointerId>() }
-    Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept) { list?.canScrollBackward?.not() ?: (scroll.value == 0) }) {
+    val own = remember { mutableSetOf<PointerId>() }
+    Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept, own) { list?.canScrollBackward?.not() ?: (scroll.value == 0) }) {
         Column(
             Modifier
                 .weight(1f, fill = false)
@@ -498,9 +535,10 @@ private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?,
                 .padding(start = padding, end = padding, top = 2.dp, bottom = if (room && list == null) toastRoom() else SHEET_END),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) { CompositionLocalProvider(LocalSheetFingers provides kept) { content() } }
-        if (toasts) ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = SHEET_TOAST_GAP))
+        // These only mark the finger: both can leave under it, and the drag above stays to its end.
+        if (toasts) ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = SHEET_TOAST_GAP), pill = Modifier.marksFingers(own))
         if (footer != null) {
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = footer)
+            Column(Modifier.fillMaxWidth().marksFingers(own).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = footer)
         }
     }
 }
@@ -510,22 +548,26 @@ private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?,
  * ([atTop]): taken before anything in the content can claim it ([sheetDrag]), it is handed to the sheet as a scrolling
  * list hands its overscroll ([sheet] dispatches it to the sheet's own nested scroll), so the sheet follows the finger,
  * and the fling at the lift settles it back or closes it. Taps, and drags up or sideways, stay the content's, and so does
- * a finger the content [kept] as it landed ([LocalSheetFingers]).
+ * a finger the content [kept] as it landed ([LocalSheetFingers]). One that landed on the sheet's [own] message or footer,
+ * which don't scroll, is taken wherever the content stands.
  */
-private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: MutableSet<PointerId>, atTop: () -> Boolean): Modifier = pointerInput(sheet) {
+private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: MutableSet<PointerId> = mutableSetOf(), own: MutableSet<PointerId> = mutableSetOf(), atTop: () -> Boolean): Modifier = pointerInput(sheet) {
     awaitEachGesture {
         kept.clear()
+        own.clear()
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (!atTop()) return@awaitEachGesture
+        val fromTop = atTop()
         // The sheet, and this content with it, follows the finger: the iPhone's tracker gets places made of its own moves ([addFinger]).
         val velocity = VelocityTracker().apply { addPointerInputChange(down) }
         var at = down.position
+        val way = LastWay(FINGER_TREMBLE.toPx()).apply { follow(at.y) }
         val slop = viewConfiguration.touchSlop
         var moved = Offset.Zero
         var taken = false
         while (true) {
             val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
             at += change.positionChangeIgnoreConsumed()
+            way.follow(at.y)
             velocity.addFinger(change, at)
             if (!change.pressed) break
             val delta = change.positionChange()
@@ -534,7 +576,7 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: Mutable
             } else {
                 if (change.isConsumed || down.id in kept) return@awaitEachGesture
                 moved += delta
-                when (sheetDrag(moved, slop, atTop())) {
+                when (sheetDrag(moved, slop, fromTop && atTop() || down.id in own)) {
                     SheetDrag.WAIT -> continue
                     SheetDrag.LEAVE -> return@awaitEachGesture
                     SheetDrag.TAKE -> {
@@ -546,7 +588,9 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: Mutable
             change.consume()
         }
         if (!taken) return@awaitEachGesture
-        val fling = Velocity(0f, velocity.calculateVelocity().y)
+        val speed = velocity.calculateVelocity().y
+        // A tremble up as it lifts is no fling: Material would have the sheet back up before [RestedPull] is asked.
+        val fling = Velocity(0f, if (way.down) speed.coerceAtLeast(0f) else speed)
         sheet.coroutineScope.launch {
             val consumed = sheet.dispatchPreFling(fling)
             sheet.dispatchPostFling(consumed, fling - consumed)
@@ -555,13 +599,14 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: Mutable
 }
 
 /**
- * The strip around a sheet's handle dragged as its content is ([dragDownCloses]), where the sheet's own drag misreads the
- * finger's speed. The strip is as wide as the card; wrapContentWidth keeps the handle in it from being stretched along.
+ * The strip around a sheet's handle dragged as its content is ([dragDownCloses]): the sheet's own drag passes
+ * [RestedPull] by, and on the iPhone it misreads the finger's speed. The strip is as wide as the card; wrapContentWidth
+ * keeps the handle in it from being stretched along.
  */
 @Composable
 private fun Modifier.dragStrip(): Modifier {
     val sheet = remember { NestedScrollDispatcher() }
-    return nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, remember { mutableSetOf() }) { true }.wrapContentWidth()
+    return nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet) { true }.wrapContentWidth()
 }
 
 /**
@@ -572,13 +617,69 @@ private fun Modifier.dragStrip(): Modifier {
 @HiddenFromObjC
 val LocalSheetFingers = staticCompositionLocalOf<MutableSet<PointerId>?> { null }
 
+/** Adds each finger that lands on this to [fingers], if any, in the first pass: a sheet's drag down reads them ([dragDownCloses]). */
+internal fun Modifier.marksFingers(fingers: MutableSet<PointerId>?): Modifier = pointerInput(fingers) {
+    if (fingers != null) awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToDownIgnoreConsumed()) fingers += it.id } }
+}
+
 /** A nested scroll node that consumes nothing: the sheet's drag only dispatches through it. */
 private val NoNestedScroll = object : NestedScrollConnection {}
+
+/** A finger's way back shorter than this, however long it rests, is no change of direction: as far as the slowest fling, 50 dp/s, goes in 40 ms. */
+private val FINGER_TREMBLE = 2.dp
+
+/** Whether what it [follow]s, a finger or the sheet under it, last went [down]: a way back shorter than [tremble] is no turn. */
+private class LastWay(private val tremble: Float) {
+    var down = false
+        private set
+
+    /** The furthest place the way it last went. */
+    private var furthest = Float.POSITIVE_INFINITY
+
+    fun follow(at: Float) {
+        if (if (down) at > furthest else at < furthest) {
+            furthest = at
+        } else if (abs(at - furthest) >= tremble) {
+            down = !down
+            furthest = at
+        }
+    }
+}
+
+/**
+ * Lets a pull that rests before the lift close the [sheet] from Material's 56 dp on, if it last went down: at a speed of
+ * exactly 0 Material 1.5 takes the nearest place, half the sheet's way. The sheet moves after [onPostScroll], so the last
+ * move is read at the lift. A fling that ends as Back slides the sheet away ([backs]) waits for that, and goes no further
+ * if that slide was stopped.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+private class RestedPull(private val sheet: SheetState, tremble: Float, private val backs: Kept<Job?>) : NestedScrollConnection {
+    private val way = LastWay(tremble)
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        way.follow(sheet.requireOffset())
+        return Offset.Zero
+    }
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        // Material moves the sheet as any fling in it ends, a pager's too, which would stop one Back slides away. Its own
+        // word that the sheet slides can outlast the slide, so this waits for Back's.
+        backs.value?.takeIf { it.isActive }?.let {
+            it.join()
+            // A finger or a second Back has the sheet now, or it left the tree.
+            if (it.isCancelled) throw CancellationException()
+        }
+        way.follow(sheet.requireOffset())
+        // Taking 1 px/s up leaves Material 1 px/s down, and for a speed that slow it asks its 56 dp.
+        return if (way.down && available.y == 0f) Velocity(0f, -1f) else Velocity.Zero
+    }
+}
 
 /**
  * The confirm dialog: a card with an icon tile, the title (a heading), the text, maybe a [body] (a field), and two equal
  * buttons, Cancel at the start and the confirm at the end ([destructive]: red; else ink). The buttons stack when the
- * phone's text is large, Cancel still first ([DIALOG_BUTTONS]). Over a brand-tinted scrim that fades in with it; a tap
+ * phone's text is large, Cancel still first ([DIALOG_BUTTONS]), and a card higher than what the
+ * system bars and the keyboard leave of the screen scrolls. Over a brand-tinted scrim that fades in with it; a tap
  * on it or back cancels ([onDismiss]), as Cancel does unless it says more ([onDismissButton]: a No that is kept). It never leaves at once: the card and the scrim fade away first, and the action runs once they
  * have (decision D5, [DialogExit]).
  */
@@ -621,7 +722,7 @@ fun ConfirmDialog(
                 .fillMaxSize()
                 .drawBehind { drawRect(chrome.scrim, alpha = chrome.scrim.alpha * scrim) }
                 .pointerInput(Unit) { detectTapGestures { cancel() } }
-                .imePadding()
+                .safeDrawingPadding()
                 .padding(24.dp),
         ) {
             AnimatedVisibility(visibleState = shown, enter = dialogEnter(reduced), exit = dialogExit(reduced)) {
@@ -636,6 +737,7 @@ fun ConfirmDialog(
                         .shadow(24.dp, DialogShape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
                         .background(chrome.sheet, DialogShape)
                         .semantics { paneTitle = title }
+                        .verticalScroll(rememberScrollState())
                         .padding(24.dp),
                 ) {
                     Box(

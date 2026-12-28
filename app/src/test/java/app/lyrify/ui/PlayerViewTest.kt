@@ -1,6 +1,14 @@
 package app.lyrify.ui
 
+import android.app.Application
+import android.app.KeyguardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -45,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
@@ -71,6 +80,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
@@ -87,6 +97,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.Bookmark
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -139,15 +150,20 @@ import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowKeyguardManager
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -173,14 +189,74 @@ class PlayerViewTest {
 
     @Test
     @Config(sdk = [30])
-    fun onAndroid11ThePlayersAndFullLyricsBackdropsAreASoftGradientNeverTheSmallCoverBlownUp() {
+    fun onAndroid11ThePlayersFullLyricsAndLockScreensBackdropsAreNeverTheSmallCoverBlownUp() {
         // Android 11 has no blur (Modifier.blur does nothing below 12): the 192 px cover would show sharp, 1.5 times the width.
-        assertEquals(listOf(0, 0), backdropsAsked())
+        assertEquals(listOf(0, 0, 0), backdropsAsked())
     }
 
     @Test
+    @Config(sdk = [31, 32, 35])
     fun fromAndroid12TheBackdropsAreTheCoverBlurred() {
-        assertEquals(listOf(1, 1), backdropsAsked())
+        assertEquals(listOf(1, 1, 1), backdropsAsked())
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun onAndroid11TheLockScreensLyricsOpenWithTheirSongAndCloseAsTheScreenTurnsOff() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        load()
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        val lock = Robolectric.buildActivity(LockLyricsActivity::class.java)
+        assertNull("KJB closed as they opened", runCatching { lock.setup() }.exceptionOrNull())
+        lockScreensSongShows()
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(lock.get().isFinishing)
+        lock.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [30, 32, 34, 36])
+    fun theLockScreensLyricsStayWhileThePhoneIsLockedAndCloseOnceItIsUnlocked() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        load()
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        val lock = Robolectric.buildActivity(LockLyricsActivity::class.java).setup()
+        assertFalse("closed as it opened over the locked phone", lock.get().isFinishing)
+        lockScreensSongShows()
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("closed while the phone is locked", lock.get().isFinishing)
+        // Below Android 13 a receiver that isn't exported asks the lock screen for a permission of KJB's; from 13 on its
+        // flag counts, which Robolectric ignores.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val exported = shadowOf(app).registeredReceivers.filter { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }.map { it.flags and Context.RECEIVER_EXPORTED != 0 }
+            assertEquals("not exported: from Android 13 on the lock screen's word is kept from the page", listOf(true), exported)
+        }
+        lockScreenSaysUnlocked()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("the lock screen said that the phone is unlocked, and the page is still there", lock.get().isFinishing)
+        lock.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [30, 32, 34, 36], shadows = [UnlockedOnceAsked::class])
+    fun theLockScreensLyricsCloseWhenThePhoneIsUnlockedWhileTheyOpen() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        load()
+        val keyguard = app.getSystemService(KeyguardManager::class.java)
+        shadowOf(keyguard).setKeyguardLocked(true)
+        val lock = Robolectric.buildActivity(LockLyricsActivity::class.java).create()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("the phone was never unlocked", keyguard.isKeyguardLocked)
+        assertTrue("still there though the phone was unlocked as it opened", lock.get().isFinishing)
+        lock.destroy()
+        assertFalse("closed, and its receiver is still registered", shadowOf(app).registeredReceivers.any { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) })
     }
 
     @Test
@@ -1377,18 +1453,23 @@ class PlayerViewTest {
     private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure
 
     /**
-     * How many covers the player's backdrop, then full lyrics' (with [songs] playing from the first), ask Coil for under
+     * How many covers the player's backdrop, then full lyrics', then the lock screen's (with [songs] playing from the first), ask Coil for under
      * the backdrop's own key ([backdropCoverKey]).
      */
     @OptIn(ExperimentalCoilApi::class)
     private fun backdropsAsked(): List<Int> {
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         load()
         val asked = mutableListOf<ImageRequest>()
-        var lyrics by mutableStateOf(false)
+        var at by mutableStateOf("player")
         compose.setContent {
             Shell {
                 CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> asked += request; AsyncImagePainter.State.Empty }) {
-                    if (lyrics) FullLyricsView() else Backdrop(songs[0].path, null)
+                    when (at) {
+                        "player" -> Backdrop(songs[0].path, null)
+                        "lyrics" -> FullLyricsView()
+                        else -> LockLyricsScreen(LedgerState(), onClose = {})
+                    }
                 }
             }
         }
@@ -1396,9 +1477,17 @@ class PlayerViewTest {
             compose.waitForIdle()
             return asked.filter { request -> songs.any { MemoryCache.Key(request.memoryCacheKey.orEmpty(), request.memoryCacheKeyExtras) == backdropCoverKey(SongArt(it.path)) } }.distinctBy { it.data }.size.also { asked.clear() }
         }
-        val player = count()
-        lyrics = true
-        return listOf(player, count())
+        return listOf("player", "lyrics", "lock").map { screen ->
+            at = screen
+            if (screen == "lock") lockScreensSongShows()
+            count()
+        }
+    }
+
+    /** The lock screen's page draws its song once it has the player's state, a little after it opens. */
+    private fun lockScreensSongShows() {
+        compose.waitUntil("the lock screen's song", 10_000) { compose.onAllNodesWithText(TITLE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(TITLE).assertIsDisplayed()
     }
 
     /** [songs] in the player, from the first: the queues are read off the main thread, and handed back through the main looper. */
@@ -1436,5 +1525,25 @@ class PlayerViewTest {
         const val WALL_CLOCK_MS = 1_000_000_000_000L
         // A ring's share as drawn: its rounded ends, and up to half a second behind.
         const val RING_OFF = 0.045f
+    }
+}
+
+/** Android's lock screen says that the phone is unlocked: SystemUI, an app of its own. */
+private fun lockScreenSaysUnlocked() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val systemUi = "com.android.systemui"
+    shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = systemUi; applicationInfo = ApplicationInfo().apply { packageName = systemUi } })
+    app.createPackageContext(systemUi, 0).sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+}
+
+/** A phone unlocked right after it was asked and said that it is locked: Android's word of it reaches only who listens by then. */
+@Implements(KeyguardManager::class)
+class UnlockedOnceAsked : ShadowKeyguardManager() {
+    @Implementation
+    public override fun isKeyguardLocked(): Boolean = super.isKeyguardLocked().also { locked ->
+        if (locked) {
+            setKeyguardLocked(false)
+            lockScreenSaysUnlocked()
+        }
     }
 }

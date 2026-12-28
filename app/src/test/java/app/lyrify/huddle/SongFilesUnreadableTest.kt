@@ -1,6 +1,7 @@
 package app.lyrify.huddle
 
 import app.lyrify.library.Song
+import app.lyrify.settings.ReceivedSongs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -385,9 +386,9 @@ class SongFilesUnreadableTest {
     private fun asTaken(wren: SongFilesGoldenPhone, first: suspend () -> Unit): FilePhone = object : FilePhone by wren {
         private val taken = AtomicBoolean()
 
-        override suspend fun autoDownload(): Boolean {
+        override suspend fun receivedSongs(): ReceivedSongs {
             if (taken.compareAndSet(false, true)) first()
-            return true
+            return ReceivedSongs.ALWAYS_KEEP
         }
     }
 

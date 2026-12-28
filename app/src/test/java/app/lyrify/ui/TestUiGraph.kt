@@ -1,5 +1,8 @@
 package app.lyrify.ui
 
+import android.app.Application
+import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import android.os.Looper
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -17,6 +20,17 @@ internal fun rememberAndroidUiGraph(toasts: ToastState): UiGraph {
     val context = LocalContext.current
     val resources = LocalResources.current
     return remember(context, resources, toasts) { AndroidUiGraph(context, resources, toasts) }
+}
+
+/**
+ * Robolectric grants nothing at install: here [app] gets what Android gives it then, the signature permissions its merged
+ * manifest both declares and asks for (androidx's own for receivers among them, needed before Android 13).
+ */
+internal fun grantAsAtInstall(app: Application) {
+    val manifest = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
+    manifest.permissions.orEmpty()
+        .filter { it.protection == PermissionInfo.PROTECTION_SIGNATURE && it.name in manifest.requestedPermissions.orEmpty() }
+        .forEach { shadowOf(app).grantPermissions(it.name) }
 }
 
 /**

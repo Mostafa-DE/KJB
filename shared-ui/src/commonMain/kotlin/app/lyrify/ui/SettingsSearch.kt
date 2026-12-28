@@ -78,10 +78,14 @@ import app.lyrify.sharedui.set_headset
 import app.lyrify.sharedui.set_headset_detail
 import app.lyrify.sharedui.set_health
 import app.lyrify.sharedui.set_hidden
+import app.lyrify.sharedui.set_huddle_always_keep
 import app.lyrify.sharedui.set_huddle_ask
+import app.lyrify.sharedui.set_huddle_ask_download
 import app.lyrify.sharedui.set_huddle_ask_sheet
-import app.lyrify.sharedui.set_huddle_download
+import app.lyrify.sharedui.set_huddle_listen_first
 import app.lyrify.sharedui.set_huddle_open_camps
+import app.lyrify.sharedui.set_huddle_received
+import app.lyrify.sharedui.set_huddle_received_sheet
 import app.lyrify.sharedui.set_huddle_wifi
 import app.lyrify.sharedui.set_levelling
 import app.lyrify.sharedui.set_levelling_sheet
@@ -192,7 +196,7 @@ val SettingItem.icon: Int
         SettingItem.DL_CLIPBOARD -> glyph(Glyph.CONTENT_PASTE)
         SettingItem.DL_UPDATE -> glyph(Glyph.SYSTEM_UPDATE)
         SettingItem.HUDDLE_WIFI -> glyph(Glyph.WIFI)
-        SettingItem.HUDDLE_DOWNLOAD -> glyph(Glyph.DOWNLOAD)
+        SettingItem.HUDDLE_RECEIVED -> glyph(Glyph.DOWNLOAD)
         SettingItem.HUDDLE_OPEN_CAMPS -> glyph(Glyph.LOCAL_FIRE_DEPARTMENT)
         SettingItem.HUDDLE_ASK -> glyph(Glyph.SEND)
         SettingItem.BACKUP_NOW -> glyph(Glyph.BACKUP)
@@ -259,7 +263,7 @@ val SettingItem.title: StringResource
         SettingItem.DL_CLIPBOARD -> Res.string.set_dl_clipboard
         SettingItem.DL_UPDATE -> Res.string.set_dl_update
         SettingItem.HUDDLE_WIFI -> Res.string.set_huddle_wifi
-        SettingItem.HUDDLE_DOWNLOAD -> Res.string.set_huddle_download
+        SettingItem.HUDDLE_RECEIVED -> Res.string.set_huddle_received
         SettingItem.HUDDLE_OPEN_CAMPS -> Res.string.set_huddle_open_camps
         SettingItem.HUDDLE_ASK -> Res.string.set_huddle_ask
         SettingItem.BACKUP_NOW -> Res.string.set_backup_now
@@ -318,6 +322,7 @@ val SettingItem.words: StringResource?
         SettingItem.DL_VIDEO_FOLDER -> Res.string.set_dl_video_folder_sheet
         SettingItem.DL_COPIES -> Res.string.set_dl_copies_detail
         SettingItem.DL_CLIPBOARD -> Res.string.set_dl_clipboard_detail
+        SettingItem.HUDDLE_RECEIVED -> Res.string.set_huddle_received_sheet
         SettingItem.HUDDLE_ASK -> Res.string.set_huddle_ask_sheet
         SettingItem.IMPORT -> Res.string.import_row_detail
         SettingItem.AUTO_BACKUP -> Res.string.set_auto_backup_detail
@@ -334,7 +339,7 @@ val SettingItem.words: StringResource?
         else -> null
     }
 
-/** A row as search reads it: its [title] and [line] as shown, and the name of its [section]. */
+/** A row as search reads it: its [title] and [line] as shown, its choices after the line, and the name of its [section]. */
 @HiddenFromObjC
 data class SettingText(val item: SettingItem, val title: String, val line: String?, val section: String)
 
@@ -360,7 +365,13 @@ fun findSettings(query: String, rows: List<SettingText>): List<SettingItem> {
  */
 @Composable
 fun SettingsResults(words: String, shown: List<SettingItem>, padding: PaddingValues, onGo: (SettingItem) -> Unit) {
-    val results = findSettings(words, shown.map { SettingText(it, stringResource(it.title), it.words?.let { line -> stringResource(line) }, stringResource(it.section?.title ?: Res.string.settings_advanced)) })
+    val results = findSettings(
+        words,
+        shown.map { item ->
+            val lines = listOfNotNull(item.words) + if (item == SettingItem.HUDDLE_RECEIVED) listOf(Res.string.set_huddle_listen_first, Res.string.set_huddle_always_keep, Res.string.set_huddle_ask_download) else emptyList()
+            SettingText(item, stringResource(item.title), lines.map { stringResource(it) }.joinToString("\n").ifEmpty { null }, stringResource(item.section?.title ?: Res.string.settings_advanced))
+        },
+    )
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp)) {
         if (results.isEmpty()) {
             item(key = "none", contentType = "empty") { EmptyState(EmptyArt.Icon(glyph(Glyph.SEARCH_OFF)), stringResource(Res.string.set_search_none)) }

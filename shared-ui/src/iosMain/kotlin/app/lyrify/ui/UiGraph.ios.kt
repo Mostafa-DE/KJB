@@ -40,6 +40,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.OwnNotices
+import app.lyrify.huddle.PushNotice
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Deleted
@@ -63,6 +64,7 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
+import app.lyrify.player.QueueItem
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
@@ -205,6 +207,8 @@ internal object IosUiGraph : UiGraph {
 
     override fun readChapters(book: Book) = IosBooks.chapters().ensure(book)
 
+    override val chaptersFailed: StateFlow<Set<String>> get() = IosBooks.chapters().failed
+
     override val chapterReader: ChapterReader get() = IosBooks.reader
 
     override val output: StateFlow<OutputKey> get() = IosPlayerGraph.graph.output
@@ -283,7 +287,7 @@ internal object IosUiGraph : UiGraph {
 
     /** Never asked, as [rememberWhyThis]. */
     @Composable
-    override fun rememberReason(song: Song, after: Song?): String? = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+    override fun rememberReason(queue: Queue, item: QueueItem): String? = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
 
     @Composable
     override fun SmartShuffleCard() = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
@@ -453,26 +457,30 @@ internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIVie
     }
 }
 
-/** KJB's own notifications in iOS's Notification Center, saying [sent] or [knock]; iOS shows none without its permission. */
-internal class IosNotices(private val sent: String, private val knock: String) : OwnNotices {
+/** KJB's own notifications in iOS's Notification Center, a friend's asking to join saying [knock]; iOS shows none without its permission. */
+internal class IosNotices(private val knock: String) : OwnNotices {
     private val center get() = UNUserNotificationCenter.currentNotificationCenter()
 
     /** The ids that may show now. Main thread only. */
     private val wanted = mutableSetOf<String>()
 
-    override fun sent() = add(SENT, sent)
+    override suspend fun words(notice: PushNotice) = noticeWords(notice)
 
-    override fun knocked() = add(KNOCK, knock)
+    override fun sent(title: String, body: String) = add(SENT, title, body)
+
+    override fun inviteOver() = remove(SENT)
+
+    override fun knocked() = add(KNOCK, "KJB", knock)
 
     override fun knockOver() = remove(KNOCK)
 
     override fun opened() = remove(SENT, KNOCK)
 
-    private fun add(id: String, words: String) {
+    private fun add(id: String, title: String, body: String) {
         wanted += id
         val content = UNMutableNotificationContent().apply {
-            setTitle("KJB")
-            setBody(words)
+            setTitle(title)
+            setBody(body)
             setSound(UNNotificationSound.defaultSound)
         }
         center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, null)) { error ->

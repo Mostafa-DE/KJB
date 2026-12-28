@@ -19,6 +19,9 @@ sealed interface PushNotice {
     data class CardSent(val friendId: String, val name: String, val cardId: String, val card: Card) : PushNotice
 }
 
+/** How long a Camp's invite shows at most (spec 5): its notification, also the iPhone's (Inbox.swift), and its card on Library. */
+const val INVITE_SHOWN_MS: Long = 6 * 60 * 60 * 1000L
+
 /**
  * What [message] from [friend] brings while KJB is not in front; null for one that needs nothing of you.
  *

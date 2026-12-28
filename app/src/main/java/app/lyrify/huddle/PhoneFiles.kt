@@ -33,16 +33,22 @@ import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.ContentHasher
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.lyrics.LocalTrack
 import app.lyrify.models.inForeground
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.QueueBook
+import app.lyrify.settings.ReceivedSongs
 import app.lyrify.tags.durableCopy
 import app.lyrify.tags.fsyncDirectory
 import app.lyrify.ui.readLrc
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -304,7 +310,19 @@ internal class PhoneFiles(
 
     override suspend fun askFirst(): Boolean = Lyrify.settings(context).settings.first().huddle.askFirst
 
-    override suspend fun autoDownload(): Boolean = Lyrify.settings(context).settings.first().huddle.autoDownload
+    override suspend fun receivedSongs(): ReceivedSongs = Lyrify.settings(context).settings.first().huddle.received
+
+    override fun queues(): Flow<QueueBook?> = PlayerGraph.core(context).read
+
+    override fun playlists(): Flow<PlaylistsState?> = LibraryGraph.playlists(context).state.map { it.takeIf(PlaylistsState::readable) }
+
+    override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = LibraryGraph.playlists(context).update(change)
+
+    override suspend fun scan(path: String) = scan(File(path))
+
+    override suspend fun letGo(path: String) {
+        withContext(Dispatchers.IO) { File(path).takeIf { it.isFile && it.length() == 0L && writes.allows(SharedWrite.RECEIVED_DELETE, it.path) }?.delete() }
+    }
 
     // Unreadable (no All files access yet) is null, never empty: a friend's ask then waits for the owner (fx16).
     override suspend fun songs(): List<Song>? = (LibraryGraph.repository(context).state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs

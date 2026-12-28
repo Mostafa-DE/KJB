@@ -10,6 +10,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -139,7 +143,7 @@ class SettingsStoreTest {
             membersInvite = true,
         ),
         // Changed on purpose (fx13): Ask me is the default now, so the changed value is Send automatically.
-        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = false, askFirst = false, autoDownload = false),
+        huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = false, askFirst = false, received = ReceivedSongs.ALWAYS_KEEP),
     )
 
     // Defaults
@@ -236,7 +240,7 @@ class SettingsStoreTest {
     @Test
     fun `the stored text of every setting stays as KJB writes it today, and reads back to the same settings`() {
         val changedText =
-            """{"version":6,""" +
+            """{"version":7,""" +
             """"playback":{"rememberPlace":"ALL_SONGS","headsetButtons":false,"skipShortClips":false,"countPlayAfterPercent":70,"skipBackSeconds":15,"skipForwardSeconds":5,"connectDevices":[{"id":4,"name":"Example Buds"},{"id":9,"name":"Car Kit Demo"}]},""" +
             """"audio":{"levelling":"ALBUM","crossfadeSeconds":6},""" +
             """"library":{"tabs":[{"tab":"ALBUMS","shown":true},{"tab":"SONGS","shown":true},{"tab":"GENRES","shown":true},{"tab":"ARTISTS","shown":false},{"tab":"FOLDERS","shown":true},{"tab":"BOOKS","shown":false},{"tab":"PLAYLISTS","shown":false}],"foldersToSkip":["Recordings/Calls","Music/Voice Notes"],"showFileNames":true,"songSort":"RECENTLY_ADDED","songReversed":true,"songFilter":"PLAIN","albumSort":"YEAR","albumReversed":true,"artistSort":"MOST_SONGS","artistReversed":true,"listSorts":{"ALBUM":{"key":"FILE_NAME","reversed":true},"PLAYLIST":{"key":"PLAY_COUNT","reversed":false},"MOST_PLAYED":{"key":"TITLE","reversed":false},"FAVOURITES":{"key":"OWN","reversed":false}},"listPeriods":{"RECENTLY_ADDED":"ALL_TIME","RECENTLY_PLAYED":"DAYS_365","MOST_PLAYED":"DAYS_60"},"hiddenSongs":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13},{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3"}],"leftOutOfInsights":[{"path":"/storage/emulated/0/Music/Sleep/Rain on Tin.mp3","id":21},{"path":"/storage/emulated/0/Music/Kids/Paper Boats.mp3"}],"artistSplit":{"enabled":false,"separators":[";","&","with"],"exceptions":["Rowan & Fennick"]},"opensOn":"ALBUMS","findSimilarOnline":false},""" +
@@ -249,9 +253,9 @@ class SettingsStoreTest {
             """"widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]},""" +
             """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
             """"camp":{"control":"EVERYONE","membersAdd":true,"autoSend":false,"membersKeep":false,"lateMs":{"bluetooth:Harbour Buds":180,"wired":20},"keep":false,"join":"INVITE","reactionsSent":{"${"\uD83C\uDFB8"}":4,"${"\u2764\uFE0F"}":2,"${"\uD83D\uDC9C"}":1},"cleanWords":true,"membersInvite":true},""" +
-            """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":false,"openCamps":false}}"""
+            """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":true,"received":"ALWAYS_KEEP","openCamps":false}}"""
         val defaultText =
-            """{"version":6,""" +
+            """{"version":7,""" +
             """"playback":{"rememberPlace":"LONG_SONGS","headsetButtons":true,"skipShortClips":true,"countPlayAfterPercent":50,"skipBackSeconds":30,"skipForwardSeconds":10,"connectDevices":[]},""" +
             """"audio":{"levelling":"AUTO","crossfadeSeconds":0},""" +
             """"library":{"tabs":[{"tab":"SONGS","shown":true},{"tab":"PLAYLISTS","shown":true},{"tab":"ALBUMS","shown":true},{"tab":"ARTISTS","shown":true},{"tab":"FOLDERS","shown":true},{"tab":"BOOKS","shown":true},{"tab":"GENRES","shown":false}],"foldersToSkip":[],"showFileNames":false,"songSort":"TITLE","songReversed":false,"songFilter":"ALL","albumSort":"TITLE","albumReversed":false,"artistSort":"NAME","artistReversed":false,"listSorts":{},"listPeriods":{},"hiddenSongs":[],"leftOutOfInsights":[],"artistSplit":{"enabled":true,"separators":[";","/",",","feat.","ft.","featuring"],"exceptions":["AC/DC","Tyler, The Creator"]},"opensOn":null,"findSimilarOnline":true},""" +
@@ -264,7 +268,7 @@ class SettingsStoreTest {
             """"widget":{"theme":"ART","transparency":0,"cover":true,"controls":["LOVE","QUEUE","ADD","REWIND","FORWARD"]},""" +
             """"suggestions":{"autoplay":true,"adventure":"MIX","showReasons":true,"forYouCard":true,"soundPaused":false,"forYouHiddenUntil":null,"never":[],"notNow":[],"weeklyMix":true,"weeklyDay":"MONDAY","weeklyNotify":false,"weeklyHiddenUntil":null},""" +
             """"camp":{"control":"HOST","membersAdd":false,"autoSend":true,"membersKeep":true,"lateMs":{},"keep":true,"join":"INVITE","reactionsSent":{},"cleanWords":false,"membersInvite":false},""" +
-            """"huddle":{"wifiOnly":false,"sendNoteSeen":false,"sendFile":true,"askFirst":true,"autoDownload":true,"openCamps":false}}"""
+            """"huddle":{"wifiOnly":false,"sendNoteSeen":false,"sendFile":true,"askFirst":true,"autoDownload":true,"received":"LISTEN_FIRST","openCamps":false}}"""
         assertEquals(changedText, SettingsJson.encode(changed))
         assertEquals(changed, SettingsJson.decode(changedText))
         assertEquals(defaultText, SettingsJson.encode(Settings()))
@@ -423,8 +427,8 @@ class SettingsStoreTest {
             return SettingsJson.decode("""{$head"playback":{$field}}""")?.playback?.rememberPlace
         }
 
-        // Changed on purpose (fx13): version 6 since Song requests from friends asks first.
-        assertEquals(6, SettingsJson.VERSION)
+        // Changed on purpose: version 7 since Songs friends send me starts on Listen first.
+        assertEquals(7, SettingsJson.VERSION)
         // Version 3 (dev builds only) wrote All songs, its default, into every file: no choice, so Long songs again.
         assertEquals(RememberPlace.LONG_SONGS, place(3, "ALL_SONGS"))
         // Its other values were choices the user made.
@@ -1004,11 +1008,36 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun `Download songs friends send me starts on, reads on from a file without it, and off is kept`() {
-        // fx13: a new key, so a file before it reads the default.
-        assertTrue(Settings().huddle.autoDownload)
-        assertEquals(true, SettingsJson.decode("""{"version":5,"huddle":{"wifiOnly":true}}""")?.huddle?.autoDownload)
-        assertEquals(false, SettingsJson.decode("""{"version":6,"huddle":{"autoDownload":false}}""")?.huddle?.autoDownload)
-        assertTrue(""""autoDownload":false""" in SettingsJson.encode(Settings(huddle = HuddleSettings(autoDownload = false))))
+    fun `Songs friends send me starts on Listen first, and Download songs friends send me reads as its choice`() {
+        assertEquals(ReceivedSongs.LISTEN_FIRST, Settings().huddle.received)
+        fun read(text: String, base: Settings = Settings()) = SettingsJson.decode(text, base)?.huddle?.received
+        // Off was a choice: Ask before downloading.
+        assertEquals(ReceivedSongs.ASK_FIRST, read("""{"version":6,"huddle":{"autoDownload":false}}"""))
+        // On was its default, written into every file: no choice, so today's default, as a file without it.
+        assertEquals(ReceivedSongs.LISTEN_FIRST, read("""{"version":6,"huddle":{"autoDownload":true}}"""))
+        assertEquals(ReceivedSongs.LISTEN_FIRST, read("""{"version":5,"huddle":{"wifiOnly":true}}"""))
+        // A backup's on reads as the phone has it, never over the phone's newer choice.
+        val keeping = Settings(huddle = HuddleSettings(received = ReceivedSongs.ALWAYS_KEEP))
+        assertEquals(ReceivedSongs.ALWAYS_KEEP, read("""{"version":6,"huddle":{"autoDownload":true}}""", keeping))
+        assertEquals(ReceivedSongs.ASK_FIRST, read("""{"version":6,"huddle":{"autoDownload":false}}""", keeping))
+        // From version 7 every choice is kept by name, whatever the old key beside it says.
+        ReceivedSongs.entries.forEach { choice ->
+            for (old in listOf(true, false)) assertEquals("$choice, $old", choice, read("""{"version":7,"huddle":{"received":"${choice.name}","autoDownload":$old}}"""))
+            assertEquals(choice, SettingsJson.decode(SettingsJson.encode(Settings(huddle = HuddleSettings(received = choice))), keeping)?.huddle?.received)
+        }
+        assertEquals(ReceivedSongs.LISTEN_FIRST, read("""{"version":7,"huddle":{"received":"LATER"}}"""))
+    }
+
+    @Test
+    fun `Songs friends send me is written for 4_6_0 too, downloading off on Ask before downloading alone`() {
+        for ((choice, downloads) in listOf(ReceivedSongs.LISTEN_FIRST to true, ReceivedSongs.ALWAYS_KEEP to true, ReceivedSongs.ASK_FIRST to false)) {
+            val huddle = Json.parseToJsonElement(SettingsJson.encode(Settings(huddle = HuddleSettings(received = choice)))).jsonObject.getValue("huddle").jsonObject
+            assertEquals(choice.name, huddle.getValue("received").jsonPrimitive.content)
+            // 4.6.0 reads a true or false that is no text, and the phone's own for anything else.
+            val old = huddle.getValue("autoDownload").jsonPrimitive
+            assertEquals("$choice", listOf(false, downloads), listOf(old.isString, old.boolean))
+        }
+        // Without the new key it is read, as 4.6.0 leaves the file.
+        assertEquals(ReceivedSongs.ASK_FIRST, SettingsJson.decode("""{"version":7,"huddle":{"autoDownload":false}}""")?.huddle?.received)
     }
 }

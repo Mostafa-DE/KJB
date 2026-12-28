@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -14,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -31,13 +33,11 @@ import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.v2.runComposeUiTest
-import androidx.compose.ui.text.LinkAnnotation
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
@@ -176,6 +176,7 @@ class PlayerShellIosTest {
             override val player = this@PlayerShellIosTest.player
             override val extras = this@PlayerShellIosTest.player.extras
             override val books = store
+            override val chaptersFailed = MutableStateFlow(emptySet<String>())
             override val playlists = object : PlaylistStore by IosUiGraph.playlists {
                 override val state = MutableStateFlow(PlaylistsState(playlists = lists))
             }
@@ -604,7 +605,7 @@ class PlayerShellIosTest {
         for (link in listOf("artist", "album")) {
             waitFor(links) { "for the $link" }
             waitForIdle()
-            onNode(links).performFirstLinkClick { (it.item as? LinkAnnotation.Clickable)?.tag == link }
+            onNode(links).performTouchInput { click(if (link == "artist") centerLeft + Offset(8 * density, 0f) else centerRight - Offset(8 * density, 0f)) }
             waitFor(hasContentDescription("Paper Lantern", substring = true) and onScreen) { "on the $link's page" }
             val page = nav().state.pages.single()
             assertTrue(if (link == "artist") page == Page.Artist("Kit Calloway") else page is Page.Album, "$page")
@@ -887,8 +888,8 @@ class PlayerShellIosTest {
         assertEquals(bookSource(book), player.book.value.current?.source)
         assertEquals(420_000L, player.ui.value?.positionMs)
         waitFor(hasContentDescription("Queue") and inPlayer)
-        // The file here has no chapters.
-        for (button in listOf("Shuffle, off", "Repeat off", "Chapters")) onNode(hasContentDescription(button) and inPlayer).assertDoesNotExist()
+        // The file here has no chapters read yet.
+        for (button in listOf("Shuffle, off", "Repeat off", "Chapters", "No chapters")) onNode(hasContentDescription(button) and inPlayer).assertDoesNotExist()
         waitFor(hasText("Quiet Orchard", substring = true) and inPlayer)
     }
 
@@ -934,6 +935,45 @@ class PlayerShellIosTest {
         onNode(hasContentDescription("AirPlay")).assertExists()
         assertEquals(emptyList(), words().filter { "output picker" in it || it == "Play on" })
         assertEquals(asked, player.asked.toList())
+    }
+
+    private fun ComposeUiTest.openThePlayersMenu() {
+        show(graph())
+        runOnUiThread {
+            player.play(music.map { it.ref }, 0, SongsTabSource)
+            nav().show(FullScreen.Player)
+        }
+        tap(hasContentDescription("More options") and inPlayer)
+        waitFor(sheetContent)
+        settle()
+    }
+
+    /** The player's menu closes by a drag down begun at [from], and the player stays. */
+    private fun ComposeUiTest.aDragClosesThePlayersMenu(from: SemanticsMatcher, part: Float = 0.5f, rest: Long = 0) {
+        openThePlayersMenu()
+        closesByADrag(from, part, rest)
+        onNode(hasContentDescription("More options") and inPlayer).assertExists()
+    }
+
+    @Test
+    fun aDragDownFromItsHandleClosesThePlayersMenu() = onASmallPhone { aDragClosesThePlayersMenu(hasTestTag(SHEET_HANDLE_TAG)) }
+
+    @Test
+    fun aDragDownFromItsHeadClosesThePlayersMenu() = onASmallPhone { aDragClosesThePlayersMenu(sheetHead("Tide Line")) }
+
+    @Test
+    fun aPullOfItsHandleThatRestsBeforeTheLiftClosesThePlayersMenu() = onASmallPhone { aDragClosesThePlayersMenu(hasTestTag(SHEET_HANDLE_TAG), part = 0.3f, rest = 300) }
+
+    @Test
+    fun aPullOfItsHeadThatRestsBeforeTheLiftClosesThePlayersMenu() = onASmallPhone { aDragClosesThePlayersMenu(sheetHead("Tide Line"), part = 0.3f, rest = 300) }
+
+    @Test
+    fun aDragDownFromATileClosesThePlayersMenuAtItsTop() = onASmallPhone { aDragClosesThePlayersMenu(sheetTile) }
+
+    @Test
+    fun aDragDownScrollsThePlayersMenuThatIsScrolledDownAndClosesNothing() = onASmallPhone(fontScale = 1.5f) {
+        openThePlayersMenu()
+        scrollsBeforeItCloses()
     }
 
     @Test

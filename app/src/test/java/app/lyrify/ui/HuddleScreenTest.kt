@@ -825,7 +825,7 @@ class HuddleScreenTest {
             "_plays" to listOf("each song you play"),
             "_server" to listOf("kind and size", "your phone's internet address and which version of KJB you have. It saves neither, but keeps the address in its memory until it next restarts", "The company that runs its computers may keep both in a log", "every one within 30 days"),
             "_wake" to listOf("which version of KJB you have", "which app installed it", "Google also sees its internet address"),
-            "_wake_iphone" to listOf("which version of KJB you have", "address Apple gives your phone", "Google also sees its internet address. Apple sees it too: your phone stays connected to Apple for every app's notifications."),
+            "_wake_iphone" to listOf("which version of KJB you have", "address Apple gives your phone", "Google also sees its internet address. Apple sees it too: your phone stays connected to Apple for every app's notifications.", "If you delete KJB, your friends' names and keys for this stay in your phone's keychain until you install and open KJB again."),
             "_address" to listOf("only a fingerprint of it in memory until it next restarts"),
             "_camp" to listOf("everyone in it, also people who aren't your friends", "your name and random number", "whether you are there, away, getting the song or grabbing a drink", "whether the host lets you control the music", "whether your KJB can take friend requests from people in it"),
             "_camp_songs" to listOf(

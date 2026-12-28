@@ -17,6 +17,7 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.books.ChapterReader
+import app.lyrify.books.noChapters
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -39,7 +40,7 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
-import app.lyrify.player.Suggested
+import app.lyrify.player.QueueItem
 import app.lyrify.player.Undo
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
@@ -114,8 +115,11 @@ interface UiGraph {
     /** The books: the Books tab, and the speed and the chapter of the one playing ([rememberBookSpeed], [rememberBookNow]). */
     val books: BookStore
 
-    /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab. */
+    /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab, as the player asks for the one playing itself. */
     fun readChapters(book: Book)
+
+    /** The books whose file could not be read for its chapters, by id, for the player's "No chapters" ([noChapters]). */
+    val chaptersFailed: StateFlow<Set<String>>
 
     /** Whether a song's file has chapters, for its sheet's Mark as book. */
     val chapterReader: ChapterReader
@@ -223,12 +227,12 @@ interface UiGraph {
     fun QuoteSheet(quote: Quote, onDismiss: () -> Unit)
 
     /**
-     * A queue's suggestions (QueueScreens.kt), asked only while [UiFeatures.suggestions] is on: why [song] is suggested
-     * [after] another, null while it is worked out or with reasons off, and the cards of Smart shuffle and Autoplay.
+     * A queue's suggestions (QueueScreens.kt), asked only while [UiFeatures.suggestions] is on: why [item] came into
+     * [queue], null while it is read, when nothing stood out or with reasons off, and the cards of Smart shuffle and Autoplay.
      * Slots (u-plan.md 8.1's Slots rule): Android's are SuggestionSheets.kt's, which stays in :app with the suggestions.
      */
     @Composable
-    fun rememberReason(song: Song, after: Song?): String?
+    fun rememberReason(queue: Queue, item: QueueItem): String?
 
     @Composable
     fun SmartShuffleCard()
@@ -421,7 +425,7 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
-    /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows the wake-up, whatever Settings says of friends' open Camps, and KJB fetches once it is open. */
+    /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows every wake-up, whatever Settings says of friends' open Camps, and KJB's notification extension says what came. */
     val wakesItself: Boolean,
     /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there. */
     val tools: Boolean,
@@ -506,9 +510,9 @@ interface SongTools {
     @Composable
     fun CutEditorFor(song: Song, onSaved: (Toast) -> Unit, onClose: () -> Unit)
 
-    /** Why this? for [song], [after] another and put in its queue [by]; [onHold] with Not now or Never. */
+    /** Why this? for [song], from a list of suggestions ([why]: [SheetPlace.Suggestion.why]) or as [item] of [queue]; [onHold] with Not now or Never. */
     @Composable
-    fun WhySheet(song: Song, after: Song?, by: Suggested?, onDismiss: () -> Unit, onHold: (never: Boolean) -> Unit)
+    fun WhySheet(song: Song, why: String?, queue: Queue?, item: QueueItem?, onDismiss: () -> Unit, onHold: (never: Boolean) -> Unit)
 
     /** Not now or [never] on [song], said in [toasts] with an Undo that takes back [taken] too (the song taken out of its queue). */
     suspend fun hold(toasts: ToastState, song: SongRef, never: Boolean, taken: Undo?)

@@ -978,8 +978,8 @@ enum class SheetDrag { WAIT, TAKE, LEAVE }
 
 /**
  * A finger [moved] px on a sheet's content: past the touch [slop] and mostly down while the content is scrolled to its
- * top ([atTop]), the sheet takes it and follows (from anywhere, its cover included); up, sideways, or with the content
- * scrolled down, the content keeps it and scrolls.
+ * top ([atTop], true too for a finger on the sheet's message or footer), the sheet takes it and follows (from anywhere,
+ * its cover included); up, sideways, or with the content scrolled down, the content keeps it and scrolls.
  */
 fun sheetDrag(moved: Offset, slop: Float, atTop: Boolean): SheetDrag = when {
     !atTop -> SheetDrag.LEAVE

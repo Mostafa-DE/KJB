@@ -6,15 +6,27 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
 import android.media.MediaRouter2
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
@@ -23,8 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,6 +47,9 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -42,12 +59,20 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -59,12 +84,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.BuildConfig
+import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
+import app.lyrify.addon.KjbAddons
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
@@ -82,6 +113,7 @@ import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleSocket
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.JdbcHuddleLog
@@ -90,6 +122,7 @@ import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.RecapSong
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.SocketLink
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.campLink
@@ -113,6 +146,8 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
+import app.lyrify.settings.DisplaySettings
+import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.HuddleSettings
@@ -126,6 +161,7 @@ import app.lyrify.stats.InsightsPage
 import app.lyrify.stats.fakeInsightsPage
 import java.lang.reflect.Proxy
 import java.security.SecureRandom
+import java.time.Duration
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -156,8 +192,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowConnectivityManager
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import app.lyrify.player.PlayerGraph
@@ -818,6 +860,105 @@ class AppShellTest {
     }
 
     @Test
+    @Config(sdk = [30, 31, 32])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun beforeAndroid13TheRealShellOpensAndHearsOfTheDownloadsAddon() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        val downloads = hasContentDescription("Downloads") and isSelectable()
+        showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true), display = DisplaySettings(dock = listOf(DockTab.LIBRARY, DockTab.DOWNLOADS, DockTab.TOOLS).map { DockItemSetting(it, shown = true) })))
+        compose.waitUntil("the bar without the add-on", 10_000) { said(hasContentDescription("Library") and isSelectable()) && !said(downloads) }
+        val addon = KjbAddons.DOWNLOADS.packageName
+        Shadows.shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = addon; applicationInfo = ApplicationInfo().apply { packageName = addon } })
+        app.sendBroadcast(Intent(Intent.ACTION_PACKAGE_ADDED, Uri.parse("package:$addon")))
+        compose.waitUntil("the add-on, just installed, on the bar", 10_000) { said(downloads) }
+    }
+
+    @Test
+    @Config(sdk = [30], shadows = [RefusesNetworkCallback::class])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theRealShellOpensOnAPhoneThatRefusesTheNetworkCallback() = withRefusedNetworkCallback(times = Int.MAX_VALUE) {
+        grantAsAtInstall(compose.activity.application)
+        val closed = runCatching {
+            showShell(Tour(), track = null)
+            compose.waitUntil("the shell shows", 10_000) { said(hasContentDescription("Library") and isSelectable()) }
+        }.exceptionOrNull()
+        assertNull("KJB closed as it opened", closed)
+    }
+
+    @Test
+    @Config(sdk = [30], shadows = [RefusesNetworkCallback::class])
+    fun aNetworkCallbackThePhoneRefusesIsAskedForAgainEachMinuteTillItIsTakenAndTellsTheSocket() = withRefusedNetworkCallback(times = 2) {
+        val main = Shadows.shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(59))
+        assertEquals("not before its minute", 1, RefusesNetworkCallback.refusals)
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals("refused again", 0 to 0, RefusesNetworkCallback.refusals to RefusesNetworkCallback.taken.size)
+        main.idleFor(Duration.ofMinutes(1))
+        assertEquals("taken", 1, RefusesNetworkCallback.taken.size)
+        assertEquals(
+            "the log's lines: one refusal, not one each minute, and that it was taken",
+            listOf("huddle: the phone refused the network callback, asked again each minute", "huddle: the phone took the network callback"),
+            ShadowLog.getLogsForTag(LOG_TAG).map { it.msg }.filter { "network callback" in it },
+        )
+        val socket = Huddle::class.java.getDeclaredField("socket").apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity)) as HuddleSocket
+        var left = false
+        socket.open()
+        HuddleSocket::class.java.getDeclaredField("socket").apply { isAccessible = true }.set(
+            socket,
+            object : SocketLink {
+                override fun send(text: String): Boolean = true
+                override fun close(code: Int) = Unit
+                override fun cancel() {
+                    left = true
+                }
+            },
+        )
+        // The phone tells every callback it holds, so one it was never given hears nothing.
+        val phone = Shadows.shadowOf(compose.activity.getSystemService(ConnectivityManager::class.java))
+        val network = ShadowNetwork.newInstance(1)
+        try {
+            phone.networkCallbacks.forEach { it.onAvailable(network) }
+            assertTrue("the socket moves to the new network", left)
+            val wifi = ShadowNetworkCapabilities.newInstance().also { Shadows.shadowOf(it).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+            phone.networkCallbacks.forEach { it.onCapabilitiesChanged(network, wifi) }
+            assertTrue("Wi-Fi", HuddleGraph.unmetered.value)
+        } finally {
+            socket.close()
+        }
+    }
+
+    /**
+     * [block] with Huddle's graph made anew as MainActivity makes it, on a phone that refuses its network callback the first
+     * [times]. Then the phone takes it, so no retry is left waiting for a later test, and the graph is put back.
+     */
+    private fun withRefusedNetworkCallback(times: Int, block: () -> Unit) {
+        RefusesNetworkCallback.refusals = times
+        RefusesNetworkCallback.taken.clear()
+        val made = listOf("huddle", "camp", "files", "filesStart", "push", "matcher", "photos", "campLog").map { HuddleGraph::class.java.getDeclaredField(it).apply { isAccessible = true } }
+        val before = made.map { it.get(HuddleGraph) }
+        val unmetered = HuddleGraph.unmetered.value
+        val app = compose.activity.application
+        val main = Shadows.shadowOf(Looper.getMainLooper())
+        made.forEach { it.set(HuddleGraph, null) }
+        try {
+            runBlocking { Lyrify.background.launch { HuddleGraph.huddle(app) }.join() }
+            assertEquals("refused as KJB opened", times - 1, RefusesNetworkCallback.refusals)
+            block()
+        } finally {
+            RefusesNetworkCallback.refusals = 0
+            main.idleFor(Duration.ofMinutes(1))
+            // One more refusal is ready for whoever still asks.
+            RefusesNetworkCallback.refusals = 1
+            main.idleFor(Duration.ofMinutes(1))
+            RefusesNetworkCallback.taken.forEach(app.getSystemService(ConnectivityManager::class.java)::unregisterNetworkCallback)
+            made.zip(before).forEach { (field, value) -> field.set(HuddleGraph, value) }
+            HuddleGraph.unmetered.value = unmetered
+        }
+        assertEquals("taken once, and no retry left", 1 to 1, RefusesNetworkCallback.taken.size to RefusesNetworkCallback.refusals)
+    }
+
+    @Test
     fun theFirstRunTourFindsSearchToolsAndTheDocksCapsuleOnTheRealShell() {
         // The marks are the shell's to pass (Dock has no defaults for them): without them the tour skips Search and Tools,
         // and a song it points at may sit under the bar (Tour.kt dockStop, TourTargets.chrome).
@@ -867,6 +1008,345 @@ class AppShellTest {
         assertNull(tour.state)
         assertTrue("told as seen", tour.ended)
         assertFalse(compose.activity.isFinishing)
+    }
+
+    @Test
+    @Config(sdk = [30, 31, 34, 36])
+    fun thePhonesBackClosesWhatsNewOverTheRealShell() {
+        grantAsAtInstall(compose.activity.application)
+        showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
+        val skip = hasContentDescription(sharedWords("whats_new_skip"))
+        compose.waitUntil("What's new shows", 30_000) { said(skip) }
+        compose.settle()
+        compose.phonesBack()
+        compose.settle()
+        assertFalse("What's new is still there", said(skip))
+        assertTrue("Back was the page's too", said(hasContentDescription("Paper Lantern, Wren", substring = true)))
+        assertFalse(compose.activity.isFinishing)
+    }
+
+    private fun frames(count: Int) = repeat(count) {
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+        compose.mainClock.advanceTimeByFrame()
+    }
+
+    @Test
+    @Config(sdk = [30, 31, 34, 36])
+    fun aBackSwipeThatBeginsOnTheCardsClosesWhatsNew() {
+        grantAsAtInstall(compose.activity.application)
+        showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
+        val skip = hasContentDescription(sharedWords("whats_new_skip"))
+        val cards = hasAnyAncestor(isDialog()) and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
+        val density = compose.density.density
+        fun top() = compose.onNode(skip).getUnclippedBoundsInRoot().top.value
+        fun card() = compose.onNode(cards).fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].value()
+        var down = 0L
+        // As Android sends it to the window on top.
+        fun finger(action: Int, x: Float, y: Float) = compose.runOnUiThread {
+            if (action == MotionEvent.ACTION_DOWN) down = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x * density, y * density, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            WindowInspector.getGlobalWindowViews().last().dispatchTouchEvent(event)
+            event.recycle()
+            if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_MOVE) down = 0
+        }
+        val lost = mutableListOf<String>()
+        // Frames from the finger's end to Back: around the same frame, and around the cards' own end (19).
+        val gaps = (0..3) + (16..22)
+        // Before Android 16 Back is a key, which follows no finger.
+        val swipes = if (Build.VERSION.SDK_INT >= 36) listOf(false, true) else listOf(false)
+        for (swipe in swipes) for (number in 1..2) for (way in listOf(null, 36f, -36f)) for (gap in gaps) {
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil("What's new shows", 30_000) { said(skip) }
+            compose.settle()
+            if (number == 2) compose.onNodeWithText(sharedWords("tour_next")).performClick()
+            compose.settle()
+            val rest = top()
+            val place = compose.onNode(cards).getUnclippedBoundsInRoot()
+            // In Android's zone for Back (30 dp from the edge, config_backGestureInset), on the cards.
+            val x = if (way == null || way > 0) 20f else 412f - 20f
+            val y = (place.top + place.bottom).value / 2
+            assertTrue("the finger misses the cards at $place", x > place.left.value && x < place.right.value)
+            compose.mainClock.autoAdvance = false
+            val at = card()
+            var moved = 0f
+            try {
+                if (way != null) {
+                    finger(MotionEvent.ACTION_DOWN, x, y)
+                    frames(1)
+                    repeat(3) {
+                        finger(MotionEvent.ACTION_MOVE, x + way * (it + 1) / 3, y)
+                        frames(1)
+                    }
+                    moved = card() - at
+                }
+            } finally {
+                if (down != 0L) finger(MotionEvent.ACTION_CANCEL, x + (way ?: 0f), y)
+            }
+            frames(gap)
+            compose.phonesBack(swipe)
+            var lowest = rest
+            repeat(40) {
+                frames(1)
+                if (said(skip)) lowest = maxOf(lowest, top())
+            }
+            val case = "sdk ${Build.VERSION.SDK_INT}, card $number, finger ${way ?: "none"} dp, swipe $swipe, gap ${gap * 16} ms: cards moved $moved, sheet from $rest to at most $lowest, ${if (said(skip)) "there at ${top()}" else "gone"}"
+            // On the first card only a finger to the left has a card to turn.
+            if (way != null && (number == 2 || way < 0)) assertTrue("the finger wasn't on the cards: $case", moved != 0f)
+            if (said(skip)) {
+                lost += case
+                compose.mainClock.autoAdvance = true
+                compose.settle()
+                compose.phonesBack()
+            }
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil("What's new is gone", 10_000) { !said(skip) }
+            assertFalse(compose.activity.isFinishing)
+        }
+        assertEquals("Back lost", "", lost.joinToString("\n"))
+        assertTrue("Back was the page's too", said(hasContentDescription("Paper Lantern, Wren", substring = true)))
+    }
+
+    @Test
+    @Config(sdk = [30, 31, 34, 36])
+    fun fromItsFirstSightOnThePhonesBackClosesWhatsNewAsItRises() {
+        grantAsAtInstall(compose.activity.application)
+        showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
+        val handle = hasTestTag(SHEET_HANDLE_TAG)
+        val after = (0..30).associateWith { stage ->
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil("What's new is gone", 10_000) { drawn(handle) == 0 }
+            compose.mainClock.autoAdvance = false
+            var waited = 0
+            while (drawn(handle) == 0 && waited++ < 400) frames(1)
+            frames(stage)
+            val seen = compose.onNode(handle, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y < compose.onNode(isDialog()).fetchSemanticsNode().size.height
+            compose.phonesBack()
+            frames(40)
+            val there = drawn(handle) == 1
+            compose.mainClock.autoAdvance = true
+            compose.settle()
+            if (drawn(handle) == 1) compose.phonesBack()
+            seen to there
+        }
+        // Before anyone saw it, Back doesn't answer it: it comes up.
+        assertEquals(after.mapValues { (_, back) -> back.first to !back.first }, after)
+        assertTrue("both were asked", after.values.map { it.first }.toSet() == setOf(true, false))
+    }
+
+    @Test
+    fun aFingerOnTheCardsStillTurnsThemPullsWhatsNewDownAndCatchesItAsBackSlidesItAway() {
+        showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
+        val skip = hasContentDescription(sharedWords("whats_new_skip"))
+        val cards = compose.onNode(hasAnyAncestor(isDialog()) and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+        fun card() = cards.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].value()
+        fun top() = compose.onNode(skip).getUnclippedBoundsInRoot().top
+        compose.waitUntil("What's new shows", 30_000) { said(skip) }
+        compose.settle()
+        val (rest, first) = top() to card()
+        cards.performTouchInput { swipeLeft() }
+        compose.settle()
+        assertTrue("the cards didn't turn", card() > first)
+
+        compose.mainClock.autoAdvance = false
+        compose.phonesBack()
+        var waited = 0
+        while (top() < rest + 40.dp && waited++ < 200) frames(1)
+        assertTrue("Back didn't slide it: ${top()}, from $rest", top() >= rest + 40.dp)
+        cards.performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(0f, -60f)) }
+            up()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.settle()
+        assertTrue("caught, it went away", said(skip))
+        assertEquals("caught, it isn't back up", rest, top())
+
+        cards.performTouchInput { swipeDown(startY = centerY, endY = centerY + 1_500f, durationMillis = 150) }
+        compose.settle()
+        assertFalse("pulled down, it stays", said(skip))
+    }
+
+    @Test
+    @Config(qualifiers = "w375dp-h667dp-xhdpi")
+    fun backClosesASongsSheetWheneverItsListsFlingEnds() {
+        openASongsSheet()
+        fun at() = compose.onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val lost = (0..150).filter { gap ->
+            compose.mainClock.autoAdvance = true
+            if (!said(sheetContent)) openTheSheet(songsMore)
+            compose.settle()
+            compose.mainClock.autoAdvance = false
+            compose.onNode(sheetContent).performTouchInput { swipeUp(startY = centerY, endY = centerY - 300f, durationMillis = 100) }
+            assertTrue("the list didn't move", at() > 0f)
+            frames(gap)
+            compose.phonesBack()
+            frames(40)
+            said(sheetContent).also {
+                compose.mainClock.autoAdvance = true
+                compose.settle()
+                if (said(sheetContent)) compose.phonesBack()
+                compose.settle()
+            }
+        }
+        assertEquals("Back lost, in frames after the lift", emptyList<Int>(), lost)
+    }
+
+    @Test
+    @Config(sdk = [34, 36])
+    fun thePhonesBackClosesASongsSheetOverAKeptRootAndABackSwipeShrinksItFirst() {
+        showShell(Tour(), track = null)
+        val row = hasContentDescription("Paper Lantern, Wren", substring = true)
+        compose.waitUntil("Library's song shows", 10_000) { said(row) }
+        compose.onNodeWithContentDescription("More for Paper Lantern").performClick()
+        val handle = hasTestTag(SHEET_HANDLE_TAG)
+        compose.waitUntil("the song's sheet shows", 10_000) { drawn(handle) == 1 }
+        compose.settle()
+        fun width() = compose.onNode(handle, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+        val whole = width()
+        val sheet = ShadowDialog.getLatestDialog() as ComponentDialog
+        compose.runOnUiThread {
+            sheet.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            sheet.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 1f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+        assertEquals("under the finger", whole * BACK_SCALE, width(), 0.5f)
+        compose.runOnUiThread { sheet.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        compose.settle()
+        assertEquals("a swipe let go", whole, width(), 0.5f)
+        compose.phonesBack()
+        compose.settle()
+        assertEquals("the song's sheet is still there", 0, drawn(handle))
+        assertTrue("Back was the page's too", said(row))
+        assertFalse(compose.activity.isFinishing)
+    }
+
+    @Test
+    @Config(sdk = [34, 36])
+    fun thePhonesBackIsAnsweredByTheWindowOnTopAndByNothingUnderIt() {
+        // Under the shell's own dispatcher (TourHost), over a page that takes every Back it gets.
+        var surface by mutableStateOf("")
+        val open = mutableStateListOf<String>()
+        val told = mutableListOf<String>()
+        fun close(layer: String) {
+            told += layer
+            open -= layer
+        }
+        val field = FocusRequester()
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalTour provides Tour(), LocalToasts provides remember { ToastState() }) {
+                    TourHost {
+                        BackHandler { told += "page" }
+                        if ("under" in open) LyrifySheet(onDismiss = { close("under") }) { Text("Wren") }
+                        if ("top" in open) when (surface) {
+                            "a sheet", "two sheets" -> LyrifySheet(onDismiss = { close("top") }) { Text("Auk") }
+                            "a sheet of steps" -> SheetFlow("step", onDismiss = { close("top") }) { LyrifySheet(onDismiss = {}) { Text(it) } }
+                            "a sheet typed in" -> LyrifySheet(onDismiss = { close("top") }) {
+                                LyrifyField("Auk", {}, Modifier.focusRequester(field))
+                                LaunchedEffect(Unit) { field.requestFocus() }
+                            }
+                            "a dialog", "a dialog over a sheet" -> ConfirmDialog("Auk", "Yes", "No", onConfirm = {}, onDismiss = { close("top") })
+                            "a menu" -> LyrifyMenu(expanded = true, onDismiss = { close("top") }) { Text("Auk") }
+                        }
+                    }
+                }
+            }
+        }
+        // Who answers one Back after another.
+        val expected = mapOf(
+            "a page" to listOf("page"),
+            "a sheet" to listOf("top", "page"),
+            "a sheet of steps" to listOf("top", "page"),
+            "a sheet typed in" to listOf("top", "page"),
+            "two sheets" to listOf("top", "under", "page"),
+            "a dialog" to listOf("top", "page"),
+            "a dialog over a sheet" to listOf("top", "under", "page"),
+            "a menu" to listOf("top", "page"),
+        )
+        fun answers(swipe: Boolean) = expected.mapValues { (name, backs) ->
+            surface = name
+            open += backs - "page"
+            compose.settle()
+            told.clear()
+            backs.flatMap {
+                compose.phonesBack(swipe)
+                compose.settle()
+                told.toList().also { told.clear() }.ifEmpty { listOf("nobody") }
+            }.also {
+                open.clear()
+                compose.settle()
+            }
+        }
+        assertEquals("the button", expected, answers(swipe = false))
+        if (Build.VERSION.SDK_INT >= 36) assertEquals("a swipe", expected, answers(swipe = true))
+    }
+
+    @Test
+    @Config(sdk = [34, 36])
+    fun thePhonesBackOnASheetAtWorkIsNobodysAndClosesItOnceItIsDone() {
+        var works by mutableStateOf(true)
+        var open by mutableStateOf(true)
+        val told = mutableListOf<String>()
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalTour provides Tour(), LocalToasts provides remember { ToastState() }) {
+                    TourHost {
+                        BackHandler { told += "page" }
+                        if (open) {
+                            LyrifySheet(
+                                onDismiss = {
+                                    told += "sheet"
+                                    open = false
+                                },
+                                dismissible = !works,
+                            ) { Text("Auk") }
+                        }
+                    }
+                }
+            }
+        }
+        compose.settle()
+        compose.phonesBack()
+        compose.settle()
+        assertEquals("at work", emptyList<String>() to true, told to compose.sheetShows("Auk"))
+        assertFalse(compose.activity.isFinishing)
+        works = false
+        compose.settle()
+        compose.phonesBack()
+        compose.settle()
+        assertEquals("done", listOf("sheet") to false, told to compose.sheetShows("Auk"))
+    }
+
+    @Test
+    fun backOverTheTourClosesASheetOfTheShellsFirstAsItsWindowIsOnTop() {
+        val tour = Tour()
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var sheet by mutableStateOf(true)
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalTour provides tour, LocalToasts provides remember { ToastState() }) {
+                    TourHost {
+                        TourShell(nav, songs = true, bar = false, ownSong = false)
+                        if (sheet) LyrifySheet(onDismiss = { sheet = false }) { Text("Wren") }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        fun waits(what: String, done: () -> Boolean) = compose.waitUntil(what, 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            done()
+        }
+        compose.runOnUiThread { tour.start() }
+        waits("the tour shows") { said(hasText(sharedWords("tour_skip"))) }
+        compose.phonesBack()
+        waits("the sheet stays") { !sheet }
+        assertNotNull("Back skipped the tour under the sheet", tour.state)
+        waits("the sheet's window stays") { WindowInspector.getGlobalWindowViews().size == 1 }
+        compose.phonesBack()
+        assertNull(tour.state)
     }
 
     @Test
@@ -988,13 +1468,13 @@ class AppShellTest {
     @Test
     fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() {
         showShell(Tour(ended = true), track = null)
-        val eyebrow = sharedWords("whats_new_eyebrow", RELEASES.first().name).uppercase()
+        val eyebrow = sharedWords("whats_new_eyebrow", whatsNewDue(0, BuildConfig.VERSION_CODE).first().name).uppercase()
         runCatching { compose.waitUntil(30_000) { compose.onAllNodes(hasText(eyebrow)).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText(eyebrow).assertExists()
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), setContent: (@Composable () -> Unit) -> Unit = compose::setContent, change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), settings: Settings = Settings(nav = NavSettings(setupDone = true)), setContent: (@Composable () -> Unit) -> Unit = compose::setContent, change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -1015,7 +1495,7 @@ class AppShellTest {
                 CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph, LocalTour provides tour) {
                     TourHost {
                         AppShell(
-                            settings = Settings(nav = NavSettings(setupDone = true)),
+                            settings = settings,
                             onSettings = {},
                             ledger = ledger,
                             counts = emptyMap(),
@@ -1340,6 +1820,497 @@ class AppShellTest {
         compose.runOnUiThread { checkNotNull(newestNavigator).close(FullScreen.FullLyrics) }
         compose.waitUntil("the lyrics have left", 10_000) { drawn(lyrics) == 0 }
         assertEquals("the lyrics closed", 1 to listOf(true, false), views())
+    }
+
+    private val closeSheet = hasContentDescription("Close sheet")
+
+    /** What scrolls in a song's sheet and in the player's menu, and in it the head with the song's title and a tile. */
+    private val sheetContent = hasScrollAction() and hasAnyDescendant(hasText("Add to…"))
+    private val sheetHead = hasText("Paper Lantern") and hasAnyAncestor(sheetContent)
+    private val sheetTile = hasText("Add to…") and hasAnyAncestor(sheetContent)
+    private val songsMore = hasContentDescription("More for Paper Lantern")
+    private val playersMore = hasContentDescription("More options")
+
+    private fun openASongsSheet() {
+        showShell(Tour(), track = null)
+        openTheSheet(songsMore)
+    }
+
+    private fun openThePlayersMenu() {
+        showShellPlaying()
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        openTheSheet(playersMore)
+    }
+
+    private fun openTheSheet(more: SemanticsMatcher) {
+        compose.waitUntil("its button shows", 10_000) { said(more) }
+        compose.onNode(more).performClick()
+        compose.waitUntil("the sheet shows", 10_000) { said(sheetContent) }
+        compose.waitForIdle()
+    }
+
+    /**
+     * A finger's drag down by [px] from [at] on [from], in [moves] [step] ms apart, what it drags laid out after each; then
+     * [turn] px up and half of that down again, [pause] ms still, [back] px up in [backs] moves, and the lift after [rest]
+     * ms; [held] runs before the lift and [lifted] before a frame is drawn after it.
+     */
+    private fun dragDown(from: SemanticsMatcher, px: Float, moves: Int = 31, turn: Float = 0f, back: Float = 0f, backs: Int = 5, pause: Long = 0, rest: Long = 0, step: Long = 16, held: () -> Unit = {}, lifted: () -> Unit = {}, at: TouchInjectionScope.() -> Offset = { center }) {
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNode(from).performTouchInput { down(at()) }
+            val way = List(moves) { px / moves } + if (turn > 0f) List(5) { -turn / 5 } + List(5) { turn / 10 } else emptyList()
+            (way + if (back > 0f) List(backs) { -back / backs } else emptyList()).forEachIndexed { n, by ->
+                compose.onNode(from).performTouchInput {
+                    // In the move's own block: a wait alone in one is lost.
+                    if (n == way.size) advanceEventTime(pause)
+                    moveBy(Offset(0f, by), step)
+                }
+                compose.waitForIdle()
+            }
+            held()
+            compose.onNode(from).performTouchInput {
+                advanceEventTime(rest)
+                up()
+            }
+            lifted()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+    }
+
+    /** The open sheet closes by a drag down over half the screen, begun at [at] on [from], and what it lay over, with [under], stays. */
+    private fun closesByADrag(from: SemanticsMatcher, under: SemanticsMatcher, moves: Int = 31, at: TouchInjectionScope.() -> Offset = { center }) {
+        val before = checkNotNull(newestNavigator).state
+        dragDown(from, compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height / 2, moves, at = at)
+        compose.waitUntil("the sheet stays", 10_000) { !said(closeSheet) }
+        assertEquals(before, checkNotNull(newestNavigator).state)
+        assertTrue(said(under))
+    }
+
+    /** The open sheet, scrolled to its end, scrolls back by a drag down over a third of that, and stays where it is. */
+    private fun scrollsBeforeItCloses() {
+        fun at() = compose.onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        fun top() = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).getUnclippedBoundsInRoot().top
+        val end = at().maxValue()
+        assertTrue("only $end px to scroll", end > 120)
+        compose.onNode(sheetContent).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, end) }
+        compose.waitForIdle()
+        assertEquals("at its end", end, at().value(), 1f)
+        val before = top()
+        dragDown(sheetContent, end / 3)
+        assertTrue("it did not scroll: ${at().value()} of $end", at().value() < end - 20)
+        assertTrue(said(closeSheet))
+        assertEquals(before, top())
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromItsHandleClosesASongsSheet() {
+        openASongsSheet()
+        closesByADrag(hasTestTag(SHEET_HANDLE_TAG), songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromItsHeadClosesASongsSheet() {
+        openASongsSheet()
+        closesByADrag(sheetHead, songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromATileClosesASongsSheetAtItsTop() {
+        openASongsSheet()
+        closesByADrag(sheetTile, songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownScrollsASongsSheetThatIsScrolledDownAndClosesNothing() {
+        openASongsSheet()
+        scrollsBeforeItCloses()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromItsHandleClosesThePlayersMenu() {
+        openThePlayersMenu()
+        closesByADrag(hasTestTag(SHEET_HANDLE_TAG), playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromItsHeadClosesThePlayersMenu() {
+        openThePlayersMenu()
+        closesByADrag(sheetHead, playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromATileClosesThePlayersMenuAtItsTop() {
+        openThePlayersMenu()
+        closesByADrag(sheetTile, playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownScrollsThePlayersMenuThatIsScrolledDownAndClosesNothing() {
+        openThePlayersMenu()
+        scrollsBeforeItCloses()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aDragDownTheMiddleOfAPhonesScreenClosesASongsSheet() {
+        openASongsSheet()
+        closesByADrag(closeSheet, songsMore, moves = 25) { Offset(centerX, height * 0.4f) }
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aDragDownFromAboveItClosesASongsSheet() {
+        openASongsSheet()
+        // Its card's top edge is 9 dp over its handle.
+        val handle = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).fetchSemanticsNode().boundsInRoot.top
+        closesByADrag(closeSheet, songsMore) { Offset(centerX, (handle - 9.dp.toPx()) / 2) }
+    }
+
+    /**
+     * The open sheet itself pulled [down] px, [turn] up and half of that down again, then after [pause] ms [back] up in
+     * [backs] moves, by a finger that rests for [rest] ms before the lift, with what happens while it is [held] and [on] px
+     * more down after that; its content [scrolled] by so many px before. By its content, by the strip around its handle, [strip] dp below the card's top edge
+     * and [beside] dp from its middle, or by [what] doesn't scroll: its footer, a message.
+     */
+    private data class Pull(val down: Float, val turn: Float = 0f, val back: Float = 0f, val backs: Int = 5, val pause: Long = 0, val rest: Long = 300, val scrolled: Float = 0f, val step: Long = 16, val strip: Float? = null, val beside: Float = 0f, val what: SemanticsMatcher? = null, val held: () -> Unit = {}, val on: Float = 0f)
+
+    /** Which of [pulls] close the open sheet, never drawn higher on its way than it was let go; one that doesn't leaves it where it was. [open] opens it again, [content] is what scrolls in it, and [ready] runs before each. */
+    private fun closing(pulls: Map<String, Pull>, content: SemanticsMatcher = sheetContent, ready: () -> Unit = {}, open: () -> Unit): List<String> {
+        val slop = ViewConfiguration.get(compose.activity).scaledTouchSlop
+        // Null once it has left, which can be before the scrim has.
+        fun top() = compose.onAllNodes(hasTestTag(SHEET_HANDLE_TAG)).fetchSemanticsNodes().firstOrNull()?.positionInRoot?.y
+        return pulls.filter { (what, pull) ->
+            if (!said(closeSheet)) open()
+            fun at() = compose.onNode(content).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            compose.onNode(content).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, pull.scrolled - at()) }
+            compose.waitForIdle()
+            assertEquals("$what: scrolled", pull.scrolled, at(), 1f)
+            ready()
+            val rest = checkNotNull(top())
+            fun goneOrBack() = !said(closeSheet) || top()?.let { abs(it - rest) <= 1f } == true
+            val still = pull.what?.let { compose.onNode(it).fetchSemanticsNode().boundsInRoot.center.y }
+            val tops = mutableListOf<Float>()
+            dragDown(closeSheet, (if (still == null) pull.scrolled else 0f) + pull.down + slop, turn = pull.turn, back = pull.back, backs = pull.backs, pause = pull.pause, rest = pull.rest, step = pull.step, held = {
+                val at = checkNotNull(top())
+                pull.held()
+                assertEquals("$what: under the finger till it lifts", at, top())
+                if (pull.on > 0f) {
+                    compose.onNode(closeSheet).performTouchInput { moveBy(Offset(0f, pull.on)) }
+                    compose.waitForIdle()
+                    assertEquals("$what: follows it on", at + pull.on, checkNotNull(top()), 1f)
+                }
+            }, lifted = {
+                do {
+                    top()?.let { tops += it }
+                    compose.mainClock.advanceTimeByFrame()
+                } while (tops.size < 600 && !goneOrBack())
+            }) {
+                // The card begins 9 dp over its handle.
+                Offset(centerX + pull.beside.dp.toPx(), still ?: pull.strip?.let { rest + (it - 9).dp.toPx() } ?: (height * 0.4f))
+            }
+            compose.waitUntil("$what: gone or back, not ${top()?.minus(rest)} px under its place", 10_000) { goneOrBack() }
+            compose.waitForIdle()
+            val open = said(closeSheet)
+            if (open) assertEquals("$what: back in its place", rest, checkNotNull(top()), 1f) else assertEquals("$what: up before it left, of $tops", tops.first(), tops.min(), 1f)
+            !open
+        }.keys.toList()
+    }
+
+    /** [px] of this screen for [dp]. */
+    private fun px(dp: Float) = with(compose.density) { dp.dp.toPx() }
+
+    /** About a third of the sheet, well short of half. */
+    private val third get() = compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height * 0.3f
+
+    private fun closesByPullsThatRest(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "a third, still for 41 ms" to Pull(third, rest = 41),
+            "a third, still for 300 ms" to Pull(third),
+            "a third left of a slow finger that scrolled first" to Pull(third, scrolled = 144f, rest = 150, step = 150),
+            "57 dp" to Pull(px(57f)),
+            "a third, a tremble of 1.9 dp up" to Pull(third, back = px(1.9f)),
+        )
+        assertEquals(pulls.keys.toList(), closing(pulls) { openTheSheet(more) })
+    }
+
+    private fun staysByPullsThatDoNotCount(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "55 dp" to Pull(px(55f)),
+            "a third, 20 px up, lifted at once" to Pull(third, back = 20f, rest = 0),
+            "a third, 20 px up, still" to Pull(third, back = 20f),
+            "a third, 2.1 dp up, still" to Pull(third, back = px(2.1f)),
+            "a third, all of it up again, still" to Pull(third, back = third),
+            "a third left of a scroll, 20 px up, still" to Pull(third, back = 20f, scrolled = 144f),
+            // The scroll's own fling: Material has the sheet back up before anything of KJB's is asked.
+            "a third left of a scroll, 1 dp up as it lifts" to Pull(third, back = px(1f), pause = 300, rest = 0, scrolled = 144f),
+        )
+        assertEquals(emptyList<String>(), closing(pulls) { openTheSheet(more) })
+    }
+
+    private fun closesByItsHandle(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "a third, still for 41 ms" to Pull(third, rest = 41, strip = 11f),
+            "a third, still for 300 ms" to Pull(third, strip = 11f),
+            "57 dp" to Pull(px(57f), strip = 11f),
+            "the strip's top edge" to Pull(third, strip = 1f),
+            "the strip's bottom edge" to Pull(third, strip = 21f),
+            "beside the handle" to Pull(third, strip = 11f, beside = -100f),
+            "a third, a tremble of 1.9 dp up" to Pull(third, back = px(1.9f), strip = 11f),
+        )
+        assertEquals(pulls.keys.toList(), closing(pulls) { openTheSheet(more) })
+    }
+
+    private fun staysByItsHandle(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "55 dp" to Pull(px(55f), strip = 11f),
+            "a third, 20 px up, lifted at once" to Pull(third, back = 20f, rest = 0, strip = 11f),
+            "a third, 20 px up, still" to Pull(third, back = 20f, strip = 11f),
+            "a third, 2.1 dp up, still" to Pull(third, back = px(2.1f), strip = 11f),
+        )
+        assertEquals(emptyList<String>(), closing(pulls) { openTheSheet(more) })
+    }
+
+    /**
+     * A finger that goes up as it lifts: the open sheet closes while that is less than 2 dp, in however many moves, and goes
+     * back up from there on. By each of [grips]; the rest as [closing] has it.
+     */
+    private fun closesByALiftThatGoesUpLessThan2Dp(grips: Map<String, Pull>, content: SemanticsMatcher = sheetContent, ready: () -> Unit = {}, open: () -> Unit) {
+        val closes = grips.flatMap { (by, grip) ->
+            listOf(0L, 300L).flatMap { pause ->
+                listOf(0.5f, 1f, 1.9f).flatMap { up ->
+                    listOf(1, 2, 5).map { backs -> "$by, still for $pause ms, $up dp up in $backs" to grip.copy(back = px(up), backs = backs, pause = pause, rest = 0) }
+                }
+            } + listOf(
+                "$by, a flick of 40 dp down" to grip.copy(down = px(40f), step = 4, rest = 0),
+                "$by, 10 dp up and 5 down again, 1 dp up" to grip.copy(turn = px(10f), back = px(1f), pause = 300, rest = 0),
+            )
+        }
+        val deep = compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height * 0.55f
+        val stays = grips.flatMap { (by, grip) ->
+            listOf(
+                "$by, 2.1 dp up in 1" to grip.copy(back = px(2.1f), backs = 1, pause = 300, rest = 0),
+                "$by, 2.1 dp up in 5" to grip.copy(back = px(2.1f), pause = 300, rest = 0),
+                "$by, 10 dp up and 5 down again, 2.1 dp up" to grip.copy(turn = px(10f), back = px(2.1f), pause = 300, rest = 0),
+                "$by, 6 dp up" to grip.copy(back = px(6f), backs = 3, pause = 300, rest = 0),
+                "$by, 12 dp up with no rest" to grip.copy(back = px(12f), rest = 0),
+                "$by, over half its way down, 6 dp up" to grip.copy(down = deep, back = px(6f), backs = 3, pause = 300, rest = 0),
+                "$by, 54 dp left, 1 dp up" to grip.copy(down = px(55f), back = px(1f), pause = 300, rest = 0),
+            )
+        }
+        assertEquals(closes.map { it.first }, closing((closes + stays).toMap(), content, ready, open))
+    }
+
+    /** The open sheet's handle: nothing for TalkBack to read or do, its strip 22 dp high and no reach above the card, and a tap anywhere on it does nothing. */
+    private fun theHandleOnlyDrags() {
+        val handle = compose.onNode(hasTestTag(SHEET_HANDLE_TAG), useUnmergedTree = true)
+        assertEquals(listOf("BackgroundColor", "Shape", "TestTag"), handle.fetchSemanticsNode().config.map { it.key.name }.sorted())
+        val bounds = handle.fetchSemanticsNode().boundsInRoot
+        assertEquals("36 dp wide", px(36f), bounds.width, 1f)
+        assertEquals("4 dp high", px(4f), bounds.height, 1f)
+        assertEquals("to the content", px(13f), compose.onNode(sheetContent).fetchSemanticsNode().positionInRoot.y - bounds.top, 1f)
+        val before = checkNotNull(newestNavigator).state
+        for (strip in listOf(1f, 11f, 21f)) {
+            compose.onNode(closeSheet).performTouchInput { click(Offset(centerX, bounds.top + (strip - 9).dp.toPx())) }
+            // Time for what it might have begun.
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.waitUntil("a tap $strip dp down: open and in its place", 10_000) { said(closeSheet) && handle.fetchSemanticsNode().boundsInRoot == bounds }
+            assertEquals(before, checkNotNull(newestNavigator).state)
+        }
+        // Compose widens a small touch area to 48 dp, where nothing else is hit.
+        for (above in listOf(1f, 6f, 12f)) {
+            compose.onNode(closeSheet).performTouchInput { down(Offset(centerX, bounds.top - (9 + above).dp.toPx())) }
+            repeat(10) {
+                compose.onNode(closeSheet).performTouchInput { moveBy(Offset(0f, 10.dp.toPx())) }
+                compose.waitForIdle()
+            }
+            assertEquals("a finger from $above dp above the card", bounds, handle.fetchSemanticsNode().boundsInRoot)
+            compose.onNode(closeSheet).performTouchInput { cancel() }
+            compose.waitForIdle()
+        }
+        // TalkBack's way to close it.
+        assertNotNull(compose.onNode(closeSheet).fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick))
+    }
+
+    /** The content of the open sheet, scrolled down, flung to its top by a quick short finger: the sheet stays where it is. */
+    private fun staysByAFlingToItsTop() {
+        fun at() = compose.onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        fun top() = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).getUnclippedBoundsInRoot().top
+        val before = top()
+        compose.onNode(sheetContent).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 144f) }
+        compose.waitForIdle()
+        assertEquals("scrolled", 144f, at(), 1f)
+        dragDown(sheetContent, ViewConfiguration.get(compose.activity).scaledTouchSlop + 60f, moves = 3)
+        compose.waitUntil("flung to its top", 10_000) { at() == 0f }
+        // Time for what is left of the fling.
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertTrue(said(closeSheet))
+        assertEquals(before, top())
+    }
+
+    // Large text on a short screen, so both sheets have enough to scroll.
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullThatRestsBeforeTheLiftClosesASongsSheetFrom56Dp() {
+        RuntimeEnvironment.setFontScale(2f)
+        openASongsSheet()
+        closesByPullsThatRest(songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullThatRestsBeforeTheLiftClosesThePlayersMenuFrom56Dp() {
+        RuntimeEnvironment.setFontScale(2f)
+        openThePlayersMenu()
+        closesByPullsThatRest(playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aSongsSheetPulledLessThan56DpOrMovedUpAgainGoesBack() {
+        RuntimeEnvironment.setFontScale(2f)
+        openASongsSheet()
+        staysByPullsThatDoNotCount(songsMore)
+        staysByAFlingToItsTop()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun thePlayersMenuPulledLessThan56DpOrMovedUpAgainGoesBack() {
+        RuntimeEnvironment.setFontScale(2f)
+        openThePlayersMenu()
+        staysByPullsThatDoNotCount(playersMore)
+        staysByAFlingToItsTop()
+    }
+
+    private val infoContent = hasScrollAction() and hasAnyDescendant(isHeading() and hasText("Song info"))
+
+    /** From a song's open sheet to its info, which has a footer. */
+    private fun toItsInfo() {
+        compose.onNode(hasText("Song info")).performScrollTo().performClick()
+        compose.waitUntil("its info shows", 10_000) { said(hasText("Edit tags")) && !said(sheetContent) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aLiftThatGoesUpLessThan2DpClosesASongsSheet() {
+        openASongsSheet()
+        closesByALiftThatGoesUpLessThan2Dp(mapOf("content" to Pull(third), "handle" to Pull(third, strip = 11f))) { openTheSheet(songsMore) }
+    }
+
+    /** A song's info open in the shell, for [pulls] that get what says a message, what readies each with "Kept" on it, and what opens it again. */
+    private fun onASongsInfoWithAMessage(pulls: (say: (String) -> Unit, ready: () -> Unit, open: () -> Unit) -> Unit) {
+        RuntimeEnvironment.setFontScale(2f)
+        val toasts = ToastState()
+        showShell(Tour(), track = null, toasts = toasts)
+        val scope = CoroutineScope(Dispatchers.Main)
+        val say: (String) -> Unit = { words -> compose.runOnUiThread { scope.launch { toasts.show(words) } } }
+        val open = {
+            openTheSheet(songsMore)
+            toItsInfo()
+        }
+        open()
+        pulls(say, {
+            say("Kept")
+            compose.waitUntil("the message shows", 10_000) { said(hasText("Kept")) }
+            compose.waitForIdle()
+        }, open)
+        scope.cancel()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aLiftThatGoesUpLessThan2DpClosesASongsInfoByItsFooterAndAMessage() = onASongsInfoWithAMessage { _, ready, open ->
+        val grips = mapOf("footer" to Pull(third, scrolled = 144f, what = hasText("Edit tags")), "message" to Pull(third, scrolled = 144f, what = hasText("Kept")))
+        closesByALiftThatGoesUpLessThan2Dp(grips, infoContent, ready, open)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullOfAMessageThatLeavesUnderTheFingerClosesASongsInfo() = onASongsInfoWithAMessage { _, ready, open ->
+        val pull = Pull(third, scrolled = 144f, what = hasText("Kept"), on = px(40f), held = {
+            compose.mainClock.advanceTimeBy(3_300)
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(200)
+            assertFalse("the message has left", said(hasText("Kept")))
+        })
+        assertEquals(listOf("still for 3.5 s"), closing(mapOf("still for 3.5 s" to pull), infoContent, ready, open))
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullOfAMessageThatANewerOneReplacesClosesASongsInfo() = onASongsInfoWithAMessage { say, ready, open ->
+        val pull = Pull(third, scrolled = 144f, what = hasText("Kept"), held = {
+            say("Newer")
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(300)
+            assertEquals("the newer one alone", true to false, said(hasText("Newer")) to said(hasText("Kept")))
+        })
+        assertEquals(listOf("a newer message"), closing(mapOf("a newer message" to pull), infoContent, ready, open))
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullOfItsFooterCountsWhereverItsContentIsScrolledTo() {
+        RuntimeEnvironment.setFontScale(2f)
+        openASongsSheet()
+        toItsInfo()
+        val button = hasText("Edit tags")
+        val pulls = listOf(0f, 144f).flatMap { scrolled ->
+            listOf(
+                "$scrolled px, a third, still" to Pull(third, scrolled = scrolled, what = button),
+                "$scrolled px, 57 dp, still" to Pull(px(57f), scrolled = scrolled, what = button),
+                "$scrolled px, 55 dp, still" to Pull(px(55f), scrolled = scrolled, what = button),
+                "$scrolled px, a third, 20 px up, still" to Pull(third, back = 20f, scrolled = scrolled, what = button),
+            )
+        }.toMap()
+        val closed = closing(pulls, infoContent) {
+            openTheSheet(songsMore)
+            toItsInfo()
+        }
+        assertEquals(listOf("0.0 px, a third, still", "0.0 px, 57 dp, still", "144.0 px, a third, still", "144.0 px, 57 dp, still"), closed)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aPullOfItsHandleThatRestsBeforeTheLiftClosesASongsSheetFrom56Dp() {
+        openASongsSheet()
+        closesByItsHandle(songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aPullOfItsHandleThatRestsBeforeTheLiftClosesThePlayersMenuFrom56Dp() {
+        openThePlayersMenu()
+        closesByItsHandle(playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aSongsSheetsHandleOnlyDragsItAndLessThan56DpOrAMoveUpGoesBack() {
+        openASongsSheet()
+        theHandleOnlyDrags()
+        staysByItsHandle(songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun thePlayersMenusHandleOnlyDragsItAndLessThan56DpOrAMoveUpGoesBack() {
+        openThePlayersMenu()
+        theHandleOnlyDrags()
+        staysByItsHandle(playersMore)
     }
 
     /** Once the message [text] is drawn: whether it is said, in the window that shows [what]. */
@@ -1820,5 +2791,26 @@ class MainActivityGraphTest {
         } finally {
             kjb.pause().stop().destroy()
         }
+    }
+}
+
+/** A phone that refuses KJB's network callback the first [refusals] times, as some on Android 11 now and then do. */
+@Implements(ConnectivityManager::class)
+class RefusesNetworkCallback : ShadowConnectivityManager() {
+    @Implementation
+    public override fun registerDefaultNetworkCallback(networkCallback: ConnectivityManager.NetworkCallback) {
+        if (networkCallback.javaClass.name.startsWith("app.lyrify.")) {
+            if (refusals > 0) {
+                refusals--
+                throw SecurityException("Package android does not belong to 10123")
+            }
+            taken += networkCallback
+        }
+        super.registerDefaultNetworkCallback(networkCallback)
+    }
+
+    companion object {
+        var refusals = 0
+        val taken = mutableListOf<ConnectivityManager.NetworkCallback>()
     }
 }

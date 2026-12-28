@@ -84,7 +84,7 @@ object PlayerGraph {
             copy = { campCopy(HuddleGraph.camp(app).view.value, it, playing = it.id == core?.book?.value?.currentId) },
             split = { campSplit(HuddleGraph.camp(app).view.value, it, playing = it.id == core?.book?.value?.currentId) { queueLabel(app, core?.book?.value ?: QueueBook(), it) } },
         ).also { created ->
-            scope.launch { created.followLibrary(LibraryGraph.repository(app).state) }
+            scope.launch { created.followLibrary(LibraryGraph.repository(app).state) { HuddleGraph.files(app).queuedAs(it) } }
         }
     }.also { core = it }
 

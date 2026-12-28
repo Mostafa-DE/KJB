@@ -3,11 +3,16 @@ package app.lyrify.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -21,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
@@ -28,6 +34,7 @@ import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampCopy
 import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampMoment
 import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampPlayer
@@ -39,6 +46,7 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CampVisit
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Invites
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.campLink
@@ -59,6 +67,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -149,6 +158,33 @@ class CampIosTest {
         val pixels = onNodeWithTag(CAMP_REACTION_TAG, useUnmergedTree = true).captureToImage().toPixelMap()
         val drawn = (0 until pixels.width).flatMap { x -> (0 until pixels.height).map { y -> pixels[x, y] } }
         assertTrue(drawn.any { maxOf(it.red, it.green, it.blue) - minOf(it.red, it.green, it.blue) > 0.4f }, "the fire's colours")
+    }
+
+    @Test
+    fun aLongNameGivesWayToWhatTheyDidInAMovesBubbleAndVoiceOverHearsItWhole() = runComposeUiTest {
+        val long = CampFace("W".repeat(Invites.NAME_MAX), "f-auk", you = false, host = false, away = false)
+        val skip = assertNotNull(campNote(CampMoment.Moved("c-1", "s-auk", CampAction.NEXT), "s-wren", clean = false, social = true, { long }, emptyList()))
+        var note by mutableStateOf(IndexedValue(0, skip))
+        mainClock.autoAdvance = false
+        setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    Box(Modifier.width(360.dp)) { key(note.index) { CampBubble(note.value, tail = 100f, onReply = {}, onGone = {}) } }
+                }
+            }
+        }
+        /** The bubble's picture for [next], a second in. */
+        fun drawn(next: CampNote): IntArray {
+            runOnIdle { note = IndexedValue(note.index + 1, next) }
+            waitForIdle()
+            mainClock.advanceTimeBy(1_000)
+            return onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).captureToImage().toPixelMap().buffer
+        }
+        // What they did is drawn to its last sign: another there makes another picture. The name is not whole.
+        assertContentEquals(drawn(skip), drawn(skip), "the same words, the same picture")
+        assertFalse(drawn(skip).contentEquals(drawn(skip.copy(words = skip.words.replace("⏭", "⏮")))), "the skip's sign is drawn")
+        assertFalse(drawn(skip).contentEquals(drawn(skip.copy(name = null))), "the name gives way")
+        onNodeWithContentDescription(long.name + " skipped the track ⏭", useUnmergedTree = true).assertExists()
     }
 
     @Test

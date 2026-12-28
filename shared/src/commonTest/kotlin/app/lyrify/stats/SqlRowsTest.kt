@@ -696,11 +696,11 @@ class SqlRowsTest {
 
         val PLAYS: String = """
             |plays:
-            |  '/music/Kit Calloway/Brass Bell.mp3',1800003600000,NULL,6000,0,'auto','playlist',0,-300,NULL,NULL,NULL,0,6100,NULL,'pl-7#q3',NULL,0,NULL
-            |  '/music/Kit Calloway/Brass Bell.mp3',1800007200000,NULL,400,0,NULL,NULL,NULL,NULL,NULL,'next',400,0,NULL,NULL,NULL,NULL,0,NULL
-            |  '/music/Kit Calloway/Paper Lantern.mp3',1799913600000,42,60000,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL,NULL,0,NULL
-            |  '/music/Kit Calloway/Paper Lantern.mp3',1800000000000,42,190000,1,'picked','playlist',1,180,'paper lantern|kit calloway|harbour glass|101','finished',201000,0,195000,'bluetooth','pl-7','30000>10000@31000',1,'mood'
-            |  '/music/Kit Calloway/Paper Lantern.mp3',1800010800000,43,120000,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,NULL,NULL,NULL,NULL,0,NULL
+            |  '/music/Kit Calloway/Brass Bell.mp3',1800003600000,NULL,6000,0,'auto','playlist',0,-300,NULL,NULL,NULL,0,6100,NULL,'pl-7#q3',NULL,0,NULL,3
+            |  '/music/Kit Calloway/Brass Bell.mp3',1800007200000,NULL,400,0,NULL,NULL,NULL,NULL,NULL,'next',400,0,NULL,NULL,NULL,NULL,0,NULL,4
+            |  '/music/Kit Calloway/Paper Lantern.mp3',1799913600000,42,60000,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL,NULL,0,NULL,7
+            |  '/music/Kit Calloway/Paper Lantern.mp3',1800000000000,42,190000,1,'picked','playlist',1,180,'paper lantern|kit calloway|harbour glass|101','finished',201000,0,195000,'bluetooth','pl-7','30000>10000@31000',1,'mood',1
+            |  '/music/Kit Calloway/Paper Lantern.mp3',1800010800000,43,120000,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,NULL,NULL,NULL,NULL,0,NULL,6
             |open_plays:
             |  '/music/Kit Calloway/Brass Bell.mp3',1800003600000,187500,6000,'0-6000'
             |interactions:
@@ -748,10 +748,10 @@ class SqlRowsTest {
 
         val HUDDLE: String = """
             |huddle_cards:
-            |  'm-1','f-wren',1,1800000000000,'{"k":"song","m":"for the drive","s":[{"t":"Paper Lantern","a":"Kit Calloway","l":"Harbour Glass","d":201000}]}',0,0,0
-            |  'm-2','f-wren',0,1800000001000,'{"k":"album","n":"Harbour Glass","s":[{"t":"Paper Lantern","a":"Kit Calloway","l":"Harbour Glass","d":201000},{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}]}',1,1,1
-            |  'm-3','f-auk',0,1800000002000,'{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}]}',1,1,1
-            |  'm-4','f-auk',0,1800000003000,'{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}],"f":{"h":"audio-mp3:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","x":"mp3","g":"Zm9vYmFyYmF6cXV4MTIzNA","o":"kjb-huddle.up.railway.app","z":8400000,"b":9,"e":1800086400000,"c":"QQQQQQQQQQQQQQQQQQQQQQ"}}',0,0,1
+            |  'm-1','f-wren',1,1800000000000,'{"k":"song","m":"for the drive","s":[{"t":"Paper Lantern","a":"Kit Calloway","l":"Harbour Glass","d":201000}]}',0,0,0,1
+            |  'm-2','f-wren',0,1800000001000,'{"k":"album","n":"Harbour Glass","s":[{"t":"Paper Lantern","a":"Kit Calloway","l":"Harbour Glass","d":201000},{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}]}',1,1,1,1
+            |  'm-3','f-auk',0,1800000002000,'{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}]}',1,1,1,1
+            |  'm-4','f-auk',0,1800000003000,'{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}],"f":{"h":"audio-mp3:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","x":"mp3","g":"Zm9vYmFyYmF6cXV4MTIzNA","o":"kjb-huddle.up.railway.app","z":8400000,"b":9,"e":1800086400000,"c":"QQQQQQQQQQQQQQQQQQQQQQ"}}',0,0,1,1
             |friend_plays:
             |  'f-auk',1800000000000,'Brass Bell','Kit Calloway','Harbour Glass',187500,0
             |  'f-wren',1799999999990,'Paper Lantern','Kit Calloway','Harbour Glass',201000,1
@@ -774,23 +774,23 @@ class SqlRowsTest {
             |  'c-3',1800000000009,'joined','f-auk',NULL,NULL,NULL
             |camp_recaps:
             |card m-4:
-            |  Received(id=m-4, friend=f-auk, at=1800000003000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=SongFile(hash=audio-mp3:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1, ext=mp3, fileId=Zm9vYmFyYmF6cXV4MTIzNA, host=kjb-huddle.up.railway.app, size=8400000, parts=9, expiresAt=1800086400000, key=null, token=null, campId=QQQQQQQQQQQQQQQQQQQQQQ, onRequest=false)), opened=false, dismissed=false)
+            |  Received(id=m-4, friend=f-auk, at=1800000003000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=SongFile(hash=audio-mp3:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1, ext=mp3, fileId=Zm9vYmFyYmF6cXV4MTIzNA, host=kjb-huddle.up.railway.app, size=8400000, parts=9, expiresAt=1800086400000, key=null, token=null, campId=QQQQQQQQQQQQQQQQQQQQQQ, onRequest=false)), opened=false, dismissed=false, played=true)
             |thread f-wren:
-            |  Received(id=m-2, friend=f-wren, at=1800000001000, card=Card(kind=ALBUM, songs=[CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000), CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=Harbour Glass, note=null, file=null), opened=true, dismissed=true)
+            |  Received(id=m-2, friend=f-wren, at=1800000001000, card=Card(kind=ALBUM, songs=[CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000), CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=Harbour Glass, note=null, file=null), opened=true, dismissed=true, played=true)
             |  Sent(id=m-1, friend=f-wren, at=1800000000000, card=Card(kind=SONG, songs=[CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000)], name=null, note=for the drive, file=null), delivered=false)
             |thread f-wren from 1:
             |  Sent(id=m-1, friend=f-wren, at=1800000000000, card=Card(kind=SONG, songs=[CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000)], name=null, note=for the drive, file=null), delivered=false)
             |received:
-            |  Received(id=m-3, friend=f-auk, at=1800000002000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=null), opened=true, dismissed=true)
-            |  Received(id=m-2, friend=f-wren, at=1800000001000, card=Card(kind=ALBUM, songs=[CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000), CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=Harbour Glass, note=null, file=null), opened=true, dismissed=true)
+            |  Received(id=m-3, friend=f-auk, at=1800000002000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=null), opened=true, dismissed=true, played=true)
+            |  Received(id=m-2, friend=f-wren, at=1800000001000, card=Card(kind=ALBUM, songs=[CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000), CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=Harbour Glass, note=null, file=null), opened=true, dismissed=true, played=true)
             |received f-auk:
-            |  Received(id=m-3, friend=f-auk, at=1800000002000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=null), opened=true, dismissed=true)
+            |  Received(id=m-3, friend=f-auk, at=1800000002000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=null), opened=true, dismissed=true, played=true)
             |cards:
-            |  Received(id=m-3, friend=f-auk, at=1800000002000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=null), opened=true, dismissed=true)
-            |  Received(id=m-2, friend=f-wren, at=1800000001000, card=Card(kind=ALBUM, songs=[CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000), CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=Harbour Glass, note=null, file=null), opened=true, dismissed=true)
+            |  Received(id=m-3, friend=f-auk, at=1800000002000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=null), opened=true, dismissed=true, played=true)
+            |  Received(id=m-2, friend=f-wren, at=1800000001000, card=Card(kind=ALBUM, songs=[CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000), CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=Harbour Glass, note=null, file=null), opened=true, dismissed=true, played=true)
             |  Sent(id=m-1, friend=f-wren, at=1800000000000, card=Card(kind=SONG, songs=[CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000)], name=null, note=for the drive, file=null), delivered=false)
             |cards 1 of them:
-            |  Received(id=m-3, friend=f-auk, at=1800000002000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=null), opened=true, dismissed=true)
+            |  Received(id=m-3, friend=f-auk, at=1800000002000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=null), opened=true, dismissed=true, played=true)
             |plays:
             |  FriendPlay(friend=f-auk, at=1800000000000, song=CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500), favourite=false)
             |  FriendPlay(friend=f-wren, at=1799999999990, song=CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000), favourite=true)
@@ -805,8 +805,8 @@ class SqlRowsTest {
             |folded but c-2:
             |  CampHistory(visits=[CampVisit(campId=c-2, startedAt=1800003600000, hosted=false, endedAt=1800007200000, lastSeen=1800007200000, togetherMs=3600000, friends={f-auk=3600000}, host=f-auk, others=0, inMs=3600000)], reactions=[], songs=[KeptCampSong(campId=c-2, at=1800003600000, hash=h-2, song=CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500))], moments=[], recaps=[CampRecap(campId=c-1, startedAt=1800000000000, endedAt=1800000300000, hosted=true, host=null, togetherMs=300000, inMs=300000, friends={f-wren=300000}, others=2, sent={🔥=1}, received={🎸=1}, loved={h-1=1}, songs=[RecapSong(hash=h-1, song=CardSong(title=Paper Lantern, artist=Kit Calloway, album=Harbour Glass, durationMs=201000), at=1800000000000, heardMs=201000), RecapSong(hash=h-2, song=CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500), at=1800000201000, heardMs=99000)], dedications=[RecapDedication(from=f-wren, to=own, hash=h-1, note=for you, thanked=false)], otherDedications=0, goodbyes=[], joins=1, breaks=0, lost=0, celebrations=0, newHost=null, closing=null)])
             |huddle_cards:
-            |  'm-3','f-auk',0,1800000002000,'{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}]}',1,1,1
-            |  'm-4','f-auk',0,1800000003000,'{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}],"f":{"h":"audio-mp3:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","x":"mp3","g":"Zm9vYmFyYmF6cXV4MTIzNA","o":"kjb-huddle.up.railway.app","z":8400000,"b":9,"e":1800086400000,"c":"QQQQQQQQQQQQQQQQQQQQQQ"}}',0,0,1
+            |  'm-3','f-auk',0,1800000002000,'{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}]}',1,1,1,1
+            |  'm-4','f-auk',0,1800000003000,'{"k":"song","s":[{"t":"Brass Bell","a":"Kit Calloway","l":"Harbour Glass","d":187500}],"f":{"h":"audio-mp3:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","x":"mp3","g":"Zm9vYmFyYmF6cXV4MTIzNA","o":"kjb-huddle.up.railway.app","z":8400000,"b":9,"e":1800086400000,"c":"QQQQQQQQQQQQQQQQQQQQQQ"}}',0,0,1,1
             |friend_plays:
             |  'f-auk',1800000000000,'Brass Bell','Kit Calloway','Harbour Glass',187500,0
             |camp_visits:

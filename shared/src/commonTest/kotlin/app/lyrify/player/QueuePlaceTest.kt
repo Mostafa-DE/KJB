@@ -257,7 +257,7 @@ class QueuePlaceTest {
     fun eachLibraryReadGivesMovedSongsTheirNewPathAndTakesSongsGoneOutOfTheSavedQueues() = runTest {
         val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
         val read = MutableStateFlow<LibraryState>(LibraryState.Loading)
-        backgroundScope.launch { core.followLibrary(read) }
+        backgroundScope.launch { core.followLibrary(read) { null } }
         runCurrent()
         val kept = (1L..3L).map { song("Music/Night Ferry/Low Water $it.mp3", id = it) }
         core.edit { book -> book.newQueue("Car", kept.map { it.ref }, picked, currentTime)!!.book to Unit }
@@ -273,6 +273,22 @@ class QueuePlaceTest {
         read.value = LibraryState.Ready(Library.of(listOf(moved, again), Settings()))
         core.book.first { book -> book.queues.single().items.let { it.size < 2 || it.last().song.path == again.path } }
         assertEquals(listOf(moved.path, again.path), core.book.value.queues.single().items.map { it.song.path })
+    }
+
+    @Test
+    fun aFriendsSongIsAskedOfItsCardAndStaysAsItIsInTheQueuePlaying() = runTest {
+        val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
+        val read = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val (here, gone, kept) = listOf("here", "gone", "kept").map { SongRef("kjbfile://$it") }
+        val saved = song("KJB/Rook - Paper Lantern.mp3", id = 9)
+        backgroundScope.launch { core.followLibrary(read) { card -> if (card == kept) SongRef(saved.path) else card.takeIf { it != gone } } }
+        runCurrent()
+        core.switch { it.play(listOf(kept, gone), 0, picked, currentTime) }
+        core.edit { book -> book.newQueue("Car", listOf(here, gone, kept), picked, currentTime)!!.book to Unit }
+        read.value = LibraryState.Ready(Library.of(listOf(saved), Settings()))
+        val book = core.book.first { book -> book.queues.any { queue -> queue.items.any { it.song.path == saved.path } } }
+        assertEquals(listOf(here.path, saved.path), book.queue(book.saved.single())!!.items.map { it.song.path })
+        assertEquals(listOf(kept, gone), book.current!!.items.map { it.song })
     }
 
     @Test
@@ -497,7 +513,7 @@ class QueuePlaceTest {
         val kjb = Kjb(this, Files())
         // Not read yet: a first read that ends late would take the place the player is at then.
         val read = MutableStateFlow<LibraryState>(LibraryState.Loading)
-        backgroundScope.launch { kjb.core.followLibrary(read) }
+        backgroundScope.launch { kjb.core.followLibrary(read) { null } }
         kjb.tap(songs, 3, songsTab)
         kjb.listen(12_000)
         val uid = kjb.player.at!!.uid

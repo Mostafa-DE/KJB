@@ -11,9 +11,11 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.zip.ZipInputStream
 
 /** `books.json`: places, speeds, finished, chapters and the user's marks, kept and read back leniently. Made-up names only. */
 class BookStateTest {
@@ -259,5 +261,33 @@ class BookStateTest {
         val second = shelf(two, hidden = listOf(two[0])).books.single()
         assertEquals(emptyList<Chapter>(), bookChapters(second, state))
         assertNull(state.entryOf(second)?.chaptersStamp)
+    }
+
+    @Test
+    fun `the chapters left out at the cap are kept with the chapters`() {
+        val state = BookState().withChapters(single, "1:1", listOf(Chapter(0, 1_000, "One")), leftOut = 312)
+        assertEquals(312, state.entryOf(single)?.chaptersLeftOut)
+        val text = BooksJson.encode(state)
+        assertEquals(state, BooksJson.decode(text))
+        assertEquals(listOf(0, 100_000, 0), listOf("-312", "100000", "100001").map { BooksJson.decode(text.replace("\"chaptersLeftOut\":312", "\"chaptersLeftOut\":$it"))?.entryOf(single)?.chaptersLeftOut })
+    }
+
+    @Test
+    fun `the books 4_6_0 wrote read and write back the same, and a new read of their chapters changes the chapters alone`() {
+        val text = ZipInputStream(checkNotNull(javaClass.getResourceAsStream("/from-4.6.0/phone.zip"))).use { zip ->
+            generateSequence { zip.nextEntry }.first { it.name == "files/datastore/books.json" }
+            zip.readBytes().decodeToString()
+        }
+        var dropped = 0
+        val state = BooksJson.decode(text) { dropped += it }!!
+        assertEquals(0, dropped)
+        assertEquals(text, BooksJson.encode(state))
+
+        val file = song("Audiobooks/The Salt Archive.m4b", title = "The Salt Archive", artist = "Ada Quill", durationMs = 36_000_000).copy(sizeBytes = 300_000_000, modifiedAt = 1_800_000_000_000)
+        val archive = booksOf(listOf(file), BookMarks()).single()
+        val kept = state.entryOf(archive)!!
+        assertNotEquals("read once again", chaptersStamp(file), kept.chaptersStamp)
+        val written = BooksJson.encode(state.withChapters(archive, chaptersStamp(file), kept.chapters!!, leftOut = 40))
+        assertEquals(state.copy(books = state.books + (archive.id to kept.copy(chaptersStamp = chaptersStamp(file), chaptersLeftOut = 40))), BooksJson.decode(written))
     }
 }

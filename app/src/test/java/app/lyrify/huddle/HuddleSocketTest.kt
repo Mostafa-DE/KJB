@@ -1244,6 +1244,25 @@ class HuddleSocketTest {
         assertEquals(listOf(8L, 10L), socket.waiting(listOf(box), emptyMap())[box]?.map { it.seq })
     }
 
+    @Test(timeout = 30_000)
+    fun `the live link's ready and each msgs say the server's clock, which runs on by the time since boot`() = runBlocking {
+        val links = Links()
+        val boot = AtomicLong(5_000_000_000)
+        val time = ServerTime(boot::get)
+        val socket = HuddleSocket("wss://huddle.test/ws", "KJB/test", scope, links, clock = { now }, ticks = { ticks.addAndGet(1_000_000) }, jitter = { 1.0 }, times = times, time = time)
+        socket.open()
+        scope.launch { socket.inbox(listOf(box), emptyMap(), 200) }
+        val (link, events) = links.next()
+        events.opened(link)
+        assertNull(time.now())
+        events.text(link, ready)
+        assertEquals(now, time.now())
+        boot.addAndGet(7_000_000_000)
+        assertEquals(now + 7_000, time.now())
+        events.text(link, """{"t":"msgs","mailbox":"$box","messages":[],"more":false,"now":${now + 60_000}}""")
+        assertEquals(now + 60_000, time.now())
+    }
+
     @Test
     fun `a socket the server never says ready on is dropped at once, with no close`() = runBlocking {
         // Pinned before A7 moved the socket (lead): cancelled, as a server that said nothing would not answer a close.

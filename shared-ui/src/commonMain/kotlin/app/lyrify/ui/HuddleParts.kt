@@ -110,6 +110,7 @@ import app.lyrify.sharedui.huddle_maybe_title
 import app.lyrify.sharedui.huddle_new
 import app.lyrify.sharedui.huddle_not_delivered
 import app.lyrify.sharedui.huddle_not_found
+import app.lyrify.sharedui.huddle_not_played
 import app.lyrify.sharedui.huddle_note_quoted
 import app.lyrify.sharedui.huddle_paste
 import app.lyrify.sharedui.huddle_paused
@@ -117,6 +118,7 @@ import app.lyrify.sharedui.huddle_play_card
 import app.lyrify.sharedui.huddle_playing_now
 import app.lyrify.sharedui.huddle_send_song_to
 import app.lyrify.sharedui.huddle_title
+import app.lyrify.sharedui.nav_insights
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.StringResource
@@ -312,7 +314,7 @@ fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int = EQ_MS.si
 /**
  * Huddle at the end of the headers (user 2026-11-24): the sort chip's tonal pill ([LyrifyChip], as Library's "Title"),
  * with the glyph the user picked (2026-11-23), two friends huddled round a note (`ic_huddle`), the note cut
- * out of them, and the word Huddle; with [word] false, on a line too narrow for it ([huddleWord]), the glyph alone.
+ * out of them, and the word Huddle; with [word] false, on a line too narrow for it ([headerGiveWay]), the glyph alone.
  * While a friend plays now the note gives way to three coral bars ([Equaliser]) and a coral ring pulses out round the
  * pill; several playing, their count ([CountBadge]); before a name is picked, a small ink plus. With Remove animations,
  * and on a root that is not showing, the bars rest and the ring sits still round the pill. It reads the shell's one
@@ -413,6 +415,24 @@ internal fun HuddleButton(word: Boolean, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Insights just before Huddle at the end of the headers (user 2026-12-13): Huddle's tonal pill with Insights' bar chart at
+ * Huddle's glyph size, in the same ink, and the word Insights; with [word] false ([headerGiveWay]), the glyph alone.
+ */
+@Composable
+internal fun InsightsButton(word: Boolean, onClick: () -> Unit) {
+    val name = stringResource(Res.string.nav_insights)
+    LyrifyChip(
+        selected = false,
+        onClick = onClick,
+        role = Role.Button,
+        modifier = Modifier.semantics { contentDescription = name },
+        leading = { Icon(painterOf(glyph(Glyph.BAR_CHART)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(GLYPH)) },
+    ) {
+        if (word) Text(name, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+    }
+}
+
 /** A song's art for Huddle: its cover when [song] is in your library, else a pattern in the friend's [color] with a note (covers never travel). */
 @Composable
 fun FriendArt(song: Song?, color: Color, size: Dp, shape: Shape, modifier: Modifier = Modifier) {
@@ -425,10 +445,10 @@ fun FriendArt(song: Song?, color: Color, size: Dp, shape: Shape, modifier: Modif
     }
 }
 
-/** The friend's song glowing behind a card: your cover blurred, or their colour's pattern when you do not have it. */
+/** The friend's song glowing behind a card: your cover blurred, or their colour's pattern, when you do not have the song or the phone has no blur (Android 11). */
 @Composable
 fun BoxScope.FriendGlow(song: Song?, color: Color, blur: Dp, modifier: Modifier = Modifier) {
-    if (song == null) {
+    if (song == null || !blurs) {
         Box(modifier.matchParentSize().background(Brush.radialGradient(listOf(lerp(color, BrandLilac, 0.25f), color, lerp(color, BrandBlack, 0.5f)))))
         return
     }
@@ -578,7 +598,8 @@ fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: Stri
  * its length, [lengthMs], on a song's card), whether you have it ([have], or [some] of a list; a card you sent that
  * never got there, [undelivered], says so there instead) and a play button. Tilted a little, [tilt] degrees. A tap
  * opens the card; the play button plays it (or opens it, when it is not here). [id]: whose face, for its photo ([FriendFace]).
- * [had]: its file's audio was here already, as [HaveChip]; false for one this phone can't play ([hadHere]).
+ * [had]: its file's audio was here already, as [HaveChip]; false for one this phone can't play ([hadHere]). [unplayed]: a
+ * friend's song not played yet, a dot in the accent colour that TalkBack reads "Not played yet".
  * Sent to you's picking ([cardPicking]): held, [onHold] starts it; while it picks ([onPick] not null) a tap picks the card
  * and the play button's place shows whether it is picked, [pick] its place in the pick order ([PickMark]).
  */
@@ -604,6 +625,7 @@ fun Postcard(
     onHold: (() -> Unit)? = null,
     onPick: (() -> Unit)? = null,
     pick: Int? = null,
+    unplayed: Boolean = false,
 ) {
     val paper = if (LocalDarkTheme.current) DarkPaper else LightPaper
     val colors = MaterialTheme.colorScheme
@@ -659,6 +681,10 @@ fun Postcard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = lerp(color, colors.onSurface, 0.38f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (fresh) NewMark()
+                    if (unplayed) {
+                        val notPlayed = stringResource(Res.string.huddle_not_played)
+                        DotBadge(Modifier.semantics { contentDescription = notPlayed })
+                    }
                 }
                 Text(title, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 SongLength(lengthMs)
@@ -690,8 +716,8 @@ fun Postcard(
 /**
  * A card [kept] in the history as a postcard ([Postcard]), its songs matched in this library ([matcher], null while it is
  * read): with [name]'s face in [color] and "From <name>", or for one you sent "From you" (and Not delivered when it never
- * got there); New until a friend's is opened, and where the song's own file is while it is not here (fx8). The Huddle
- * page's Sent to you, its View all and "You and <name>" show them.
+ * got there); New until a friend's is opened, a dot till a play of it counts ([Received.played]), and where the song's own
+ * file is while it is not here (fx8). The Huddle page's Sent to you, its View all and "You and <name>" show them.
  */
 @Composable
 fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit, onHold: (() -> Unit)? = null, onPick: (() -> Unit)? = null, pick: Int? = null) {
@@ -722,6 +748,7 @@ fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatche
         onHold = onHold,
         onPick = onPick,
         pick = pick,
+        unplayed = (kept as? Received)?.played == false,
     )
 }
 
@@ -837,7 +864,7 @@ private val EQ_STILL = floatArrayOf(0.45f, 1f, 0.7f, 0.35f)
 /** The ring kept round each bar with a gap: as wide as the headers' glyph keeps its note clear of the friends. */
 private val EQ_GAP = 0.65.dp
 
-/** The headers' Huddle glyph's size in its pill: the header's icons' size, not a chip's 18 dp, so its note and bars read. */
+/** The headers' Huddle and Insights glyphs' size in their pills: the header's icons' size, not a chip's 18 dp, so its note and bars read. */
 private val GLYPH = 22.dp
 
 /** How far the note's cut reaches round it, on the glyph's 24 grid: 0.7 each side (the mockup's 1.4 knock-out stroke). */

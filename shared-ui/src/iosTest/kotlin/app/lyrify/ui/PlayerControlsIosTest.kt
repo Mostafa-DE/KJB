@@ -16,6 +16,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStorage
+import app.lyrify.books.BookStore
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Queue
@@ -26,17 +29,46 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SongsTabSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The player's controls on the iPhone (U3b-2): each button's spoken name, and what its tap asks of the player. */
 @OptIn(ExperimentalTestApi::class)
 class PlayerControlsIosTest {
+    private val own = OwnSettings()
+
+    /** For the heart, which asks for friends' songs: the iPhone's own takes its host from KJB's Info.plist. */
+    private val offline = OfflineGraph()
+
+    @BeforeTest
+    fun open() = own.start()
+
+    @AfterTest
+    fun close() {
+        offline.close()
+        own.close()
+    }
+
     private val player = FakePlayer()
     private val toasts = ToastState()
     private val seeks = mutableListOf<Long>()
     private val opened = mutableListOf<String>()
     private var ui by mutableStateOf(playing(SongsTabSource))
+    private val graph = object : UiGraph by offline {
+        override val books = BookStore(
+            object : BookStorage {
+                override suspend fun load() = BookState()
+                override suspend fun save(state: BookState) = true
+            },
+            CoroutineScope(Dispatchers.Unconfined),
+        )
+        override val chaptersFailed = MutableStateFlow(emptySet<String>())
+    }
 
     private fun playing(source: QueueSource): PlayerUi {
         val item = QueueItem(1, SongRef("Music/Wren - Paper Lantern.flac"))
@@ -45,7 +77,7 @@ class PlayerControlsIosTest {
     }
 
     private fun ComposeUiTest.showControls() = setContent {
-        CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) {
+        CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
             LyrifyTheme {
                 Column {
                     ProgressBar(ui, onTop = true, onSeek = { seeks += it })

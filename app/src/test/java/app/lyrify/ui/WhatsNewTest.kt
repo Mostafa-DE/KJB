@@ -1,19 +1,33 @@
 package app.lyrify.ui
 
+import android.graphics.Insets
+import android.view.Window
+import android.view.WindowInsets
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import app.lyrify.BuildConfig
 import app.lyrify.R
 import app.lyrify.huddle.CampPhase
@@ -34,7 +48,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * What's new (fx9, the owner's mockup whats-new-v1): once after an update, never on a new install, the releases since the
@@ -94,11 +109,30 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `KJB 4_6's release is this build's versionCode 26 with its cards, and 4_5's stays at 25`() {
-        assertEquals(listOf(26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
-        assertEquals(BuildConfig.VERSION_CODE, RELEASES.first().versionCode)
-        assertEquals(listOf("4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
-        val new = RELEASES.first()
+    fun `KJB 4_7's release is versionCode 27 with its six cards, the next after this build's while that is 26`() {
+        assertEquals(listOf(27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
+        for (version in listOf(26, 27)) assertEquals(version, whatsNewDue(0, version).first().versionCode)
+        // This build has no cards of its own: who saw 4.7's sees none, who comes from 4.6 sees them.
+        assertEquals(emptyList<Release>() to RELEASES.take(1), whatsNewDue(27, BuildConfig.VERSION_CODE) to whatsNewDue(26, BuildConfig.VERSION_CODE))
+        assertEquals(listOf("4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
+        val next = RELEASES.first()
+        assertEquals(
+            listOf("Every friend, any phone", "A friend sends a song?", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up"),
+            next.cards.map { sharedWords(it.title) },
+        )
+        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, null, null), next.cards.map { it.tryIt })
+        assertEquals(
+            listOf(
+                "KJB plays on the other kind of phone now too. Not the same phone as your friend? Same Camp, same song, same moment. Backstage passes are few for now, so ask whoever gave you KJB. Turn it up \uD83E\uDD18",
+                "With Listen first, you play it from its card. Tap Keep if it rocks, or it goes after 7 days. What KJB already saved stays. Want Always keep, or to be asked before each download? Pick it in Settings, Huddle.",
+                "Someone skipped your song? Now the Camp says who. It also says who went back, jumped ahead or picked a song. The host needs KJB 4.7 for it. No hard feelings \uD83C\uDFB8",
+                "A title or artist too long for the player now scrolls by, so you can read all of it. Yes, even that live version from 1987.",
+                "Chapter titles that came out as boxes now read as words, and chapters missing from the end of some long audiobooks show up. A long one without any says so.",
+                "Your favourites show a heart in your library and in Search. Insights sits at the top of your main pages. Lyrics over the lock screen close once you unlock your phone.",
+            ),
+            next.cards.map { sharedWords(it.text) },
+        )
+        val new = RELEASES.single { it.versionCode == 26 }
         assertEquals(
             listOf(
                 strings.getValue("whats_new_added_by_title"),
@@ -175,12 +209,21 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `a phone on 4_5 sees 4_6's cards once, one on 4_4_2 both, a new 4_6 install none`() {
-        val new = RELEASES.first()
-        assertEquals(listOf(new), whatsNewDue(25, current = 26))
-        assertEquals(listOf(new, RELEASES[1]), whatsNewDue(24, current = 26))
-        assertEquals(26, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 26))
-        assertEquals(emptyList<Release>(), whatsNewDue(26, current = 26))
+    fun `a phone on 4_6 sees 4_7's cards once, one on 4_5 4_6's after them, a new 4_7 install none`() {
+        val (new, last) = RELEASES
+        assertEquals(listOf(new), whatsNewDue(26, current = 27))
+        assertEquals(listOf(new, last), whatsNewDue(25, current = 27))
+        assertEquals(27, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 27))
+        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 27))
+    }
+
+    @Test
+    fun `a build still named 26 has none of 4_7's cards whatever it saw, and one named 27 has every release's`() {
+        for (seen in 0..27) assertTrue("$seen", whatsNewDue(seen, current = 26).none { it.versionCode == 27 })
+        // Its own are there all the same, for who hasn't seen them.
+        assertEquals(listOf(RELEASES[1]), whatsNewDue(25, current = 26))
+        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 26))
+        assertEquals(RELEASES, whatsNewDue(0, current = 27))
     }
 
     @Test
@@ -197,12 +240,11 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `the cards speak plainly, never of a platform or KJB's insides, and Settings names the newest release`() {
+    fun `the cards speak plainly, never of a platform or KJB's insides`() {
         val words = RELEASES.flatMap { it.cards }.flatMap { listOf(sharedWords(it.title), sharedWords(it.text)) }
         for (word in listOf("Android", "iPhone", "lane", "level", "signal", "\u2014")) {
             assertTrue(word, words.none { it.contains(word, ignoreCase = true) })
         }
-        assertEquals("See what came in KJB 4.6", compose.activity.getString(R.string.whats_new_show_line, RELEASES.first().name))
     }
 
     @Test
@@ -272,6 +314,28 @@ class WhatsNewTest {
     }
 
     @Test
+    fun `a phone updated from 4_6 to 4_7 gets its six cards once, and a build still named 26 opens nothing`() {
+        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 26)))
+        var version by mutableStateOf(26)
+        compose.setContent { Shell { key(version) { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = version) } } }
+        val skip = sharedWords("whats_new_skip")
+        calm()
+        compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
+        version = 27
+        calm()
+        assertEquals(27, settings.nav.whatsNewSeen)
+        for ((at, title) in listOf("Every friend, any phone", "A friend sends a song?", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up").withIndex()) {
+            compose.onNodeWithText(title).assertExists()
+            compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", at + 1, 6)).assertExists()
+            compose.onNodeWithText(sharedWords(if (at == 5) "tour_done" else "tour_next")).performClick()
+            compose.waitForIdle()
+        }
+        calm()
+        compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
+        assertEquals(27, settings.nav.whatsNewSeen)
+    }
+
+    @Test
     fun `while the tour is still to come or showing it waits, and opens once the tour has ended`() {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true)))
         val tour = Tour()
@@ -311,6 +375,103 @@ class WhatsNewTest {
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("whats_new_mood_title")).assertExists()
         compose.onAllNodesWithText(sharedWords("whats_new_camp_title")).assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `on a small phone with the largest text each of 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `on a small phone with the text as it comes each of 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
+
+    /** Each card turned to and scrolled to its end, between a status bar of 24 dp and a navigation bar of 48 dp. */
+    private fun readsToTheEnd(fontScale: Float) {
+        val cards = RELEASES.first().cards
+        bars(compose.activity.window)
+        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { WhatsNewSheet(RELEASES.take(1)) {} } }
+        compose.waitForIdle()
+        bars(checkNotNull(ShadowDialog.getLatestDialog().window))
+        compose.waitForIdle()
+        val scroll = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        cards.forEachIndexed { at, card ->
+            val next = sharedWords(if (at == cards.lastIndex) "tour_done" else "tour_next")
+            val count = sharedWords("whats_new_card_count", at + 1, cards.size)
+            val title = sharedWords(card.title)
+            val text = sharedWords(card.text)
+            compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
+            val buttons = listOfNotNull(sharedWords("whats_new_try").takeIf { card.tryIt != null }, next)
+            for (words in listOf(title, text) + buttons) {
+                val laid = mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(it) }.single()
+                assertEquals(words, fontScale, laid.layoutInput.density.fontScale)
+                val widest = (0 until laid.lineCount).maxOf { laid.getLineRight(it) - laid.getLineLeft(it) }
+                assertFalse("cut: $words, $widest in ${laid.size}, ${laid.didOverflowHeight}", laid.didOverflowHeight || widest > laid.size.width + 1f || (0 until laid.lineCount).any(laid::isLineEllipsized))
+                // No line ends inside a word.
+                for (line in 0 until laid.lineCount - 1) {
+                    val end = laid.getLineEnd(line)
+                    assertTrue("line $line of: $words", words[end - 1].isWhitespace() || words[end].isWhitespace())
+                }
+            }
+            val order = listOf(compose.onNodeWithContentDescription(sharedWords("whats_new_skip")), compose.onNodeWithText(title), compose.onNodeWithText(text), compose.onNodeWithContentDescription(count)).map { it.getUnclippedBoundsInRoot() }
+            assertTrue("$title: $order", order.zipWithNext().all { (above, below) -> above.bottom <= below.top })
+            // Under the status bar: the sheet's gap (8 dp) and its handle (22 dp).
+            assertTrue("$title: ${order.first()}", order.first().top >= 54.dp)
+            val range = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue("$title: nothing to scroll", fontScale == 1f || range.maxValue() > 0f)
+            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, range.maxValue() - range.value()) }
+            compose.waitForIdle()
+            // Scrolled to its end, the card's last line stands over the buttons, which stay over the navigation bar.
+            val button = compose.onNodeWithText(next).getUnclippedBoundsInRoot()
+            val end = compose.onNodeWithText(text).getUnclippedBoundsInRoot().bottom
+            assertTrue("$title: to $end, the button from ${button.top}", end <= button.top)
+            assertTrue("$title: the button to ${button.bottom}", button.bottom <= 520.dp)
+            compose.onNodeWithText(next).assertIsDisplayed()
+            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -range.maxValue()) }
+            if (at < cards.lastIndex) compose.onNodeWithText(next).performClick()
+            compose.waitForIdle()
+        }
+    }
+
+    /** Android's bars as a phone reports them to [window], drawn edge to edge as KJB is. */
+    private fun bars(window: Window) = compose.runOnUiThread {
+        compose.activity.enableEdgeToEdge()
+        fun px(dp: Int) = (dp * compose.activity.resources.displayMetrics.density).toInt()
+        window.decorView.setOnApplyWindowInsetsListener { view, insets ->
+            view.onApplyWindowInsets(
+                WindowInsets.Builder(insets)
+                    .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, px(24), 0, 0))
+                    .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, px(48)))
+                    .build(),
+            )
+        }
+        window.decorView.requestApplyInsets()
+    }
+
+    @Test
+    fun `Try it on each of 4_7's cards opens what the card is about, and the two without a place have none`() {
+        val cards = RELEASES.first().cards
+        var card by mutableStateOf(cards.first())
+        lateinit var nav: Navigator
+        compose.setContent {
+            key(card) {
+                Shell(playing = "Music/Made up/Made-up Wren.mp3") {
+                    nav = LocalNavigator.current
+                    WhatsNewSheet(listOf(Release(27, "4.7", listOf(card)))) {}
+                }
+            }
+        }
+        val opened = cards.map {
+            card = it
+            compose.waitForIdle()
+            val tryIt = compose.onAllNodesWithText(sharedWords("whats_new_try"))
+            if (tryIt.fetchSemanticsNodes().isEmpty()) return@map null
+            tryIt[0].performClick()
+            compose.waitForIdle()
+            nav.state.views.singleOrNull() ?: nav.opened.page
+        }
+        assertEquals(listOf(Page.Huddle(), Page.Huddle(), Page.Huddle(), FullScreen.Player, null, null), opened)
     }
 
     @Test
@@ -409,15 +570,12 @@ class WhatsNewTest {
     // Settings
 
     @Test
-    fun `Settings' About row What's new opens the sheet with every release, and search finds it`() {
+    fun `Settings has What's new in About, and search finds it`() {
         val found = findSettings("new", listOf(SettingText(SettingItem.WHATS_NEW, sharedWords(SettingItem.WHATS_NEW.title), null, sharedWords(SettingsSection.ABOUT.title))))
         assertEquals(listOf(SettingItem.WHATS_NEW), found)
         assertEquals(SettingsSection.ABOUT, SettingItem.WHATS_NEW.section)
         val screen = uiSources().single { it.name == "SettingsScreen.kt" }.readText()
         val about = screen.substring(screen.indexOf("section(SettingsSection.ABOUT"), screen.indexOf("item(key = \"advanced\""))
         assertTrue(about.contains("phoneRow(SettingItem.WHATS_NEW"))
-        val phone = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
-        assertTrue(phone.contains("SettingItem.WHATS_NEW -> ValueRow(item, stringResource(R.string.whats_new_show_line, RELEASES.first().name), first = first) { sheet = AndroidSettingsSheet.WHATS_NEW }"))
-        assertTrue(phone.contains("AndroidSettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)"))
     }
 }

@@ -4,6 +4,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.albumKey
 import app.lyrify.lyrics.TrackNames
+import app.lyrify.player.SourceKind
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.StartedBy
@@ -26,32 +27,37 @@ import kotlin.math.sqrt
 
 /**
  * The starting weights (plan Q2.2, user 2026-11-22), in one place so the replay test can tune them: a song picked by hand
- * counts [picked] times one that came on; heard [heardShare] or more is [heard]; about half heard ([neutralShare]) is
- * neutral; skipped in its first [earlySkipMs] is [earlySkip], [shuffleSkip] of that under Shuffle; skipped after
- * [lateSkipShare] about zero; a Repeat one lap counts normally up to [lapsPerDay] plays of the song a day; a play from
- * before 3.1.1 (or an import's) that counted is a plain [heard]. A play a suggestion started counts [suggested] of its
- * good part, so suggestions never learn from their own picks. A favourite adds [favourite]; recency fades as
- * (days since)^-[decay].
+ * counts [picked] times one that came on; heard [heardShare] or more is [heard], less is nothing; a Repeat one lap counts
+ * normally up to [lapsPerDay] plays of the song a day; a play from before 3.1.1 (or an import's) that counted is a plain
+ * [heard]. A play a suggestion started counts [suggested] of that, so suggestions never learn from their own picks. A
+ * favourite adds [favourite]; recency fades as (days since)^-[decay]. Keep this mood takes a skip after [lateSkipShare]
+ * for a late one.
+ *
+ * A skip in a song's first [earlySkipMs] never lowers its liking: it means "not now" (user, 2026-12-28). The song rests
+ * [skipRestMs] for each day it was skipped since it was last heard, at most [skipRestMostMs]; skipped by the user's own
+ * choice on [skipDaysOut] such days, it is held out until it is heard again. [runSkips] or more in a row are a search for
+ * a mood and say nothing against their songs, which rest [runRestMs]. The rests are first guesses.
  */
 data class Weights(
     val picked: Double = 2.0,
     val heard: Double = 1.0,
     val heardShare: Double = 0.8,
-    val neutralShare: Double = 0.5,
     val lateSkipShare: Double = 0.7,
     val earlySkipMs: Long = 30_000,
-    val earlySkip: Double = -1.0,
-    val shuffleSkip: Double = 0.5,
     val suggested: Double = 0.25,
     val favourite: Double = 1.5,
     val decay: Double = 0.5,
     val lapsPerDay: Int = 3,
+    val skipRestMs: Long = 7 * 86_400_000L,
+    val skipRestMostMs: Long = NOT_NOW_MS,
+    val skipDaysOut: Int = 3,
+    val runSkips: Int = 3,
+    val runRestMs: Long = 86_400_000L,
 )
 
 /**
- * What [play] of a song [durationMs] long says about the song, under [weights]: plus for heard nearly to the end, minus
- * for an early skip, about zero between. Next is a skip; a jump to another song or list is half one (it may be a change
- * of list, not of mind); Previous, a stop or an unknown end are no skip.
+ * What [play] of a song [durationMs] long says about the song, under [weights]: plus for heard nearly to the end, else
+ * nothing, skipped or not.
  */
 fun playValue(play: LoggedPlay, durationMs: Long, weights: Weights = Weights()): Double {
     val start = play.start
@@ -63,38 +69,18 @@ fun playValue(play: LoggedPlay, durationMs: Long, weights: Weights = Weights()):
         end != null -> end.atMs.toDouble() / durationMs
         else -> play.heardMs.toDouble() / durationMs
     }.coerceIn(0.0, 1.0)
-    val skip = when (end?.how) {
-        PlayEnd.NEXT -> 1.0
-        PlayEnd.JUMP -> JUMP_SKIP
-        else -> 0.0
-    }
-    val raw = when {
-        share >= weights.heardShare -> weights.heard
-        skip == 0.0 || end == null || share >= weights.neutralShare -> 0.0
-        end.atMs < weights.earlySkipMs -> weights.earlySkip * skip
-        // From half an early skip at its end (30 s) to nothing at half the song.
-        else -> {
-            val from = weights.earlySkipMs.toDouble() / durationMs
-            val left = (weights.neutralShare - share) / (weights.neutralShare - from).coerceAtLeast(EPSILON)
-            weights.earlySkip / 2 * left.coerceIn(0.0, 1.0) * skip
-        }
-    }
-    return when {
-        raw > 0 -> raw * (if (start.by == StartedBy.PICKED) weights.picked else 1.0) * (if (start.by == StartedBy.SUGGESTED) weights.suggested else 1.0)
-        raw < 0 -> raw * (if (start.shuffled) weights.shuffleSkip else 1.0)
-        else -> 0.0
-    }
+    if (share < weights.heardShare) return 0.0
+    return weights.heard * (if (start.by == StartedBy.PICKED) weights.picked else 1.0) * (if (start.by == StartedBy.SUGGESTED) weights.suggested else 1.0)
 }
-
-/** A jump to another song or list counts as this much of a skip. */
-private const val JUMP_SKIP = 0.5
-private const val EPSILON = 1e-9
 
 /** Whether [play] was an early skip under [weights]: Next or a jump before [Weights.earlySkipMs]. */
 fun earlySkip(play: LoggedPlay, weights: Weights = Weights()): Boolean {
     val end = play.end ?: return false
     return (end.how == PlayEnd.NEXT || end.how == PlayEnd.JUMP) && end.atMs < weights.earlySkipMs && play.start != null
 }
+
+/** Whether others chose [play]'s song: its skip in a Camp or a Huddle queue says nothing of what this user likes. */
+private fun othersChose(play: LoggedPlay): Boolean = play.start?.source == SourceKind.CAMP || play.start?.source == SourceKind.HUDDLE
 
 /** Whether [play] was heard to its end or nearly ([Weights.heardShare] of [durationMs]). */
 fun heardToEnd(play: LoggedPlay, durationMs: Long, weights: Weights = Weights()): Boolean {
@@ -117,11 +103,14 @@ private const val SECONDS_PER_MINUTE = 60
  * - [counted]: its plays that counted (imports included); [picks] those picked by hand (not skipped at once);
  *   [heardFully] those heard to the end; [earlySkips] its early skips; [suggestedPlays] the plays a suggestion started;
  *   [ended] its plays that tell how they ended (3.1.1 on).
- * - [firstPlayedAt], [lastPlayedAt]: its first and last play of any kind (skips too); [lastCountedAt] the last that counted.
+ * - [firstPlayedAt], [lastPlayedAt]: its first play of any kind and the last that was no early skip; [lastCountedAt] the
+ *   last that counted.
  * - [love]: its values summed without fading: how much it was liked over all time.
  * - [picksByMonth]: its picks per month of the phone's calendar, for "You picked this 9 times in October"; [playsByMonth]
  *   its plays that counted, the same way.
  * - [favouriteAt]: when it became a favourite (0 when the date is unknown); null when it is none.
+ * - [restsUntil]: when its rest from early skips ends (wall-clock millis, long past without one); [heldOut]: skipped on so
+ *   many days that suggestions leave it out until it is heard again ([Weights]).
  * - [byPart]: its plays that counted by part of the day where each was played ([partOfDay], [PARTS_OF_DAY] parts).
  */
 class SongTaste(
@@ -141,6 +130,8 @@ class SongTaste(
     val picksByMonth: Map<YearMonth, Int>,
     val playsByMonth: Map<YearMonth, Int>,
     val lastSkipAt: Long?,
+    val restsUntil: Long,
+    val heldOut: Boolean,
     val favouriteAt: Long?,
     val byPart: IntArray = IntArray(PARTS_OF_DAY),
 ) {
@@ -175,6 +166,11 @@ internal const val DAY_MS: Double = 86_400_000.0
 /** A song that often comes after another: [path], and how strongly ([weight]: picked transitions count most). */
 data class Follow(val path: String, val weight: Double)
 
+/** What a song's score is made of: its [plays] now, its [favourite] boost, and its boost from [looks] (opened, searched for). */
+class Liking(val plays: Double, val favourite: Double, val looks: Double) {
+    val all: Double = plays + favourite + looks
+}
+
 /**
  * Everything suggestions know about the user's taste at [now]: each song played ([songs], by its path in the library now),
  * each song's [score] (its activation now, its favourite boost and its interest boost), the artists, albums and genres
@@ -185,7 +181,7 @@ class Taste(
     val now: Long,
     val weights: Weights,
     val songs: Map<String, SongTaste>,
-    private val scores: Map<String, Double>,
+    private val likings: Map<String, Liking>,
     private val artists: Map<String, Double>,
     private val albums: Map<String, Double>,
     private val genres: Map<String, Double>,
@@ -198,7 +194,10 @@ class Taste(
     val outcomes: List<Outcome> = emptyList(),
 ) {
     /** The song at [path]'s score now; 0 for a song never played and no favourite. */
-    fun score(path: String): Double = scores[path] ?: 0.0
+    fun score(path: String): Double = likings[path]?.all ?: 0.0
+
+    /** What [score] is made of. */
+    fun liking(path: String): Liking? = likings[path]
 
     fun artist(name: String): Double = artists[name] ?: 0.0
 
@@ -233,23 +232,21 @@ class Taste(
             val outcomes = ArrayList<Outcome>()
             val songs = songTastes(plays, songOf, favourites, library, zone, weights, outcomes)
             val interest = interest(interactions, library, now)
-            val scores = HashMap<String, Double>(songs.size)
+            val likings = HashMap<String, Liking>(songs.size)
             songs.values.forEach { taste ->
-                scores[taste.path] = taste.activation(now, weights.decay) + (if (taste.favourite) weights.favourite else 0.0) + (interest.songs[taste.path] ?: 0.0)
+                likings[taste.path] = Liking(taste.activation(now, weights.decay), if (taste.favourite) weights.favourite else 0.0, interest.songs[taste.path] ?: 0.0)
             }
             // A song with no play but a favourite or an interest still says something.
-            favourites.keys.forEach { path -> if (path !in scores && library.song(path)?.let { music(library, it) } == true) scores[path] = weights.favourite }
-            interest.songs.forEach { (path, boost) -> scores.merge(path, boost) { a, _ -> a } }
+            favourites.keys.forEach { path -> if (path !in likings && library.song(path)?.let { music(library, it) } == true) likings[path] = Liking(0.0, weights.favourite, 0.0) }
+            interest.songs.forEach { (path, boost) -> likings.putIfAbsent(path, Liking(0.0, 0.0, boost)) }
             val artistRaw = HashMap<String, Double>()
             val albumRaw = HashMap<String, Double>()
             val genreRaw = HashMap<String, Double>()
-            scores.forEach { (path, score) ->
+            likings.forEach { (path, liking) ->
                 val song = library.song(path) ?: return@forEach
-                // A song that is skipped a lot pulls its artist down a little, never a lot.
-                val part = max(score, MIN_PART)
-                library.artistsOf(song).forEach { artistRaw.merge(it.name, part, Double::plus) }
-                albumKey(song)?.let { albumRaw.merge(it, part, Double::plus) }
-                genreOf(song)?.let { genreRaw.merge(it, part, Double::plus) }
+                library.artistsOf(song).forEach { artistRaw.merge(it.name, liking.all, Double::plus) }
+                albumKey(song)?.let { albumRaw.merge(it, liking.all, Double::plus) }
+                genreOf(song)?.let { genreRaw.merge(it, liking.all, Double::plus) }
             }
             interest.artists.forEach { (name, boost) -> artistRaw.merge(name, boost, Double::plus) }
             interest.albums.forEach { (key, boost) -> albumRaw.merge(key, boost, Double::plus) }
@@ -258,7 +255,7 @@ class Taste(
                 now = now,
                 weights = weights,
                 songs = songs,
-                scores = scores,
+                likings = likings,
                 artists = scaled(artistRaw),
                 albums = scaled(albumRaw),
                 genres = scaled(genreRaw),
@@ -290,9 +287,6 @@ const val RECENT_PLAYS: Int = 50
 /** ... or this long, whichever is longer (user, 2026-11-22). */
 const val RECENT_MS: Long = 24 * 3_600_000L
 
-/** The least a song gives its artist, album and genre: a song skipped a lot pulls them down only this much. */
-private const val MIN_PART = -0.5
-
 /** Whether [song] is music suggestions may use: in the library's music (not hidden, not a book) and no podcast. */
 fun music(library: Library, song: Song): Boolean = library.shows(song) && library.bookOf(song.path) == null && !song.isPodcast && !song.isAudiobook
 
@@ -304,6 +298,55 @@ private fun scaled(raw: Map<String, Double>): Map<String, Double> {
     val top = raw.values.maxOrNull()?.takeIf { it > 0 } ?: return emptyMap()
     return raw.filterValues { it > 0 }.mapValues { it.value / top }
 }
+
+/**
+ * Which of [plays] (the oldest first) are part of a run: [Weights.runSkips] or more early skips one after the other, whoever
+ * chose the songs, none more than [SESSION_GAP_MS] after the one before. Marked beforehand, as only a later play tells
+ * whether an early skip began one.
+ */
+private fun searching(plays: List<LoggedPlay>, weights: Weights): BooleanArray {
+    val out = BooleanArray(plays.size)
+    var run = 0
+    for (i in plays.indices) {
+        run = when {
+            !earlySkip(plays[i], weights) || othersChose(plays[i]) -> 0
+            run > 0 && plays[i].startedAt - plays[i - 1].startedAt > SESSION_GAP_MS -> 1
+            else -> run + 1
+        }
+        if (run >= weights.runSkips) out.fill(true, i + 1 - weights.runSkips, i + 1)
+    }
+    return out
+}
+
+/**
+ * What this session's plays say of the moment: the [songs] kept in it that lead, the last kept first; and whether the user
+ * is [searching], a run of early skips with nothing kept since.
+ */
+class Lead(val songs: List<Song>, val searching: Boolean)
+
+/**
+ * The songs that lead at [now] after [plays] (the oldest first): kept since the last run of early skips, or still playing
+ * for [LEADS_AFTER_MS]. A pause of more than [SESSION_GAP_MS] or a song others chose ends the session.
+ */
+fun leading(plays: List<LoggedPlay>, library: Library, now: Long, weights: Weights = Weights()): Lead {
+    val kept = ArrayList<Song>()
+    var skips = 0
+    var next = now
+    for (i in plays.indices.reversed()) {
+        val play = plays[i]
+        if (kept.size == LEAD_SONGS || othersChose(play) || next - (play.startedAt + play.heardMs) > SESSION_GAP_MS) break
+        next = play.startedAt
+        skips = if (earlySkip(play, weights)) skips + 1 else 0
+        if (skips >= weights.runSkips) return Lead(kept, searching = kept.isEmpty())
+        val song = library.resolver.find(play.song)?.takeIf { music(library, it) && it !in kept } ?: continue
+        val playing = i == plays.lastIndex && play.start != null && play.end == null && play.heardMs >= LEADS_AFTER_MS
+        if (playing || (heardOf(play, song.durationMs, weights)?.weight ?: 0.0) > 0) kept += song
+    }
+    return Lead(kept, searching = false)
+}
+
+/** At most this many songs lead, each half as much as the one kept after it. */
+private const val LEAD_SONGS = 4
 
 /**
  * Each song's [SongTaste] from [plays] (the oldest first), Repeat one laps past [Weights.lapsPerDay] a day counting
@@ -332,17 +375,34 @@ private fun songTastes(
         var last: Long? = null
         var lastCounted: Long? = null
         var lastSkip: Long? = null
+        var restedAt = 0L
+        var restDay: LocalDate? = null
+        var restDays = 0
+        var ownSkipDay: LocalDate? = null
+        var ownSkipDays = 0
+        var searchedAt = 0L
         var love = 0.0
         val byMonth = HashMap<YearMonth, Int>()
         val playedByMonth = HashMap<YearMonth, Int>()
         val byPart = IntArray(PARTS_OF_DAY)
         var day: LocalDate? = null
         var playsThatDay = 0
+
+        /** The song was heard, or became a favourite: its skips until then are settled. */
+        fun heard() {
+            restedAt = 0
+            restDay = null
+            restDays = 0
+            ownSkipDay = null
+            ownSkipDays = 0
+            searchedAt = 0
+        }
     }
     val builders = LinkedHashMap<String, Builder>()
     var before: LoggedPlay? = null
     var beforePath: String? = null
-    for (play in plays) {
+    val searching = searching(plays, weights)
+    for ((i, play) in plays.withIndex()) {
         val song = songOf(play)
         if (song == null) {
             before = play
@@ -369,8 +429,8 @@ private fun songTastes(
             b.byPart[partOfDay(timeOf(play.startedAt, play.zoneOffsetMinutes, zone).hour)]++
         }
         if (b.first == null) b.first = play.startedAt
-        b.last = play.startedAt
         val skipped = earlySkip(play, weights)
+        if (!skipped) b.last = play.startedAt
         when (play.start?.by) {
             // A pick skipped at once was a mistap, not a choice.
             StartedBy.PICKED -> if (!skipped) {
@@ -386,19 +446,39 @@ private fun songTastes(
             b.earlySkips++
             b.lastSkip = play.startedAt
         }
+        when {
+            value > 0 -> b.heard()
+            !skipped || othersChose(play) -> Unit
+            searching[i] -> b.searchedAt = play.startedAt
+            else -> {
+                b.restedAt = play.startedAt
+                if (day != b.restDay) b.restDays++
+                b.restDay = day
+                // A jump may be a change of list, not of mind.
+                if (play.start?.by != StartedBy.SUGGESTED && play.end?.how == PlayEnd.NEXT) {
+                    if (day != b.ownSkipDay) b.ownSkipDays++
+                    b.ownSkipDay = day
+                }
+            }
+        }
         before = play
         beforePath = song.path
     }
     val out = HashMap<String, SongTaste>(builders.size + favourites.size)
     builders.values.forEach { b ->
+        val heart = favourites[b.path]
+        if (heart != null && heart > max(b.restedAt, b.searchedAt)) b.heard()
         out[b.path] = SongTaste(
             b.path, b.times.toLongArray(), b.values.toDoubleArray(), b.counted, b.picks, b.heardFully, b.earlySkips, b.suggested, b.ended, b.first, b.last, b.lastCounted,
-            b.love, b.byMonth, b.playedByMonth, b.lastSkip, favourites[b.path], b.byPart,
+            b.love, b.byMonth, b.playedByMonth, b.lastSkip,
+            restsUntil = max(b.restedAt + min(b.restDays * weights.skipRestMs, weights.skipRestMostMs), b.searchedAt + weights.runRestMs),
+            heldOut = b.ownSkipDays >= weights.skipDaysOut && heart == null && b.love < LOVED,
+            heart, b.byPart,
         )
     }
     favourites.forEach { (path, at) ->
         if (path !in out && library.song(path)?.let { music(library, it) } == true) {
-            out[path] = SongTaste(path, LongArray(0), DoubleArray(0), 0, 0, 0, 0, 0, 0, null, null, null, 0.0, emptyMap(), emptyMap(), null, at)
+            out[path] = SongTaste(path, LongArray(0), DoubleArray(0), 0, 0, 0, 0, 0, 0, null, null, null, 0.0, emptyMap(), emptyMap(), null, 0, false, at)
         }
     }
     return out

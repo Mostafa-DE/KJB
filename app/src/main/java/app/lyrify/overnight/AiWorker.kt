@@ -429,7 +429,7 @@ object AiLyrics {
                 trySend(plugged(intent))
             }
         }
-        // A system broadcast: delivered although the receiver is not exported. The sticky intent is the state now.
+        // The system server itself sends it, so it reaches a receiver that is not exported. The sticky intent is the state now.
         context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED)?.let { trySend(plugged(it)) }
         awaitClose { context.unregisterReceiver(receiver) }
     }.conflate().distinctUntilChanged()

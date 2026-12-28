@@ -49,6 +49,7 @@ import app.lyrify.settings.Levelling
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NotificationButtons
 import app.lyrify.settings.PlaybackSettings
+import app.lyrify.settings.ReceivedSongs
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
@@ -72,17 +73,23 @@ import app.lyrify.sharedui.set_gapless_detail
 import app.lyrify.sharedui.set_headset_detail
 import app.lyrify.sharedui.set_hidden_none
 import app.lyrify.sharedui.set_hidden_value
+import app.lyrify.sharedui.set_huddle_always_keep
+import app.lyrify.sharedui.set_huddle_always_keep_text
 import app.lyrify.sharedui.set_huddle_ask
 import app.lyrify.sharedui.set_huddle_ask_auto
+import app.lyrify.sharedui.set_huddle_ask_download
+import app.lyrify.sharedui.set_huddle_ask_download_text
 import app.lyrify.sharedui.set_huddle_ask_me
 import app.lyrify.sharedui.set_huddle_ask_off
 import app.lyrify.sharedui.set_huddle_ask_on
 import app.lyrify.sharedui.set_huddle_ask_on_iphone
 import app.lyrify.sharedui.set_huddle_ask_sheet
-import app.lyrify.sharedui.set_huddle_download_off
-import app.lyrify.sharedui.set_huddle_download_on
+import app.lyrify.sharedui.set_huddle_listen_first
+import app.lyrify.sharedui.set_huddle_listen_first_text
 import app.lyrify.sharedui.set_huddle_open_camps_off
 import app.lyrify.sharedui.set_huddle_open_camps_on
+import app.lyrify.sharedui.set_huddle_received
+import app.lyrify.sharedui.set_huddle_received_sheet
 import app.lyrify.sharedui.set_huddle_wifi_off
 import app.lyrify.sharedui.set_huddle_wifi_on
 import app.lyrify.sharedui.set_levelling
@@ -156,7 +163,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** The sheet open over Settings. */
-private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, THEME, SONG_REQUESTS }
+private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, THEME, SONG_REQUESTS, RECEIVED }
 
 /**
  * Tools > Settings: every option in its section (Playback, Library, Display, Lyrics, AI, Downloads, Backup, About), each
@@ -319,13 +326,17 @@ fun SettingsScreen(
                         onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
                     }
                 }
-                // A friend's song file is fetched at once, or waits on the server for its Download (fx13).
-                if (SettingItem.HUDDLE_DOWNLOAD in shown) {
-                    val download = settings.huddle.autoDownload
-                    SwitchRow(SettingItem.HUDDLE_DOWNLOAD, stringResource(if (download) Res.string.set_huddle_download_on else Res.string.set_huddle_download_off), download) { on ->
-                        onChange { it.copy(huddle = it.huddle.copy(autoDownload = on)) }
-                    }
-                }
+                // A friend's song file: Listen first, Always keep, or left on the server for its Download (fx13).
+                if (SettingItem.HUDDLE_RECEIVED in shown) ValueRow(
+                    SettingItem.HUDDLE_RECEIVED,
+                    stringResource(
+                        when (settings.huddle.received) {
+                            ReceivedSongs.LISTEN_FIRST -> Res.string.set_huddle_listen_first
+                            ReceivedSongs.ALWAYS_KEEP -> Res.string.set_huddle_always_keep
+                            ReceivedSongs.ASK_FIRST -> Res.string.set_huddle_ask_download
+                        },
+                    ),
+                ) { sheet = SettingsSheet.RECEIVED }
                 // A friend's open Camp (cm1): a notification, or only its card in KJB (the default).
                 if (SettingItem.HUDDLE_OPEN_CAMPS in shown) {
                     val openCamps = settings.huddle.openCamps
@@ -424,6 +435,27 @@ fun SettingsScreen(
             { if (!it) Res.string.set_huddle_ask_off else if (features.wakesItself) Res.string.set_huddle_ask_on else Res.string.set_huddle_ask_on_iphone },
             close,
         ) { choice -> onChange { it.copy(huddle = it.huddle.copy(askFirst = choice)) } }
+        SettingsSheet.RECEIVED -> ChoiceSheet(
+            Res.string.set_huddle_received,
+            Res.string.set_huddle_received_sheet,
+            ReceivedSongs.entries,
+            settings.huddle.received,
+            {
+                when (it) {
+                    ReceivedSongs.LISTEN_FIRST -> Res.string.set_huddle_listen_first
+                    ReceivedSongs.ALWAYS_KEEP -> Res.string.set_huddle_always_keep
+                    ReceivedSongs.ASK_FIRST -> Res.string.set_huddle_ask_download
+                }
+            },
+            {
+                when (it) {
+                    ReceivedSongs.LISTEN_FIRST -> Res.string.set_huddle_listen_first_text
+                    ReceivedSongs.ALWAYS_KEEP -> Res.string.set_huddle_always_keep_text
+                    ReceivedSongs.ASK_FIRST -> Res.string.set_huddle_ask_download_text
+                }
+            },
+            close,
+        ) { choice -> onChange { it.copy(huddle = it.huddle.copy(received = choice)) } }
         null -> Unit
     }
 }
@@ -459,8 +491,8 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.DL_CLIPBOARD, SettingItem.DL_UPDATE,
     -> features.downloads
     // What becomes of the song files friends send and ask for.
-    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.songFiles
-    // The iPhone shows the server's notice whatever KJB is set to.
+    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_RECEIVED, SettingItem.HUDDLE_ASK -> features.huddle && features.songFiles
+    // The iPhone's notification extension says who opened a Camp whatever this is set to.
     SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp && features.wakesItself
     SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
     SettingItem.UPDATES -> features.updates

@@ -444,7 +444,9 @@ class PlaybackServiceCampTest {
         assertNotEquals("the first song shown", first, controlled.getMediaItemAt(0).mediaId)
         controlled.run { seekTo(currentMediaItemIndex - 1, 0) }
         controlled.run { removeMediaItem(currentMediaItemIndex) }
-        goOn(2_000)
+        // By the phone's clock, which is behind the real one after a slow turn of the main thread.
+        val since = SystemClock.elapsedRealtime()
+        waitUntil("the songs shown are no longer new") { SystemClock.elapsedRealtime() - since >= 2_000 }
         assertEquals("songs left", 249, core.book.value.current!!.items.size)
         assertEquals("the same song plays on: ${story()}", tin.path to true, playing() to engine.isPlaying)
         assertNull("no Pause of theirs: ${story()}", camp.view.value.away)

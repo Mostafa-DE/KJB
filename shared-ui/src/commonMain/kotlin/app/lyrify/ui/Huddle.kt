@@ -54,6 +54,8 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.SONG_FILE_SCHEME
+import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.Want
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.pausedAt
@@ -89,6 +91,9 @@ import app.lyrify.sharedui.huddle_get_no_room
 import app.lyrify.sharedui.huddle_get_not_now
 import app.lyrify.sharedui.huddle_get_old
 import app.lyrify.sharedui.huddle_get_percent
+import app.lyrify.sharedui.huddle_listen_gone
+import app.lyrify.sharedui.huddle_listen_left
+import app.lyrify.sharedui.huddle_listen_stays
 import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.huddle_play
 import app.lyrify.sharedui.huddle_song_by
@@ -375,9 +380,17 @@ fun rememberCardMatcher(): CardMatcher? {
     return remember(graph) { graph.cardMatcher }.collectAsStateWithLifecycle().value
 }
 
+/** Whether the days of the Listen first copy [file] show: not once it is to be kept, nor while a queue holds it ([SongFilesPort.queued]). */
+@Composable
+internal fun goes(file: IncomingFile): Boolean {
+    val queued by LocalUiGraph.current.songFiles.queued.collectAsStateWithLifecycle()
+    return !file.yes && "$SONG_FILE_SCHEME://${file.fileId}" !in queued.orEmpty()
+}
+
 /**
  * What a friend's song you do not have says of their copy ([copy], item 140; their [name]): how to get it, asked, not on
- * their phone, or where their file is (waiting for Wi-Fi with [wifiOnly] on).
+ * their phone, or where their file is (waiting for Wi-Fi with [wifiOnly] on). A Listen first copy says the days it has left,
+ * then that it went; one that stays for now ([goes]) says no days.
  */
 @Composable
 fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (copy) {
@@ -389,10 +402,15 @@ fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (
     is CopyState.File -> if (copy.file.cannotPlay(LocalUiGraph.current::plays)) stringResource(if (copy.file.savedInVain) Res.string.huddle_file_cannot_play else Res.string.huddle_file_never_plays) else when (copy.file.stage) {
         FileStage.WAITING -> stringResource(if (wifiOnly) Res.string.huddle_file_wifi else Res.string.huddle_file_waiting)
         FileStage.RECEIVING -> stringResource(Res.string.huddle_file_getting, plainNumber(copy.file.got * 100L / FileSeal.records(copy.file.file.size).coerceAtLeast(1)))
-        // The same audio here already (u6): nothing was saved, and it is in your library as any song you have.
-        FileStage.SAVED -> stringResource(if (copy.file.had) Res.string.huddle_found else Res.string.huddle_file_saved)
+        FileStage.SAVED -> if (copy.file.listen) {
+            if (goes(copy.file)) LocalUiGraph.current.songFiles.daysLeft(copy.file).let { days -> pluralStringResource(Res.plurals.huddle_listen_left, days, plainNumber(days.toLong())) } else stringResource(Res.string.huddle_listen_stays)
+        } else {
+            // The same audio here already (u6): nothing was saved, and it is in your library as any song you have.
+            stringResource(if (copy.file.had) Res.string.huddle_found else Res.string.huddle_file_saved)
+        }
         FileStage.OTHER_COPY -> stringResource(Res.string.huddle_file_other_copy)
-        FileStage.EXPIRED -> stringResource(Res.string.huddle_file_expired)
+        // Gone after 7 days only once it came: one the server let go before it came is expired as any.
+        FileStage.EXPIRED -> stringResource(if (copy.file.listen && copy.file.got >= FileSeal.records(copy.file.file.size)) Res.string.huddle_listen_gone else Res.string.huddle_file_expired)
         FileStage.FAILED -> stringResource(Res.string.huddle_file_failed)
         FileStage.NO_ROOM -> stringResource(Res.string.huddle_file_no_room)
         // Left on the server till its end (fx13): the days left, or expired once past it, before KJB starts again says so.
@@ -456,9 +474,10 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
             when (file.stage) {
                 FileStage.WAITING -> stringResource(if (wifiOnly) Res.string.huddle_file_wifi else Res.string.huddle_get_getting) to null
                 FileStage.RECEIVING -> stringResource(Res.string.huddle_get_percent, plainNumber(file.got * 100L / FileSeal.records(file.file.size).coerceAtLeast(1))) to null
-                // Its audio here once (u6), or saved and its file deleted since: their copy, asked for anew (council). A file still
+                // A Listen first copy plays from here. Its audio here once (u6), or saved and its file deleted since: their copy, asked for anew (council). A file still
                 // on the disk the library has not listed yet is being added.
                 FileStage.SAVED -> when {
+                    file.listen -> stringResource(Res.string.huddle_play) to { files.listen(file)?.let(onPlay) }
                     file.had || produceState(false, file.saved) { value = file.saved?.let { !files.onDisk(it) } == true }.value -> stringResource(Res.string.huddle_get_copy, name) to get
                     else -> stringResource(Res.string.huddle_file_saved) to null
                 }
@@ -478,7 +497,7 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
         words,
         onClick = { act?.invoke() },
         modifier = modifier.fillMaxWidth(),
-        icon = if (offer is PeekOffer.Play) glyph(Glyph.PLAY_ARROW_FILL) else glyph(Glyph.DOWNLOAD).takeIf { act != null },
+        icon = if (offer is PeekOffer.Play || (copy as? CopyState.File)?.file?.let { it.listen && it.stage == FileStage.SAVED } == true) glyph(Glyph.PLAY_ARROW_FILL) else glyph(Glyph.DOWNLOAD).takeIf { act != null },
         enabled = act != null,
         compact = compact,
     )

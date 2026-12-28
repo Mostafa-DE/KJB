@@ -3,6 +3,8 @@ package app.lyrify.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -42,25 +44,7 @@ class BackupScreensTest {
     fun `Start fresh asks first, Cancel keeps every note, and Start fresh in the dialog clears them`() {
         val files = folder.newFolder("files")
         val note = StartedOver(files, "plays.db").apply { mark() }
-        compose.setContent {
-            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) {
-                LyrifyTheme {
-                    AndroidSettingsScreen(
-                        settings = Settings(),
-                        onChange = {},
-                        grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
-                        ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
-                        aiActions = AiActions({}, {}, {}, {}, { "" }),
-                        backup = BackupActions({}, {}, {}, {}, lost = true, startFresh = { StartedOver.all(files).forEach { it.clear() } }),
-                        versionName = "4.4",
-                        onOpen = {},
-                        section = SettingsSection.BACKUP,
-                        onBack = {},
-                    )
-                }
-            }
-        }
+        show(lost = true) { StartedOver.all(files).forEach { it.clear() } }
         val activity = compose.activity
         val fresh = activity.getString(R.string.backup_start_fresh)
         val asked = activity.getString(R.string.backup_fresh_title)
@@ -82,6 +66,21 @@ class BackupScreensTest {
         compose.waitForIdle()
         assertFalse(note.pending)
     }
+
+    @Test
+    fun `Settings, Backup says under Back up now that past Camps aren't in the backup`() = assertCampsLine(lost = false)
+
+    @Test
+    fun `it says so too while a store's data could not be read`() = assertCampsLine(lost = true)
+
+    private fun assertCampsLine(lost: Boolean) {
+        show(lost)
+        val line = compose.onNodeWithText("Backups don't include your past Camps.").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(line.top >= compose.onNodeWithText("Back up now").getUnclippedBoundsInRoot().bottom)
+        // The row, after the notice's own Restore.
+        assertTrue(line.bottom <= compose.onAllNodesWithText("Restore").onLast().getUnclippedBoundsInRoot().top)
+    }
+
     @Test
     fun `Settings, Backup has Back up now, Restore and Automatic backup, each wired to its action`() {
         val settings = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
@@ -208,6 +207,29 @@ class BackupScreensTest {
         assertEquals("Start when connected: pick Harbour Buds again in Settings. Android links each device to one phone.", strings()["restore_pick_again"]?.format("Harbour Buds"))
     }
 
+    /** Settings, opened at Backup. */
+    private fun show(lost: Boolean, startFresh: () -> Unit = {}) {
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme {
+                    AndroidSettingsScreen(
+                        settings = Settings(),
+                        onChange = {},
+                        grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
+                        ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                        aiActions = AiActions({}, {}, {}, {}, { "" }),
+                        backup = BackupActions({}, {}, {}, {}, lost = lost, startFresh = startFresh),
+                        versionName = "4.4",
+                        onOpen = {},
+                        section = SettingsSection.BACKUP,
+                        onBack = {},
+                    )
+                }
+            }
+        }
+    }
+
     private fun plural(name: String): Map<String, String> {
         val body = Regex("""<plurals name="$name">([\s\S]*?)</plurals>""").find(FILE.readText())?.groupValues?.get(1).orEmpty()
         return Regex("""<item quantity="(\w+)">([^<]*)</item>""").findAll(body).associate { it.groupValues[1] to it.groupValues[2] }
@@ -240,7 +262,7 @@ class BackupScreensTest {
         // Plainly what it does: it locks them; without it, the file holds them readable.
         assertEquals("Off. Anyone with your backup file can read your friends and keys", texts["huddle_backup_off"])
         assertEquals(
-            "Locks your friends and their keys in your backups. Without one, anyone with the backup file can read them. You need it to bring them back on a new phone. KJB can't show it to you again.",
+            "Locks your friends and their keys in your backups. Without one, anyone with the backup file can read them. Your songs, playlists, plays, searches and settings are never locked. You need the passphrase to bring your friends back on a new phone. KJB can't show it to you again.",
             texts["huddle_passphrase_text"],
         )
         assertEquals("Your backups now lock your friends", texts["huddle_passphrase_saved"])

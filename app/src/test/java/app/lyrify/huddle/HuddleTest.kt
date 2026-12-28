@@ -65,9 +65,10 @@ class HuddleTest {
         log: (String) -> Unit = {},
         openCamp: () -> String? = { null },
         decode: (ByteArray) -> Message? = Messages::decode,
+        countsPlays: Boolean = true,
     ): Pair<Huddle, MemoryHuddle> {
         server.clock = { now + testScheduler.currentTime }
-        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log, openCamp = openCamp, photos = tempPhotos(), opens = { it.picture != null }, decode = decode) to storage
+        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log, openCamp = openCamp, photos = tempPhotos(), opens = { it.picture != null }, decode = decode, countsPlays = countsPlays) to storage
     }
 
     /** The cards friends sent [this] phone, the newest first, as Sent to you's See all lists them. */
@@ -163,6 +164,38 @@ class HuddleTest {
     }
 
     @Test
+    fun `a card a friend sends, or the song an invite brings, says not played till a play of it counts, and the lists read again then`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper, song)
+        val brought = juniper.cards().single()
+        assertFalse(brought.played)
+        assertNotNull(wren.send(juniperOnWren.id, Card(CardKind.SONG, listOf(bell))))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertTrue(juniper.sync())
+        val sent = juniper.cards().first { it.id != brought.id }
+        // Both came at the same moment here: their order is HuddleStoreTest's.
+        assertEquals(setOf(sent.id, brought.id), juniper.unplayed().map { it.id }.toSet())
+        val written = juniper.cardsWritten.value
+        assertTrue(juniper.cardsPlayed(listOf(brought.id)))
+        assertEquals(written + 1, juniper.cardsWritten.value)
+        assertEquals(listOf(sent.id), juniper.unplayed().map { it.id })
+        assertTrue(juniper.cards().single { it.id == brought.id }.played)
+    }
+
+    @Test
+    fun `a phone that counts no plays has every friend's card as played, a sent one's and an invite's`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper", countsPlays = false)
+        val (juniperOnWren, _) = friends(wren, juniper, song)
+        assertNotNull(wren.send(juniperOnWren.id, Card(CardKind.SONG, listOf(bell))))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertTrue(juniper.sync())
+        assertEquals(listOf(true, true), juniper.cards().map { it.played })
+        assertEquals(emptyList<Received>(), juniper.unplayed())
+    }
+
+    @Test
     fun `Undo before the card goes leaves nothing on the server`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
@@ -207,6 +240,14 @@ class HuddleTest {
         assertTrue(wren.sync())
         assertTrue(wrenState.now.outbox.isEmpty())
         assertEquals(1, server.waiting(juniperOnWren.outBox).size)
+    }
+
+    @Test
+    fun `the play log's write the cards not played yet were last read to is kept, so the next start reads only the plays written after it`() = runTest {
+        val (juniper, storage) = phone("Juniper")
+        assertNull(juniper.state.first().playsRead)
+        assertTrue(juniper.playsRead(9_000))
+        assertEquals(9_000L, phone(storage = storage).first.state.first().playsRead)
     }
 
     @Test
@@ -3516,6 +3557,27 @@ class HuddleTest {
         assertEquals(listOf(juniperOnWren.id to card, juniperOnWren.id to song), handed.map { it.first to (it.second as Message.Share).card })
         wren.sync()
         assertEquals(2, handed.size)
+    }
+
+    @Test
+    fun `two friends' messages in one read are handed on as the server got them, whichever friend is first`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (rook, _) = phone("Rook")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        val wrenOnRook = (rook.accept(checkNotNull(rook.parse(link(wren)))) as Accepted.Joined).friend
+        assertTrue(wren.sync())
+        val handed = ArrayList<String>()
+        wren.plug { friend, _ -> handed += friend.name }
+        val join = { id: String, at: Long -> Message.CampSignal(id, at, campId, CampSignalType.JOIN) }
+        rook.post(wrenOnRook.id, make = join)
+        val first = server.waiting(wrenOnRook.outBox).single().data
+        juniper.post(wrenOnJuniper.id, make = join)
+        rook.post(wrenOnRook.id, make = join)
+        // A copy of the first keeps the first's place.
+        server.replay(wrenOnRook.outBox, first)
+        assertTrue(wren.sync())
+        assertEquals(listOf("Rook", "Juniper", "Rook"), handed)
     }
 
     @Test

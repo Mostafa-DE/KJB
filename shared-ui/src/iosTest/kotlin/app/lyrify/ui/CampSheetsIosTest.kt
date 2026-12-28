@@ -31,6 +31,17 @@ class CampSheetsIosTest {
     }
 
     @Test
+    fun theHostsListSaysAMemberOnAnOlderKjbNeedsAnUpdateForHeartsAndPhrases() = runComposeUiTest {
+        val people = listOf(CampFace("Wren", "s-wren", you = true, host = true, away = false), CampFace("Auk", "f-auk", you = false, host = false, away = false, oldSocial = true))
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme { CampMembersSheet(people, getting = false, onDismiss = {}) }
+            }
+        }
+        onNodeWithText("Listening · Needs a KJB update for hearts and phrases").assertExists()
+    }
+
+    @Test
     fun aSaveOnATemporaryCopyAsksTheGraphsSongFilesAndClosesWhenNothingIsSaved() = runComposeUiTest {
         var closed = 0
         val asked = mutableListOf<Pair<String, Boolean>>()

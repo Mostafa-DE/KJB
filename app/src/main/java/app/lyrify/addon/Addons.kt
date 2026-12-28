@@ -245,7 +245,7 @@ internal fun packageChanges(context: Context, packageName: String): Flow<Unit> =
         addDataScheme("package")
         addDataSchemeSpecificPart(packageName, PatternMatcher.PATTERN_LITERAL)
     }
-    // System broadcasts reach a receiver that is not exported; KJB's <queries> makes the add-ons visible.
+    // The system server itself sends these, so they reach a receiver that is not exported; KJB's <queries> makes the add-ons visible.
     ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     awaitClose { context.unregisterReceiver(receiver) }
 }

@@ -1,3 +1,4 @@
 # Made on CI by XcodeGen; never committed (build folders are in the root .gitignore).
 KJB.xcodeproj/
 Info.plist
+NotifyInfo.plist

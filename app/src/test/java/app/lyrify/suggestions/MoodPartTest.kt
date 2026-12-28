@@ -114,18 +114,19 @@ class MoodPartTest {
         val unreadable = mutableListOf<String>()
         val stored = playlistsStore(file, folder.newFolder("files"), scope, clock = { NOW }) {}
         var locked = true
-        // How many states the part has taken in full: it is the only one here that collects them.
+        // How many states the part has taken in full. It reads on the main thread; the Huddle's files, which the first
+        // player core of a JVM starts, read them too, on another.
         var taken = 0
         val counted = object : DataStore<PlaylistsState> by stored {
             override val data: Flow<PlaylistsState> = flow {
                 if (locked) throw IOException("not permitted")
                 stored.data.collect {
                     emit(it)
-                    taken++
+                    if (Looper.getMainLooper().isCurrentThread) taken++
                 }
             }
         }
-        val playlists = PlaylistsRepository(counted, clock = { NOW }, newId = { "id" }) { synchronized(unreadable) { unreadable += it } }
+        val playlists = PlaylistsRepository(counted, clock = { NOW }, newId = { "id" }) { if (Looper.getMainLooper().isCurrentThread) unreadable += it }
         val library = Library.of(songs, Settings())
         val suggestions = Suggestions(log, { library }, { emptyMap() }, defaults, null, clock = { NOW }, compute = Dispatchers.Unconfined, random = Random(7))
         val keeper = MoodKeeper(suggestions, log, clock = { NOW }, random = Random(1))
@@ -146,7 +147,7 @@ class MoodPartTest {
         part.start(service, session)
         putBack += { part.stop() }
 
-        waitUntil("the mood is kept and the playlists were tried") { told.size == 3 && synchronized(unreadable) { unreadable.isNotEmpty() } }
+        waitUntil("the mood is kept and the playlists were tried") { told.size == 3 && unreadable.isNotEmpty() }
         assertEquals(listOf(null, null, null), told.map { it.outcome })
 
         locked = false
