@@ -59,7 +59,7 @@ class SuggestionScreensTest {
     }
 
     @Test
-    fun `For you's tile goes until the next day's mix once its Play or Hide is tapped, and For you's page and Insights stay`() {
+    fun `For you's tile goes until the next day once its Play or Hide is tapped, and For you's page and Insights stay`() {
         // Until the next midnight where the phone is, as Hide had it.
         assertEquals(
             ZonedDateTime.of(2026, 11, 23, 0, 0, 0, 0, ZoneId.of("Asia/Amman")).toInstant().toEpochMilli(),

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.os.Build
 import android.text.format.DateUtils
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
@@ -44,8 +45,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -107,6 +111,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
@@ -134,42 +139,60 @@ private fun forYouSource(at: Long?): QueueSource = QueueSource(SourceKind.SUGGES
 
 private const val FOR_YOU_KEY = "for-you"
 
+/** For you's pages drawn now, one on its way off the screen too ([rememberForYou]). Main thread only. */
+private var forYouPages = 0
+
 /**
  * For you; null while it is worked out. Read only while it shows: its layer on its way to the screen or on it, the app on
- * screen. Then it is read again as each play ends, for its songs' lines; those plays bring a new list only at the first
- * read, as this comes on screen, also from under a page, or the app comes back. Not then either while For you's page is on
- * a tab's stack, but for that [page]'s own opening, nor while For you plays or waits at a song of its own that isn't its
- * queue's end.
+ * screen. The list on screen is never replaced: as a play ends, a song is held out or the library is read again, songs and
+ * lines only leave it. A new one comes at the first look, as this comes on screen, also from under a page, or the app comes
+ * back; not as it comes back from For you's own page, which had the list on it, nor as the phone turns. The songs heard
+ * since bring none while For you's page is on a tab's stack (but for that [page]'s own opening), nor while For you plays
+ * or waits at a song of its own that isn't its queue's end.
  */
 @Composable
 private fun rememberForYou(library: Library?, settings: SuggestionSettings?, page: Boolean = false): ForYou? {
     val suggestions = rememberSuggestions()
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val nav = LocalNavigator.current
     val player = LocalUiGraph.current.player
-    val today = rememberToday()
     val shown = LocalLayerHeaded.current
+    val songs by rememberUpdatedState(library?.let { Triple(it, settings?.never, settings?.notNow) })
     var opened by rememberSaveable { mutableStateOf(!page) }
-    return produceState<ForYou?>(null, library, settings?.never, settings?.notNow, settings?.adventure, today, shown) {
-        if (library == null || !shown) return@produceState
-        lifecycle.asPlaysEnd(context) { first ->
-            val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
-            val plays = player.ui.value?.run {
-                queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
+    var turned by rememberSaveable { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { turned = shown && activity?.isChangingConfigurations == true }
+    if (page) {
+        DisposableEffect(Unit) {
+            forYouPages++
+            onDispose { forYouPages-- }
+        }
+    }
+    return produceState<ForYou?>(null, shown) {
+        if (!shown) return@produceState
+        var before = turned || (!page && forYouPages > 0)
+        turned = false
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var inSight = before
+            before = false
+            merge(StatsGraph.counter(context).closed, snapshotFlow { songs }).collect {
+                if (songs == null) return@collect
+                val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
+                val plays = player.ui.value?.run {
+                    queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
+                }
+                value = suggestions.forYou(stays = open || plays == true, inSight = inSight)
+                inSight = true
+                opened = true
             }
-            value = suggestions.forYou(stays = !first || open || plays == true)
-            opened = true
         }
     }.value
 }
 
-/**
- * [look] at once and as each play ends, while the app is on screen; one that ends during the first look is not missed. The
- * look as the app comes back is a first one too.
- */
-private suspend fun Lifecycle.asPlaysEnd(context: Context, look: suspend (first: Boolean) -> Unit) = repeatOnLifecycle(Lifecycle.State.STARTED) {
-    StatsGraph.counter(context).closed.onSubscription { look(true) }.collect { look(false) }
+/** [look] at once and as each play ends, while the app is on screen; one that ends during the first look is not missed. */
+private suspend fun Lifecycle.asPlaysEnd(context: Context, look: suspend () -> Unit) = repeatOnLifecycle(Lifecycle.State.STARTED) {
+    StatsGraph.counter(context).closed.onSubscription { look() }.collect { look() }
 }
 
 /** The Weekly mix plays as one list, "From Weekly mix". */
@@ -286,12 +309,13 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val playback = rememberPlayback()
     val settings = ui.settings.suggestions
-    val forYou = rememberForYou(ui.library, settings)
-    val picks = forYou.orEmpty()
     val weekly = rememberWeekly(ui.library, settings)
     val repeat = rememberOnRepeat(ui.library)
     val today = rememberToday().toJavaLocalDate()
     val now = System.currentTimeMillis()
+    // Hidden, it isn't looked at: it comes back with the new day's list, not with the one it went with.
+    val forYou = if (settings.forYouCard && settings.forYouHiddenUntil?.let { now < it } != true) rememberForYou(ui.library, settings) else null
+    val picks = forYou.orEmpty()
     val forYouSource = forYouSource(forYou?.at)
     val weeklySource = weeklySource()
     val onRepeatSource = onRepeatSource()
@@ -310,14 +334,14 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
             contentPadding = PaddingValues(horizontal = ScreenPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (settings.forYouCard && settings.forYouHiddenUntil?.let { now < it } != true && picks.isNotEmpty()) {
+            if (picks.isNotEmpty()) {
                 item(key = "for you", contentType = "card") {
                     val refs = picks.map { it.song.ref }
                     ShelfCard(
                         stringResource(R.string.suggest_for_you),
                         stringResource(R.string.suggest_for_you_tile),
                         onOpen = { nav.open(Page.ForYou) },
-                        // Play hides the card until tomorrow too: its mix is playing (user 2026-11-22).
+                        // Play hides the card until tomorrow too: its list is playing (user 2026-11-22).
                         onPlay = {
                             playback.play(refs, 0, forYouSource)
                             scope.launch { store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) } }
@@ -583,7 +607,7 @@ private fun reasonsOf(context: Context, picks: List<Pick>, ui: LibraryUi): Map<S
 private fun placeOf(picks: List<Pick>, at: Int): SheetPlace = SheetPlace.Suggestion(picks.getOrNull(at)?.reason?.kept()?.toString())
 
 /**
- * The For you page: today's date, its size and length, Play, Shuffle and Add all, then its songs each with its reason; ⋯
+ * The For you page: its list's date, its size and length, Play, Shuffle and Add all, then its songs each with its reason; ⋯
  * on a song has Not now, Never suggest this, More like this and Why this?. The page's ⋯ hides or shows the Library card.
  */
 @Composable

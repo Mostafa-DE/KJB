@@ -85,7 +85,7 @@ import kotlin.random.Random
 import kotlinx.datetime.toJavaDayOfWeek
 
 // Suggestions for the whole app: the taste kept up to date from the play log (only the new plays read), the songs the
-// user held out (Not now, Never), today's For you, Autoplay's and Smart shuffle's songs for the queue playing, More like
+// user held out (Not now, Never), For you, Autoplay's and Smart shuffle's songs for the queue playing, More like
 // this, Why this? and Suggestions health. The heavy work runs on its own dispatcher, never the main thread.
 
 /** Not now holds a song out of suggestions this long (user, 2026-11-22). */
@@ -262,10 +262,10 @@ class Suggestions(
     /**
      * For you: made when it is looked at and kept until the phone's day turns, its mix is changed in Settings, or
      * [FOR_YOU_SONGS] songs were heard or skipped since. For those songs alone it waits while it [stays], and at the first
-     * look after KJB starts. Songs held out since leave it at once. Each song with the reason it came for when the list was
-     * made, which stays as said; only two are ever taken back ([stillTrue]).
+     * look after KJB starts. Nothing replaces the list [inSight]. Songs held out since leave it at once. Each song with the
+     * reason it came for when the list was made, which stays as said; only two are ever taken back ([stillTrue]).
      */
-    suspend fun forYou(stays: Boolean = false): ForYou = withContext(compute) {
+    suspend fun forYou(stays: Boolean = false, inSight: Boolean = false): ForYou = withContext(compute) {
         lock.withLock {
             val library = read() ?: return@withLock ForYou(emptyList())
             val zone = zone()
@@ -273,8 +273,8 @@ class Suggestions(
             val settings = held()
             val held = settings.heldPaths(now, library)
             val day = dayOf(now, zone).date.toString()
-            val kept = today?.takeIf { it.day == day } ?: loadMix(forYouFile, day, library, zone)
-            val anew = kept?.at != null && (kept.by != settings.adventure || (today != null && !stays && !kept.few && playedSince(kept.at, now) >= FOR_YOU_SONGS))
+            val kept = today?.takeIf { inSight || it.day == day } ?: loadMix(forYouFile, day, library, zone)
+            val anew = !inSight && kept?.at != null && (kept.by != settings.adventure || (today != null && !stays && !kept.few && playedSince(kept.at, now) >= FOR_YOU_SONGS))
             val mix = kept?.takeUnless { anew } ?: run {
                 // With the play of a moment ago too: a song just skipped doesn't come back.
                 val taste = tasteTo(library, exactly = true)
@@ -726,7 +726,7 @@ object SuggestionsGraph {
     private const val LRC_MAX_BYTES: Long = 262_144
 
     /**
-     * Suggestions over `plays.db`, the library, Favourites and the settings; today's For you in app-private
+     * Suggestions over `plays.db`, the library, Favourites and the settings; For you in app-private
      * `files/for-you.json`, this week's mix in `files/weekly-mix.json`, why songs came into the queues in
      * `files/queue-reasons.json`.
      */

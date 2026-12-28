@@ -126,7 +126,7 @@ class SuggestionsTest {
     // For you
 
     @Test
-    fun `For you is the same all day, new plays or not, and new the next morning`() = runBlocking {
+    fun `For you is the same after one more play and a new start, and new the next morning`() = runBlocking {
         val first = suggestions().forYou()
         assertEquals(FOR_YOU_SONGS, first.size)
         log.plays += play(40, now + 60_000)
@@ -224,6 +224,25 @@ class SuggestionsTest {
         now += day
         val old = service.forYou(stays = true)
         assertNotEquals("the next day, open too", first.paths(), old.paths())
+    }
+
+    @Test
+    fun `a For you in sight is replaced neither by 20 songs, nor another mix, nor midnight, and the next look makes a new one`() = runBlocking {
+        val service = suggestions()
+        val first = service.forYou()
+        val other = other(first)
+        for (what in listOf<Pair<String, () -> Unit>>(
+            "20 songs" to { hear(25) { other } },
+            "another mix" to { settings.now.value = Settings(suggestions = SuggestionSettings(adventure = Adventure.DISCOVER)) },
+            "a Not now" to { settings.now.value = Settings(suggestions = SuggestionSettings(adventure = Adventure.DISCOVER).notNow(first[3].song.ref, now)) },
+            "midnight" to { now += day },
+        )) {
+            what.second()
+            val seen = service.forYou(inSight = true)
+            assertEquals(what.first, first.at to first.day, seen.at to seen.day)
+            assertEquals(what.first, first.paths() - settings.now.value.suggestions.notNow.map { it.song.path }.toSet(), seen.paths())
+        }
+        assertEquals("the next look", now, service.forYou().at)
     }
 
     @Test

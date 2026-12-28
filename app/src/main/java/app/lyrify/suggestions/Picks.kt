@@ -508,7 +508,7 @@ private fun <K> filled(wanted: Map<K, Int>, pools: Map<K, List<Scored>>): Map<K,
 }
 
 /**
- * For you: [count] songs for today, mostly loved, some rediscovered, a few new, kept fresh, each with why it came. When
+ * For you: [count] songs, mostly loved, some rediscovered, a few new, kept fresh, each with why it came. When
  * every song left only rests from a skip, those come back, the longest rested first, so it is never empty for that.
  */
 @Suppress("LongParameterList")
