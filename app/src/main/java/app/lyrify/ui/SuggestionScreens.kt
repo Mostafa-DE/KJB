@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,7 +78,6 @@ import app.lyrify.R
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
 import app.lyrify.player.OWN_QUEUE_KEY
-import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
@@ -135,35 +133,30 @@ private fun forYouSource(at: Long?): QueueSource = QueueSource(SourceKind.SUGGES
 private const val FOR_YOU_KEY = "for-you"
 
 /**
- * For you; null while it is worked out. Its [page] opening may find a new list, and goes to its top with one that comes
- * later; from then on the list stays for what is played while the page is on any tab's stack.
+ * For you; null while it is worked out. Played songs bring no new list while its page is on a tab's stack, but for that
+ * [page]'s own opening, nor while it plays or waits at a song of its own that isn't its queue's end.
  */
 @Composable
-private fun rememberForYou(library: Library?, settings: SuggestionSettings?, page: LazyListState? = null): ForYou? {
+private fun rememberForYou(library: Library?, settings: SuggestionSettings?, page: Boolean = false): ForYou? {
     val suggestions = rememberSuggestions()
     val nav = LocalNavigator.current
     val player = LocalUiGraph.current.player
     val today = rememberToday()
-    var opened by rememberSaveable { mutableStateOf(page == null) }
+    var opened by rememberSaveable { mutableStateOf(!page) }
     return produceState<ForYou?>(null, library, settings?.never, settings?.notNow, settings?.adventure, today) {
         if (library == null) return@produceState
         val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
-        val before = value
-        val list = suggestions.forYou(stays = open || player.ui.value?.playsForYou() == true)
-        value = list
+        val plays = player.ui.value?.run {
+            queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
+        }
+        value = suggestions.forYou(stays = open || plays == true)
         opened = true
-        if (before != null && before.at != list.at) page?.scrollToItem(0)
     }.value
 }
 
-/** Whether For you plays or waits at a song of its own: not one Autoplay put after it, nor stopped at its last. */
-private fun PlayerUi.playsForYou(): Boolean =
-    queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
-
 /** The Weekly mix plays as one list, "From Weekly mix". */
 @Composable
-private fun weeklySource(weekly: WeeklyMix?): QueueSource =
-    QueueSource(SourceKind.SUGGESTIONS, listOfNotNull(WEEKLY_KEY, (weekly as? WeeklyMix.Made)?.at).joinToString(" "), stringResource(R.string.suggest_weekly))
+private fun weeklySource(): QueueSource = QueueSource(SourceKind.SUGGESTIONS, WEEKLY_KEY, stringResource(R.string.suggest_weekly))
 
 private const val WEEKLY_KEY = "weekly-mix"
 
@@ -172,20 +165,16 @@ private const val MORE_LIKE_KEY = "more-like"
 /**
  * Why the song at [path] is in the list of suggestions [source] plays, or its New queue was made from, as the list's page
  * has it; null when nothing stood out, it is there no more, or its reason is not known (More like this from a KJB before
- * 4.7.1, which did not keep its parts; a For you or a weekly mix kept no more).
+ * 4.7.1, which did not keep its parts; a For you kept no more).
  */
-internal suspend fun Suggestions.listReason(source: QueueSource, library: Library, path: String): Reason? {
-    val list = source.key.replace(OWN_QUEUE_KEY, "")
-    val which = list.substringAfter(' ', "")
-    return when (list.substringBefore(' ')) {
-        FOR_YOU_KEY -> keptReason(weekly = false, path, which.toLongOrNull())
-        WEEKLY_KEY -> keptReason(weekly = true, path, which.toLongOrNull())
-        else -> {
-            val (kind, parts, key) = which.split(' ', limit = 3).takeIf { it.size == 3 } ?: return null
-            val bases = parts.split(',').map { name -> Basis.entries.firstOrNull { it.name == name } ?: return null }.toSet()
-            val seed = SeedKind.entries.firstOrNull { it.name == kind }?.let { seedOf(it, key, library) }
-            seed?.let { moreLike(it, bases).picks.firstOrNull { pick -> pick.song.path == path }?.reason }
-        }
+internal suspend fun Suggestions.listReason(source: QueueSource, library: Library, path: String): Reason? = when (val list = source.key.replace(OWN_QUEUE_KEY, "")) {
+    WEEKLY_KEY -> keptReason(weekly = true, path)
+    else -> {
+        if (list.startsWith(FOR_YOU_KEY)) return keptReason(weekly = false, path, list.substringAfter(' ', "").toLongOrNull())
+        val (kind, parts, key) = list.removePrefix("$MORE_LIKE_KEY ").split(' ', limit = 3).takeIf { it.size == 3 } ?: return null
+        val bases = parts.split(',').map { name -> Basis.entries.firstOrNull { it.name == name } ?: return null }.toSet()
+        val seed = SeedKind.entries.firstOrNull { it.name == kind }?.let { seedOf(it, key, library) }
+        seed?.let { moreLike(it, bases).picks.firstOrNull { pick -> pick.song.path == path }?.reason }
     }
 }
 
@@ -286,7 +275,7 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val today = rememberToday().toJavaLocalDate()
     val now = System.currentTimeMillis()
     val forYouSource = forYouSource(forYou?.at)
-    val weeklySource = weeklySource(weekly)
+    val weeklySource = weeklySource()
     val onRepeatSource = onRepeatSource()
     // On Library's tabs a sideways finger on the row scrolls it, and turns the tab only at its ends (LocalSidewaysRows).
     val list = rememberLazyListState()
@@ -585,8 +574,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
     val context = LocalContext.current
     val store = rememberSettingsStore()
     val scope = rememberCoroutineScope()
-    val state = rememberLazyListState()
-    val listed = rememberForYou(library, ui.settings.suggestions, page = state)
+    val listed = rememberForYou(library, ui.settings.suggestions, page = true)
     val picks = listed.orEmpty()
     val songs = picks.map { it.song }
     val reasons = reasonsOf(context, picks, ui)
@@ -594,7 +582,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
     val card = ui.settings.suggestions.forYouCard
     val title = stringResource(R.string.suggest_for_you)
     // Picks in their own order: a long list of them has the handle.
-    SongListFrame(ui, songs, forYouSource(listed?.at), state = state, loaded = listed != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
+    SongListFrame(ui, songs, forYouSource(listed?.at), loaded = listed != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
         BackTopBar(title, under, backdrop, actions = {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.suggest_for_you_more), { menu = true })
@@ -646,7 +634,7 @@ private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
     val reasons = reasonsOf(context, picks, ui)
     var menu by rememberSaveable { mutableStateOf(false) }
     val title = stringResource(R.string.suggest_weekly)
-    SongListFrame(ui, songs, weeklySource(weekly), loaded = weekly != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
+    SongListFrame(ui, songs, weeklySource(), loaded = weekly != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
         BackTopBar(title, under, backdrop, actions = {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.suggest_weekly_more), { menu = true })

@@ -2,7 +2,6 @@ package app.lyrify.ui
 
 import android.content.ComponentName
 import android.os.Looper
-import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,7 +18,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -27,7 +25,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -54,10 +51,12 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlayCounter
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEnded
 import app.lyrify.stats.PlayStart
 import app.lyrify.stats.StartedBy
+import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.MoodGraph
 import app.lyrify.suggestions.MoodKeeper
 import app.lyrify.suggestions.MoodNow
@@ -471,6 +470,8 @@ class ReasonLinesTest {
     fun forYousPageOpensWithANewListAndKeepsItWhileItIsOpenAlsoUnderAnotherPage() {
         forYouOfTwoHoursAgo()
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        @Suppress("UNCHECKED_CAST")
+        val written = PlayCounter::class.java.getDeclaredField("_written").apply { isAccessible = true }.get(StatsGraph.counter(compose.activity)) as MutableStateFlow<Int>
         compose.setContent {
             Shell(nav) {
                 // As the app's shell keeps a page: its fields stay while another is over it, and go as it leaves its stack.
@@ -485,7 +486,12 @@ class ReasonLinesTest {
         compose.runOnUiThread { nav.open(Page.ForYou) }
         waitFor("the page opened on a new list") { madeAt() == now }
         clock += 7_200_000
-        hear(20, from = now + 60_000)
+        // Each logged as it is played, as the page's reads are told of it.
+        repeat(25) { at ->
+            hear(1, from = now + (at + 1) * 60_000L)
+            compose.runOnUiThread { written.value += 1 }
+            compose.waitForIdle()
+        }
         val shown = more.filter { it.path in forYouFile.readText().substringBefore(""""before"""") }
         waitFor("its first rows") { shown.count { heard(it) != null } > 3 }
         val (one, two) = shown.filter { heard(it) != null }
@@ -502,6 +508,9 @@ class ReasonLinesTest {
         compose.waitForIdle()
         compose.runOnUiThread { nav.open(Page.ForYou) }
         waitFor("opened again") { madeAt() == clock }
+        clock += 60_000
+        runBlocking { Lyrify.settings(compose.activity).update { it.copy(suggestions = it.suggestions.copy(adventure = Adventure.DISCOVER)) } }
+        waitFor("another mix in Settings, the page open") { madeAt() == clock }
     }
 
     @Test
@@ -552,7 +561,7 @@ class ReasonLinesTest {
     }
 
     @Test
-    fun aQueueOfTheOldForYouAndItsNewQueueKeepTheirReasonsAfterANewList() {
+    fun theNextDayAQueueOfYesterdaysForYouAndItsNewQueueStillSayWhy() {
         shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         forYouOfTwoHoursAgo(since = 0)
         compose.setContent { Shell { shownIn?.let { source -> key(source.key) { PlayersWhy(source, said) } } ?: SuggestionPage(Page.ForYou) } }
@@ -565,10 +574,9 @@ class ReasonLinesTest {
         compose.runOnUiThread { PlayerGraph.connection(compose.activity).newQueue("Wren's", listOf(said.ref, quiet.ref), old) }
         val own = core.book.value.run { queue(saved.first())!! }.source
 
-        // The page itself makes the new list, as another mix is asked for in Settings.
-        runBlocking { Lyrify.settings(compose.activity).update { it.copy(suggestions = it.suggestions.copy(adventure = Adventure.DISCOVER)) } }
-        waitFor("a new list") { madeAt() == now }
-        forYouFile.readText().let { text -> assertTrue(text, text.contains(""""before":[{"day"""")) }
+        clock += DAY
+        hold(more[0])
+        waitFor("the page has the next day's list") { madeAt() == clock }
         for (source in listOf(old, own)) {
             shownIn = source
             waitFor("the sheet read for ${source.key}") { (nodes(newFrom).fetchSemanticsNodes() + nodes(text(R.string.suggest_why_nothing)).fetchSemanticsNodes()).size == 1 }
@@ -578,7 +586,7 @@ class ReasonLinesTest {
 
     /** The phone's zone set so that midnight is a minute away, then past it: its date turns as the clock would turn it. */
     @Test
-    fun anOpenForYouPageHasTheNewDaysListAtItsTopOnceMidnightComes() {
+    fun anOpenForYouPageHasTheNewDaysListOnceMidnightComes() {
         val zone = TimeZone.getDefault()
         putBack += { TimeZone.setDefault(zone) }
         val minutes = Math.floorMod(now / 60_000, 1_440L)
@@ -590,16 +598,11 @@ class ReasonLinesTest {
         forYouOfTwoHoursAgo(since = 0)
         val nav = Navigator(NavState.start(DockTab.LIBRARY)).apply { open(Page.ForYou) }
         compose.setContent { Shell(nav) { SuggestionPage(Page.ForYou) } }
-        fun date() = DateUtils.formatDateTime(compose.activity, System.currentTimeMillis(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY)
-        fun onTop() = compose.onAllNodes(SemanticsMatcher("the date's line") { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith(date()) } == true }, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-        waitFor("the page") { heard(said) != null && onTop() }
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
-        waitFor("scrolled down") { !onTop() }
+        waitFor("the page") { heard(said) != null }
         assertEquals(now - 7_200_000, madeAt())
         TimeZone.setDefault(TimeZone.getTimeZone(TimeZone.getDefault().id.let { zoneOfTomorrow(it) }))
         compose.mainClock.advanceTimeBy(5 * 60_000)
         waitFor("the new day's list") { madeAt() == now }
-        waitFor("its top, with the new date") { onTop() }
     }
 
     /** The zone ten minutes ahead of [id], "GMT+hh:mm". */

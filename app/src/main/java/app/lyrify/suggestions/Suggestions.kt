@@ -129,7 +129,7 @@ private val json: Json = Json { ignoreUnknownKeys = true }
 /** Suggestions health and when it was worked out (wall-clock millis). */
 data class HealthNow(val health: Health, val at: Long)
 
-/** For you's [picks], and when their list was made (wall-clock millis; null for one a KJB before 4.7.1 made), which tells it from the lists before it. */
+/** For you's [picks], and when their list was made (wall-clock millis; null for one of 4.7.0). */
 data class ForYou(val picks: List<Pick>, val at: Long?) : List<Pick> by picks
 
 /** The weekly mix (KJB 4.2) as it stands this week: none yet, or made. */
@@ -142,9 +142,9 @@ sealed interface WeeklyMix {
 
     /**
      * The mix [made] on the mix day, its songs with their reasons ([picks], those held out since left out), [quiet] when
-     * the week before it had few plays, and how many of its songs were [played] since it was made. [at]: as [ForYou.at].
+     * the week before it had few plays, and how many of its songs were [played] since it was made.
      */
-    data class Made(val made: LocalDate, override val next: LocalDate, val quiet: Boolean, val picks: List<Pick>, val played: Int, val at: Long?) : WeeklyMix
+    data class Made(val made: LocalDate, override val next: LocalDate, val quiet: Boolean, val picks: List<Pick>, val played: Int) : WeeklyMix
 }
 
 /**
@@ -252,10 +252,10 @@ class Suggestions(
     }
 
     /**
-     * For you: made when it is looked at, and kept until the phone's day turns, its mix is changed in Settings, or enough
-     * was heard or skipped since ([spent]), but never for that while it is open or plays ([stays]), nor at the first look
-     * after KJB starts. A new list too short leaves the old one. Songs held out since leave it at once; each song with the
-     * reason it came for when the list was made, while that is true ([asOf]).
+     * For you: made when it is looked at and kept until the phone's day turns, its mix is changed in Settings, or
+     * [FOR_YOU_SONGS] songs were heard or skipped since. For those it stays while it is open or plays ([stays]), and at the
+     * first look after KJB starts. Songs held out since leave it at once. Each song with the reason it came for when the list was made, while that is
+     * true ([asOf]).
      */
     suspend fun forYou(stays: Boolean = false): ForYou = withContext(compute) {
         lock.withLock {
@@ -266,13 +266,14 @@ class Suggestions(
             val held = settings.heldPaths(now, library)
             val day = dayOf(now, zone).date.toString()
             val kept = today?.takeIf { it.day == day } ?: loadMix(forYouFile, day, library, taste, zone)
-            val asked = kept?.at != null && kept.by != settings.adventure
-            val mix = kept?.takeUnless { asked || (today != null && !stays && spent(it, library, now)) } ?: run {
-                // With the plays of this minute too: a song skipped just now doesn't come back.
+            val anew = kept?.at != null && (kept.by != settings.adventure || (today != null && !stays && !kept.few && playedSince(kept.at, now) >= FOR_YOU_SONGS))
+            val mix = kept?.takeUnless { anew } ?: run {
+                // With the play of a moment ago too: a song just skipped doesn't come back.
                 val (_, upToNow) = current(exactly = true) ?: return@withLock ForYou(emptyList(), null)
                 val picks = forYou(upToNow, library, mixOf(settings.adventure, upToNow.outcomes), upToNow.recentPaths + held, random, zone)
-                kept?.takeIf { picks.size < LEAST_ANEW }
-                    ?: KeptMix(day, picks.map(::stored), said = true, at = now, by = settings.adventure, before = before(today, forYouFile)).also { save(forYouFile, KeptMix.serializer(), it) }
+                val before = (today ?: load(forYouFile, KeptMix.serializer()))?.copy(before = null)
+                (kept?.takeIf { picks.size < LEAST_ANEW }?.copy(by = settings.adventure, few = true) ?: KeptMix(day, picks.map(::stored), said = true, at = now, by = settings.adventure, before = before))
+                    .also { save(forYouFile, KeptMix.serializer(), it) }
             }
             today = mix
             ForYou(picksOf(mix, library, taste, held), mix.at)
@@ -303,29 +304,19 @@ class Suggestions(
         }
     }
 
-    /** Whether enough songs were heard or skipped since [mix] was made: [ANEW_OWN] of its own, or [ANEW_PLAYS] plays of any. What others chose, and a play dated ahead, say nothing. */
-    private fun spent(mix: KeptMix, library: Library, now: Long): Boolean {
-        val at = mix.at ?: return false
-        val since = plays.takeLastWhile { it.startedAt >= at }
-            .filter { it.startedAt <= now && it.end != null && (it.counted || earlySkip(it)) && !othersChose(it) }
-            .mapNotNull { library.resolver.find(it.song)?.path }
-        val own = mix.songs.mapNotNullTo(HashSet()) { library.resolver.find(SongRef(it.path, it.id))?.path }
-        return since.size >= ANEW_PLAYS || since.toSet().count { it in own } >= ANEW_OWN
-    }
-
-    /** The lists before a new one, the latest first: [last], or the one [file] keeps, and those before it. */
-    private fun before(last: KeptMix?, file: File?): List<KeptMix> =
-        (last ?: load(file, KeptMix.serializer()))?.let { listOf(it.copy(before = emptyList())) + it.before }.orEmpty().take(LISTS_KEPT)
+    /** The songs heard or skipped since [at]; one others chose, one still going and one dated ahead are none. */
+    private fun playedSince(at: Long, now: Long): Int =
+        plays.takeLastWhile { it.startedAt >= at }.count { it.startedAt <= now && it.end != null && (it.counted || earlySkip(it)) && !othersChose(it) }
 
     /**
-     * Why the song at [path] is in the For you, or the [weekly] mix, made [at] ([ForYou.at]), whatever day it is now: read as
-     * kept, never made here. Null when nothing says, or the list is kept no more.
+     * Why the song at [path] is in the [weekly] mix made last, or in the For you made [at], the last or the one before it,
+     * whatever day it is now: read as kept, never made here. Null when nothing says.
      */
     suspend fun keptReason(weekly: Boolean, path: String, at: Long? = null): Reason? = withContext(compute) {
         lock.withLock {
             val (library, taste) = current() ?: return@withLock null
             val last = (if (weekly) thisWeek else today) ?: load(if (weekly) weeklyFile else forYouFile, KeptMix.serializer())
-            val mix = last?.let { listOf(it) + it.before }?.firstOrNull { it.at == at }
+            val mix = listOf(last, last?.before).firstOrNull { it?.at == at }
             stillTrue(mix?.songs?.firstOrNull { library.resolver.find(SongRef(it.path, it.id))?.path == path }?.why, path, library, taste)
         }
     }
@@ -347,14 +338,14 @@ class Suggestions(
             // About half to rediscover or new (For you has about a third); after a quiet week, mostly songs loved before.
             val share = if (quiet) Mix(QUIET_EXPLORE, QUIET_DISCOVER) else usual.copy(explore = max(usual.explore, WEEKLY_EXPLORE))
             val picks = forYou(taste, library, share, if (quiet) held else taste.recentPaths + held, random, zone, WEEKLY_SONGS)
-            KeptMix(made.toString(), picks.map(::stored), quiet, said = true, at = now, before = before(thisWeek, weeklyFile)).also { save(weeklyFile, KeptMix.serializer(), it) }
+            KeptMix(made.toString(), picks.map(::stored), quiet, said = true).also { save(weeklyFile, KeptMix.serializer(), it) }
         }
         thisWeek = mix
         val picks = picksOf(mix, library, taste, held)
         // From the plays just read, not the taste, which may be a minute behind them.
         val since = plays.filter { it.counted && it.startedAt >= start }.mapNotNullTo(HashSet()) { library.resolver.find(it.song)?.path }
         val played = picks.count { it.song.path in since }
-        return WeeklyMix.Made(made, made.plusWeeks(1), mix.quiet, picks, played, mix.at)
+        return WeeklyMix.Made(made, made.plusWeeks(1), mix.quiet, picks, played)
     }
 
     /** [mix]'s songs still in [library]'s music and not [held] out, each with its reason. */
@@ -579,8 +570,8 @@ class Suggestions(
     /**
      * For you or the weekly mix as kept: the day it is for (the weekly mix's: the day it was made), its songs by path with
      * their id hint, bucket and reason, whether it was made after a [quiet] week, whether its news was [told], and whether its
-     * reasons were kept with it ([said]; 4.7.0 kept none). [at]: when it was made, null for one 4.7.0 made; [by]: For you's
-     * mix in Settings then; [before]: the lists before it, for the reasons of queues that still play them.
+     * reasons were kept with it ([said]; 4.7.0 kept none). For For you alone: when it was made ([at]; 4.7.0 kept none), its
+     * mix in Settings then ([by]), the list [before] it, and [few] when too little was left to make another today.
      */
     @Serializable
     private data class KeptMix(
@@ -591,7 +582,8 @@ class Suggestions(
         val said: Boolean = false,
         val at: Long? = null,
         val by: Adventure? = null,
-        val before: List<KeptMix> = emptyList(),
+        val before: KeptMix? = null,
+        val few: Boolean = false,
     )
 
     /** [why]: read on its own ([reasonIn]), so one this KJB does not know costs its line, never the list. */
@@ -619,13 +611,8 @@ class Suggestions(
 
         const val TMP: String = ".tmp"
 
-        /** For you is made anew once this many of its own songs, or this many plays of any, went by; a list shorter than [LEAST_ANEW] never takes its place. */
-        const val ANEW_OWN: Int = 10
-        const val ANEW_PLAYS: Int = 20
+        /** A new For you shorter than this doesn't take the old one's place. */
         const val LEAST_ANEW: Int = 10
-
-        /** The lists kept for their reasons beside For you's and the weekly mix's own. */
-        const val LISTS_KEPT: Int = 5
 
         /** Keep this mood looks at this many songs before its picks, for the artist and album rules. */
         const val MOOD_BEFORE: Int = 10
