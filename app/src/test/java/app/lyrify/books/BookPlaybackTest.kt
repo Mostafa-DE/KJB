@@ -2794,8 +2794,18 @@ class BookPlaybackTest {
     }
 
     @Test
-    fun `a part taken out of the queue before or during a song after it stays out, and the part after the song plays`() = runTest {
-        for (way in listOf("the song heard", "the song taken out too", "taken out during the song")) {
+    fun `a part taken out of the queue before a song after it stays out, and the part after the song plays`() = runTest {
+        partOutBySong("the song heard", "the song taken out too")
+    }
+
+    @Test
+    fun `a part taken out of the queue during a song after it stays out, and the part after the song plays`() = runTest {
+        partOutBySong("taken out during the song")
+    }
+
+    /** Part 2 is taken out of [1, 2, song, 3] in each of the [ways]: 3 plays after the song and is kept before a second of it is heard. */
+    private fun TestScope.partOutBySong(vararg ways: String) {
+        for (way in ways) {
             val run = Late(this, keptAt(1, 300_000), fails = false)
             run.goOn()
             run.hear(8)
