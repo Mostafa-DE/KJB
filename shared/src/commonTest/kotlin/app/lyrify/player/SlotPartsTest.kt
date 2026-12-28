@@ -708,7 +708,7 @@ class SlotPartsTest {
     }
 
     @Test
-    fun onceTheQueueHasEndedOnASongASongAboveTheBookIsFollowedByTheBooksKeptPlace() = runTest {
+    fun onceTheQueueHasEndedOnASongASongAboveTheBookIsFollowedByItsFirstPartWhenTheKeptPlacesPartIsTakenOut() = runTest {
         val above = song("Music/Harbour Glass/02 Low Tide.flac", album = "Harbour Glass", durationMs = 180_000)
         for (out in listOf(2, 0)) {
             val what = "without part $out"
@@ -728,8 +728,9 @@ class SlotPartsTest {
             rig.engine.setPlayWhenReady(true)
             rig.rendered(10_000)
             rig.toTheEnd()
-            // 3 is next after 2; after 3 the book is finished.
-            standsIn(rig, what, out, 0, plays = out == 2, finished = out == 0)
+            assertEquals(Triple(folderParts[if (out == 2) 0 else 1].path, 0L, true), Triple(rig.queued[rig.engine.index], rig.engine.positionMs, rig.engine.playWhenReady), what)
+            // Not heard yet: 3 is next after 2; after 3 the book is finished.
+            assertEquals((out == 0) to BookPlace(if (out == 2) 2 else 0, 0), rig.books.state.value.let { it.entryOf(rig.library.books.single())?.finished to it.placeOf(rig.library.books.single()) }, what)
         }
     }
 
@@ -788,7 +789,29 @@ class SlotPartsTest {
                 assertEquals(Triple(1, 0L, plays), Triple(rig.engine.index, rig.engine.positionMs, rig.engine.playWhenReady), what)
             }
             rig.close()
-            assertEquals(BookPlace(1, 5_000) to false, rig.books.state.value.let { it.placeOf(book) to it.entryOf(book)?.finished }, what)
+            assertEquals((if (out) BookPlace(2, 0) else BookPlace(1, 5_000)) to false, rig.books.state.value.let { it.placeOf(book) to it.entryOf(book)?.finished }, what)
+        }
+    }
+
+    @Test
+    fun aPartTakenOutOfTheQueueLeavesTheBookAtThePartAfterItAlsoWithASongBetweenThem() = runTest {
+        for (plays in listOf(false, true)) for (songs in listOf(folderParts, between)) {
+            val what = "plays: $plays, ${songs.size} in the queue"
+            val rig = Rig(this, songs)
+            val book = rig.library.books.single()
+            rig.play(bookSource(book), index = 1)
+            rig.rendered(300_000)
+            rig.engine.setPlayWhenReady(plays)
+            rig.remove()
+            if (songs === between) {
+                assertEquals(1, rig.engine.index, "$what: the song")
+                rig.engine.setPlayWhenReady(true)
+                rig.rendered(10_000)
+                rig.toTheEnd()
+            }
+            assertEquals(songs.map { it.path } - folderParts[1].path, rig.queued, what)
+            assertEquals(BookPlace(2, 0), rig.books.state.value.placeOf(book), what)
+            standsIn(rig, what, 2, 0, plays = plays || songs === between)
         }
     }
 

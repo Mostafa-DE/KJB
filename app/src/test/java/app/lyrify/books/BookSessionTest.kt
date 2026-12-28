@@ -628,8 +628,32 @@ class BookSessionTest {
             }
             run.close()
             val (place, finished) = run.store.state.value.let { it.placeOf(book) to it.entryOf(book)!!.finished }
-            assertTrue("$what: kept $place", place.partIndex == 1 && place.positionMs in 3_500..6_000)
+            assertTrue("$what: kept $place", if (out) place.partIndex == 2 && place.positionMs in 0..200 else place.partIndex == 1 && place.positionMs in 3_500..6_000)
             assertFalse(what, finished)
+        }
+    }
+
+    @Test
+    fun `a part taken out of the queue leaves the book at the part after it, also with a song between them`() = runTest {
+        for (crossfade in listOf(0, 6)) for (plays in listOf(false, true)) for (songs in listOf(parts, between)) {
+            val what = "crossfade $crossfade, plays: $plays, ${songs.size} in the queue"
+            val run = Wired(this, InMemory(), songs, index = 1, positionMs = 300_000, crossfade = crossfade)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(5_000)
+            run.engine.setPlayWhenReady(plays)
+            run.rig.run(100)
+            run.core.change { queues -> queues.remove(queues.currentId!!, queues.current!!.items[1].uid)!!.book }
+            run.rig.run(100)
+            if (songs === parts) {
+                val kept = run.store.state.value.placeOf(book)
+                assertTrue("$what: kept $kept", kept.partIndex == 2 && kept.positionMs in 0..200)
+            } else {
+                assertEquals("$what: the song", 1, run.engine.index)
+                run.engine.setPlayWhenReady(true)
+                run.rig.run(35_000)
+            }
+            assertEquals("$what: the player", songs.size - 2 to songs.size - 1, run.engine.index to run.engine.loaded.size)
+            run.standsIn(what, 2, 0, plays = plays || songs !== parts)
         }
     }
 
