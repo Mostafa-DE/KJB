@@ -443,7 +443,11 @@ class ReasonLinesTest {
 
     private val forYouFile get() = File(folder.root, "for-you.json")
 
-    private fun madeAt(): Long? = Regex(""""at":(\d+)""").find(forYouFile.readText())?.groupValues?.get(1)?.toLong()
+    /** When the list kept now was made, once the screen has done what it was asked. */
+    private fun madeAt(): Long? {
+        compose.waitForIdle()
+        return Regex(""""at":(\d+)""").find(forYouFile.readText())?.groupValues?.get(1)?.toLong()
+    }
 
     private val more = (1..40).map { made("Low Tide $it", artist = "Odile Marsh $it", genre = null) }
 

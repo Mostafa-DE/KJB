@@ -231,9 +231,11 @@ class SuggestionsTest {
         val first = service.forYou()
         val week = weekly().weekly().made().picks.paths()
         settings.now.value = Settings(suggestions = SuggestionSettings(adventure = Adventure.DISCOVER))
-        now += 60_000
+        log.plays += first.take(10).mapIndexed { at, pick -> skipped(play(songs.indexOf(pick.song), now + (at + 1) * 1_000L)) }
+        now += 12_000
         val second = service.forYou(stays = true)
         assertNotEquals("open", first.paths(), second.paths())
+        assertEquals("skipped a few seconds ago", emptySet<String>(), second.paths().toSet() intersect first.take(10).paths().toSet())
         assertEquals("the same mix", second.paths(), service.forYou().paths())
         settings.now.value = Settings(suggestions = SuggestionSettings(adventure = Adventure.FAMILIAR))
         now += 60_000
@@ -261,6 +263,7 @@ class SuggestionsTest {
             hear(20) { other }
             val next = service.forYou()
             assertNotEquals("round $round", list.paths(), next.paths())
+            assertEquals("round $round, others in their places", FOR_YOU_SONGS, next.size)
             assertEquals("round $round", emptySet<Song>(), next.map { it.song }.toSet() intersect gone.toSet())
             list = next
         }
