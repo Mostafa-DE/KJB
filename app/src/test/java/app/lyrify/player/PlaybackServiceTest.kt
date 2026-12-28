@@ -10,6 +10,7 @@ import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
+import app.lyrify.audio.CrossfadeEngine
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.bookSource
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -172,6 +174,36 @@ class PlaybackServiceTest {
             pass(500)
             assertEquals("crossfade $crossfade", listOf("start 1", "end", "start 0"), heard)
         }
+    }
+
+    @Test
+    fun `suggestions picked again as one song fades into the next leave the fade and its song alone, and the new one comes after it`() {
+        val (lantern, bell, road, moon) = listOf("Paper Lantern", "Tide Bell", "Ember Road", "Copper Moon").map { silence(it, seconds = 12) }
+        queued(lantern, bell, road, moon)
+        core.change { book ->
+            book.play(listOf(lantern.ref), 0, QueueSource(SourceKind.PLAYLIST, "trip", "Road trip"), now = 2).book
+                .let { it.suggest(it.currentId!!, listOf(bell, road).map { song -> it.current!!.items.single().uid to song.ref }, Suggested.AUTOPLAY) }
+        }
+        val engine = service.get().playbackEngine
+        engine.setCrossfade(5)
+        fun fading() = CrossfadeEngine::class.java.getDeclaredField("tail").apply { isAccessible = true }.get(engine)
+        waitFor("the three songs") { player.mediaItemCount == 3 }
+        player.play()
+        waitFor("the fade") { fading() != null }
+        pass(500)
+        val out = fading()
+        assertEquals(bell.path, core.book.value.current!!.current!!.song.path)
+        told.clear()
+        val at = player.currentPosition
+        core.upkeep { it.unsuggest(it.currentId!!, Suggested.AUTOPLAY, evenPlaced = false).suggest(it.currentId!!, listOf(it.current!!.current!!.uid to moon.ref), Suggested.AUTOPLAY) }
+        pass(500)
+        assertSame("the same song still goes out", out, fading())
+        assertTrue("plays", player.isPlaying)
+        assertTrue("from $at on to ${player.currentPosition}", player.currentPosition in at..at + 1_500)
+        assertEquals("no song starts or ends, and no jump", 0, told.count { it !is PlayEvent.Position })
+        assertEquals(listOf(lantern, bell, moon).map { it.path }, core.book.value.current!!.items.map { it.song.path })
+        waitFor("the new one") { core.book.value.current!!.current!!.song.path == moon.path }
+        assertEquals("the song before it was heard to its fade", listOf(bell.path), told.filterIsInstance<PlayEvent.Ended>().filter { it.how == PlayEnd.FINISHED }.map { it.song.path })
     }
 
     @Test

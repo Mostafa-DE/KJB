@@ -48,6 +48,10 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 
 /**
  * A skip on its way through the app's own objects: the play counter, plays.db, the app's Suggestions, and its part of the
@@ -214,6 +218,121 @@ class SkipsAppTest {
         plays(queue.index + 1, 45, left = false)
         settled()
         assertEquals(after.drop(1), waiting)
+    }
+
+    /** [change] on the main thread as each of the next [times] pickings draws its first song; how many pickings have drawn. */
+    private fun asDrawn(times: Int = 1, change: () -> Unit): AtomicInteger {
+        val suggestions = SuggestionsGraph.suggestions(app)
+        val own = Random(7)
+        val picking = AtomicBoolean(false)
+        val pickings = AtomicInteger()
+        fun put(name: String, value: Any) = suggestions.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(suggestions, value)
+        // Each picking asks for the zone right before it draws.
+        put("zone", { picking.set(true); ZoneId.systemDefault() })
+        put("random", object : Random() {
+            override fun nextBits(bitCount: Int): Int {
+                if (picking.getAndSet(false) && pickings.incrementAndGet() <= times) runBlocking(Dispatchers.Main) { change() }
+                return own.nextBits(bitCount)
+            }
+        })
+        return pickings
+    }
+
+    @Test
+    fun `suggestions the user moved, added or put back stay as the others are picked again`() = withAutoplay {
+        val (moved, added, back) = waiting.takeLast(3)
+        core.change { it.move(it.currentId!!, queue.items.indexOf(moved), queue.index + 5) }
+        core.change { it.addTo(it.currentId!!, listOf(added.song))!!.book }
+        val removed = core.edit { book -> book.remove(book.currentId!!, back.uid)!!.let { it.book to it } }!!
+        core.change { it.putBack(removed.queueId, removed.item, removed.at, removed.order) }
+        val before = waiting
+        search()
+        plays(queue.index + 1, 45, left = false)
+        until("picked again") { waiting.none { it in before && !it.placed } }
+        assertEquals(listOf(moved, added, back).map { it.uid }, waiting.take(3).map { it.uid })
+        assertEquals(AUTOPLAY_SONGS, waiting.drop(3).count { !it.placed && it.suggested == Suggested.AUTOPLAY })
+    }
+
+    @Test
+    fun `a move, a remove or a skip while the songs are picked again stands, and they are picked for the queue as it is then`() = withAutoplay {
+        var old = emptyList<QueueItem>()
+        /** A search ends on a song kept, and [change] comes as the new songs are drawn; then Up next is new but for [but]. */
+        fun picks(said: String, but: Int = 0, change: (QueueBook) -> QueueBook) {
+            search()
+            asDrawn {
+                old = waiting
+                core.change(change)
+            }
+            plays(queue.index + 1, 45, left = false)
+            until("$said, picked again") { old.isNotEmpty() && waiting.size == AUTOPLAY_SONGS + but && waiting.drop(but).none { it in old } }
+        }
+        picks("moved", but = 1) { it.move(it.currentId!!, it.current!!.items.lastIndex, it.current!!.index + 1) }
+        assertEquals("the song moved is next", old.last().uid, waiting.first().uid)
+        old = emptyList()
+        picks("removed") { book -> book.removeUids(book.currentId!!, waiting.map { it.uid }) }
+        assertEquals("none taken out comes back", emptySet<String>(), old.map { it.song.path }.toSet().intersect(waiting.map { it.song.path }.toSet()))
+        old = emptyList()
+        picks("skipped") { it.at(waiting.first().uid, clock) }
+        assertEquals("the song skipped to plays", old.first().uid, queue.current!!.uid)
+    }
+
+    @Test
+    fun `each change made while the songs are picked has them picked once more, and with the last one it ends`() = withAutoplay {
+        search()
+        val before = waiting
+        val pickings = asDrawn(times = 6) { core.change { it.move(it.currentId!!, it.current!!.items.lastIndex, it.current!!.index + 1) } }
+        plays(queue.index + 1, 45, left = false)
+        until("picked again") { waiting.size == 6 + AUTOPLAY_SONGS && waiting.drop(6).none { it in before } }
+        settled()
+        assertEquals("six moves", 7, pickings.get())
+        assertEquals(before.takeLast(6).map { it.uid }, waiting.take(6).map { it.uid })
+    }
+
+    @Test
+    fun `with no new song found the waiting suggestions stay`() = withAutoplay {
+        search()
+        assertTrue(done { Lyrify.settings(app).update { now -> now.copy(suggestions = wide.fold(now.suggestions) { held, song -> held.never(song.ref, clock) }) } })
+        val before = waiting.drop(1)
+        plays(queue.index + 1, 45, left = false)
+        settled()
+        assertEquals(before, waiting)
+    }
+
+    @Test
+    fun `Undo of Not now after the suggestions were picked again puts the song back next, and it stays from then on`() = withAutoplay {
+        val suggestions = SuggestionsGraph.suggestions(app)
+        val song = waiting.last()
+        val removed = core.edit { book -> book.remove(book.currentId!!, song.uid)!!.let { it.book to it } }!!
+        assertTrue(done { suggestions.notNow(song.song) })
+        fun found() {
+            search()
+            val before = waiting
+            plays(queue.index + 1, 45, left = false)
+            until("picked again") { waiting.none { it in before && !it.placed } }
+        }
+        found()
+        assertTrue(done { suggestions.allow(song.song) })
+        core.change { it.putBack(removed.queueId, removed.item, removed.at, removed.order) }
+        assertEquals(song.uid, waiting.first().uid)
+        assertEquals(1, queue.items.count { it.song == song.song })
+        core.change { it.move(it.currentId!!, queue.index + 1, queue.items.lastIndex) }
+        found()
+        assertEquals("picked again once more", song.uid, waiting.first().uid)
+    }
+
+    @Test
+    fun `Smart shuffle's waiting suggestions are picked again too, the queue's own songs in their order`() = withAutoplay {
+        core.change { it.play((0 until 14).map { n -> wideSong(2, n).ref }, 0, QueueSource(SourceKind.PLAYLIST, "walk", "Long walk"), clock).book.cycleShuffle(Random(7)).cycleShuffle(Random(7)) }
+        until("Smart shuffle's songs") { waiting.any { it.suggested == Suggested.SMART_SHUFFLE } }
+        search()
+        core.change { it.playNext(listOf(wideSong(1, 0).ref), queue.source, clock)!!.book }
+        plays(queue.index + 1, 25, left = false)
+        settled()
+        val (mixed, own) = waiting.partition { it.suggested != null }
+        assertTrue("set-up: suggestions wait", mixed.isNotEmpty())
+        StatsGraph.counter(app).onEvent(PlayEvent.Position(playId, wideSong(1, 0).ref, clock + 5_000, 30_000, playing = true))
+        until("picked again") { waiting.none { it in mixed } && waiting.any { it.suggested == Suggested.SMART_SHUFFLE } }
+        assertEquals(own, waiting.filter { it.suggested == null })
     }
 
     @Test

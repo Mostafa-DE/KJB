@@ -14,6 +14,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPart
 import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
@@ -473,13 +474,14 @@ class Suggestions(
     /**
      * What suggestions add to [queue] now: under Smart shuffle, suggestions among its songs to come; with Autoplay on
      * ([autoplay]) and Repeat off, once its last song plays ([ended]), Autoplay's songs after it. A book's queue gets none, and a
-     * queue keeping a mood none either (Keep this mood picks its songs, [MoodKeeper]). Off the main thread, even for a
-     * queue of thousands of songs. Why each came is kept first, so Up next has its line as the song comes in.
+     * queue keeping a mood none either (Keep this mood picks its songs, [MoodKeeper]). None of the songs at [without]. Off
+     * the main thread, even for a queue of thousands of songs. Why each came is kept first, so Up next has its line as the
+     * song comes in.
      */
-    suspend fun feed(queue: Queue, repeat: Repeat, autoplay: Boolean, ended: Boolean = queue.index == queue.items.lastIndex): List<Feed> = withContext(compute) feed@{
+    suspend fun feed(queue: Queue, repeat: Repeat, autoplay: Boolean, ended: Boolean = queue.index == queue.items.lastIndex, without: Set<String> = emptySet()): List<Feed> = withContext(compute) feed@{
         if (queue.source.kind == SourceKind.BOOK || queue.items.isEmpty() || queue.mood != null) return@feed emptyList()
         val library = library() ?: return@feed emptyList()
-        val inQueue = queue.items.mapTo(HashSet()) { it.song.path }
+        val inQueue = queue.items.mapTo(HashSet(without)) { it.song.path }
         val out = ArrayList<Feed>()
         val put = ArrayList<Pick>()
         if (queue.shuffleStep == ShuffleStep.SMART) {
@@ -653,7 +655,8 @@ class SuggestionsPart : ServicePart {
         val suggestions = SuggestionsGraph.suggestions(service)
         val autoplay = Lyrify.settings(service).settings.map { it.suggestions.autoplay }.distinctUntilChanged()
         val counter = StatsGraph.counter(service)
-        val found = MutableStateFlow(false)
+        // The queue as it was when a search found its song, till its suggestions are picked again.
+        val found = MutableStateFlow<Queue?>(null)
         scope.launch {
             var searching = false
             counter.closed.collectLatest {
@@ -662,12 +665,12 @@ class SuggestionsPart : ServicePart {
                 if (!searching) return@collectLatest
                 counter.written.first { suggestions.lead()?.songs?.isNotEmpty() == true }
                 searching = false
-                found.value = true
+                found.value = core.book.value.current
             }
         }
         scope.launch {
             combine(core.book, core.repeat, autoplay, found) { book, repeat, on, _ -> Triple(book.current, repeat, on) }
-                .distinctUntilChangedBy { (queue, repeat, on) -> Moment(queue?.id, queue?.current?.uid, queue?.items?.size ?: 0, queue?.shuffleStep, repeat, on, found.value) }
+                .distinctUntilChangedBy { (queue, repeat, on) -> Moment(queue?.id, queue?.current?.uid, queue?.items?.size ?: 0, queue?.shuffleStep, repeat, on, found.value != null) }
                 .collectLatest { (queue, repeat, on) ->
                     if (queue == null) return@collectLatest
                     val waiting = queue.items.drop(queue.index + 1).any { it.suggested == Suggested.AUTOPLAY }
@@ -677,13 +680,35 @@ class SuggestionsPart : ServicePart {
                     }
                     val due = found.value
                     // A live Camp's songs to come stay: everybody in it sees them.
-                    val again = due && CampPart.liveCamp.value == null
-                    val left = if (again) core.book.value.unsuggest(queue.id, Suggested.AUTOPLAY).unsuggest(queue.id, Suggested.SMART_SHUFFLE).queue(queue.id) ?: queue else queue
-                    val feeds = suggestions.feed(left, repeat, on, ended = left.index == left.items.lastIndex || (again && waiting))
-                    // Out and in at once, and only for new ones, so Up next never runs empty.
-                    if (feeds.isNotEmpty()) core.upkeep { book -> feeds.fold(book) { fed, feed -> (if (again) fed.unsuggest(feed.queueId, feed.by) else fed).suggest(feed.queueId, feed.songs, feed.by) } }
-                    if (due) found.value = false
+                    if (due != null && CampPart.liveCamp.value == null) {
+                        again(core, suggestions, due, repeat, on)
+                    } else {
+                        val feeds = suggestions.feed(queue, repeat, on)
+                        if (feeds.isNotEmpty()) core.upkeep { book -> feeds.fold(book) { fed, feed -> fed.suggest(feed.queueId, feed.songs, feed.by) } }
+                    }
+                    if (due != null) found.value = null
                 }
+        }
+    }
+
+    /**
+     * The suggestions still to come in the queue playing picked again, out and in as one change and only for new ones, so Up
+     * next never runs empty; those the user placed stay. When the user changed the queue while the songs were picked,
+     * theirs stands: they are picked for the queue as it is then, none that left it since the search [found] its song.
+     */
+    private suspend fun again(core: PlayerCore, suggestions: Suggestions, found: Queue, repeat: Repeat, autoplay: Boolean) {
+        while (true) {
+            val queue = core.book.value.current?.takeIf { it.id == found.id } ?: return
+            val gone = found.items.map { it.song.path }.toSet() - queue.items.map { it.song.path }.toSet()
+            val left = core.book.value.unsuggest(queue.id, Suggested.AUTOPLAY, evenPlaced = false).unsuggest(queue.id, Suggested.SMART_SHUFFLE, evenPlaced = false).queue(queue.id) ?: return
+            val ended = left.index == left.items.lastIndex || queue.items.drop(queue.index + 1).any { it.suggested == Suggested.AUTOPLAY }
+            val feeds = suggestions.feed(left, repeat, autoplay, ended, without = gone)
+            var changed = false
+            core.upkeep { book ->
+                changed = book.current?.copy(positionMs = queue.positionMs, updatedAt = queue.updatedAt) != queue
+                if (changed) book else feeds.fold(book) { fed, feed -> fed.unsuggest(feed.queueId, feed.by, evenPlaced = false).suggest(feed.queueId, feed.songs, feed.by) }
+            }
+            if (!changed) return
         }
     }
 
@@ -692,7 +717,6 @@ class SuggestionsPart : ServicePart {
         scope = null
     }
 }
-
 
 /** Keep this mood's recovery chips on the player: "More like the first song", "Change it up". */
 enum class MoodChip { FIRST_SONG, CHANGE_IT_UP }

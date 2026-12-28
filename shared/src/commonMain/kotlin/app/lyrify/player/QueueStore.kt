@@ -206,6 +206,7 @@ object QueuesJson {
             item.sourceIndex?.let { put(SOURCE_INDEX_KEY, JsonPrimitive(it)) }
             if (item.playNext) put(PLAY_NEXT_KEY, JsonPrimitive(true))
             item.suggested?.let { put(SUGGESTED_KEY, JsonPrimitive(it.name)) }
+            if (item.placed) put(PLACED_KEY, JsonPrimitive(true))
         },
     )
 
@@ -282,6 +283,7 @@ object QueuesJson {
             playNext = (stored[PLAY_NEXT_KEY] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: false,
             // A mark a newer KJB wrote that this one does not know reads as a song like any other.
             suggested = stored[SUGGESTED_KEY]?.text()?.let { name -> Suggested.entries.firstOrNull { it.name == name } },
+            placed = (stored[PLACED_KEY] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: false,
         )
     }
 
@@ -313,6 +315,7 @@ object QueuesJson {
     private const val SOURCE_INDEX_KEY: String = "sourceIndex"
     private const val PLAY_NEXT_KEY: String = "playNext"
     private const val SUGGESTED_KEY: String = "suggested"
+    private const val PLACED_KEY: String = "placed"
     private const val SMART_KEY: String = "smart"
     private const val MOOD_KEY: String = "mood"
     private const val SUGGESTIONS_KEY: String = "suggestions"
