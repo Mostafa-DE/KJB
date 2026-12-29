@@ -1424,12 +1424,14 @@ class ReasonLinesTest {
         val begun = System.nanoTime()
         val walked = ArrayList<String>()
         val replaced = try {
-            walk(Random(seed), walked) { System.nanoTime() < begun + 10_000_000_000 }
+            // Only a hang takes this long: a walk takes a second or a few.
+            walk(Random(seed), walked) { System.nanoTime() < begun + 120_000_000_000 }
         } catch (e: Throwable) {
             throw AssertionError("seed $seed, after $walked: ${e.message}", e)
         }
         println("For you on screen: seed $seed, ${walked.size} steps in ${(System.nanoTime() - begun) / 1_000_000} ms")
         assertNull("a list on screen replaced, seed $seed, after $walked", replaced)
+        assertEquals("the walk cut short, seed $seed, after $walked", WALK, walked.size)
     }
 
     /** Up to [WALK] steps by [random], put down in [steps], while [goesOn]: what a list on screen was replaced by; null for nothing. */

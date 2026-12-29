@@ -149,9 +149,9 @@ internal var forYouPages = 0
  * drawn beside it (under a back swipe) made a newer one. As a play ends, a song is held out or the library is read again,
  * songs and lines only leave it. A new one comes at the first look, as this comes on screen, also from under a page, or the
  * app comes back; but the newest there is as it comes back from For you's own page, which had the list on it ([fromForYou]:
- * noted before the look, as Insights' stats may outlast that page), and as the phone turns. The songs heard since bring none while For you's page is on a
- * tab's stack (but for that [page]'s own opening), nor while For you plays or waits at a song of its own that isn't its
- * queue's end.
+ * noted before the look, as Insights' stats may outlast that page), and as the phone turns. The songs heard since bring
+ * none while For you's page is on a tab's stack (but for that [page]'s own opening), nor while For you plays or waits at a
+ * song of its own that isn't its queue's end.
  */
 @Composable
 private fun rememberForYou(library: Library?, settings: SuggestionSettings?, page: Boolean = false, fromForYou: Kept<Boolean>? = null): ForYou? {
