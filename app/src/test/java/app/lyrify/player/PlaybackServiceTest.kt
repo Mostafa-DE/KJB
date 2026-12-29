@@ -7,9 +7,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
+import app.lyrify.Lyrify
 import app.lyrify.audio.CrossfadeEngine
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BooksGraph
@@ -18,6 +20,7 @@ import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibrarySource
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
@@ -26,8 +29,13 @@ import app.lyrify.settings.Settings
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayEvents
+import app.lyrify.stats.StatsGraph
+import app.lyrify.suggestions.AUTOPLAY_SONGS
+import app.lyrify.suggestions.SuggestionsGraph
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
@@ -56,6 +64,13 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
+import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+import kotlin.random.Random
 
 /** What the play counter and Remember my place are told by the real service, session and players, over made-up songs. */
 @RunWith(RobolectricTestRunner::class)
@@ -99,6 +114,8 @@ class PlaybackServiceTest {
     /** The player's own graph and the books' are made again at their next use. */
     private fun forget() {
         listOf("connection", "core", "extras").forEach { PlayerGraph::class.java.getDeclaredField(it).apply { isAccessible = true }.set(PlayerGraph, null) }
+        listOf("db", "store", "counter", "stats", "interactions", "share").forEach { StatsGraph::class.java.getDeclaredField(it).apply { isAccessible = true }.set(StatsGraph, null) }
+        SuggestionsGraph::class.java.getDeclaredField("suggestions").apply { isAccessible = true }.set(SuggestionsGraph, null)
         listOf("store", "chapters").forEach { BooksGraph::class.java.getDeclaredField(it).apply { isAccessible = true }.set(BooksGraph, null) }
     }
 
@@ -270,6 +287,263 @@ class PlaybackServiceTest {
         assertTrue("places it heard of: $told", told.filterIsInstance<PlayEvent.Position>().all { it.positionMs >= before })
         assertEquals("a place kept for it", setOf(moved.path), extras.state.value.places.keys)
         if (!playing) assertEquals("the place kept", LEFT_MS, extras.state.value.places[moved.path])
+    }
+
+    // KJB started anew on the queue it was left on, which comes before the library
+
+    private val read = CountDownLatch(1)
+
+    /** 40 more songs on the phone, each by an artist of its own: what suggestions pick from. */
+    private val others = (0 until 40).map { n -> song("Music/Wide $n/Song $n.mp3", title = "Wide $n", artist = "Wide $n", album = "Wide $n", genre = "Genre ${n % 3}", id = 1_000L + n) }
+    private val queue get() = core.book.value.current!!
+
+    /** The songs suggestions put after the one playing. */
+    private val suggested get() = queue.items.drop(queue.index + 1).mapNotNull { it.suggested }
+
+    /** The service starts on [book], KJB's queues as they were left, with [songs] and the [others] on the phone: the library is read only once it [comes]. */
+    private fun leftOn(vararg songs: Song, book: QueueBook) {
+        source.result = SongsRead.Songs(songs.toList() + others)
+        val late = object : LibrarySource by source {
+            override fun read(): SongsRead {
+                read.await(60, TimeUnit.SECONDS)
+                return source.read()
+            }
+        }
+        LibraryGraph.putRepository(LibraryRepository(late, flowOf(Settings()), scope))
+        forget()
+        core = PlayerGraph.core(app)
+        waitFor("the queues") { core.ready.value }
+        core.change { book }
+        service = Robolectric.buildService(PlaybackService::class.java, Intent("android.media.browse.MediaBrowserService")).create().bind()
+        pass(1_000)
+        assertEquals("set-up: no library yet", 0, player.mediaItemCount)
+    }
+
+    private fun comes() {
+        read.countDown()
+        waitFor("the queue on the session") { player.mediaItemCount == queue.items.size && player.playbackState == Player.STATE_READY }
+        pass(2_000)
+    }
+
+    private fun lastOf(vararg songs: Song, kind: SourceKind = SourceKind.PLAYLIST) = QueueBook().play(songs.map { it.ref }, songs.lastIndex, QueueSource(kind, "trip", "Road trip"), now = 1).book
+
+    private fun playsOn() {
+        player.play()
+        waitFor("the music") { player.isPlaying }
+        passSlowly()
+    }
+
+    /** 3 s on the phone, and half as long by the computer's clock: a pick that is slow to come is there too. */
+    private fun passSlowly() = repeat(100) { pass(30) }
+
+    /** How many answers suggestions gave from here on, none to add among them. */
+    private fun answers(): AtomicInteger {
+        val answers = AtomicInteger()
+        val counted = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = Dispatchers.Default.dispatch(context) {
+                block.run()
+                answers.incrementAndGet()
+            }
+        }
+        val suggestions = SuggestionsGraph.suggestions(app)
+        suggestions.javaClass.getDeclaredField("compute").apply { isAccessible = true }.set(suggestions, counted)
+        return answers
+    }
+
+    /** The suggestions that came after the song playing, while it still played. */
+    private fun fed(): List<Suggested> {
+        val song = queue.current
+        passUntil { suggested.isNotEmpty() || queue.current != song }
+        return if (queue.current == song) suggested else emptyList()
+    }
+
+    /** How many times suggestions were picked from here on: each picking asks for the zone right before it draws, and with [held] waits there. */
+    private fun pickings(held: CountDownLatch = CountDownLatch(0)): AtomicInteger {
+        val picking = AtomicBoolean(false)
+        val pickings = AtomicInteger()
+        val own = Random(7)
+        val zone: () -> ZoneId = {
+            picking.set(true)
+            held.await(60, TimeUnit.SECONDS)
+            ZoneId.systemDefault()
+        }
+        val drawn = object : Random() {
+            override fun nextBits(bitCount: Int): Int {
+                if (picking.getAndSet(false)) pickings.incrementAndGet()
+                return own.nextBits(bitCount)
+            }
+        }
+        val suggestions = SuggestionsGraph.suggestions(app)
+        mapOf("zone" to zone, "random" to drawn).forEach { (name, value) -> suggestions.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(suggestions, value) }
+        return pickings
+    }
+
+    @Test
+    fun `a queue left on its last song has Autoplay's songs once it plays, and no more after a pause or as the library is read again`() {
+        val (bell, lantern) = listOf(silence("Tide Bell", 60), silence("Paper Lantern", 60))
+        leftOn(bell, lantern, book = lastOf(bell, lantern))
+        comes()
+        assertEquals("nothing till it plays", emptyList<Suggested>(), suggested)
+        val pickings = pickings()
+        player.play()
+        assertEquals("as it plays", List(AUTOPLAY_SONGS) { Suggested.AUTOPLAY }, fed())
+        val came = queue.items
+        player.pause()
+        pass(1_000)
+        playsOn()
+        source.stampNow = "v1:2"
+        source.result = SongsRead.Songs(listOf(bell, lantern.copy(title = "Paper Lanterns")) + others)
+        LibraryGraph.repository(app).refresh()
+        waitFor("the library again") { player.currentMediaItem?.mediaMetadata?.title == "Paper Lanterns" }
+        pass(3_000)
+        assertEquals(came, queue.items)
+        assertEquals("picked once", 1, pickings.get())
+    }
+
+    @Test
+    fun `Play on a headset after KJB was closed has Autoplay's songs come after the queue's last one`() {
+        val (bell, lantern) = listOf(silence("Tide Bell", 60), silence("Paper Lantern", 60))
+        leftOn(bell, lantern, book = lastOf(bell, lantern))
+        // As Media3's receiver and Start when connected send it.
+        val press = Intent(Intent.ACTION_MEDIA_BUTTON).setClass(app, PlaybackService::class.java).putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+        service.get().onStartCommand(press, 0, 1)
+        pass(1_000)
+        read.countDown()
+        waitFor("the music") { player.isPlaying }
+        assertEquals(lantern.path, queue.current!!.song.path)
+        assertEquals(List(AUTOPLAY_SONGS) { Suggested.AUTOPLAY }, fed())
+    }
+
+    @Test
+    fun `a queue left on Smart shuffle has suggestions among its songs once it plays`() {
+        val songs = (0 until 12).map { silence("Ember Road $it", 60) }
+        leftOn(*songs.toTypedArray(), book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.PLAYLIST, "trip", "Road trip"), now = 1).book.cycleShuffle(Random(7)).cycleShuffle(Random(7)))
+        assertEquals("set-up", ShuffleStep.SMART, queue.shuffleStep)
+        comes()
+        assertEquals("nothing till it plays", emptyList<Suggested>(), suggested)
+        player.play()
+        assertEquals(setOf(Suggested.SMART_SHUFFLE), fed().toSet())
+    }
+
+    @Test
+    fun `Autoplay turned off before the first play adds nothing`() {
+        val (bell, lantern) = listOf(silence("Tide Bell", 60), silence("Paper Lantern", 60))
+        leftOn(bell, lantern, book = lastOf(bell, lantern))
+        comes()
+        val answers = answers()
+        try {
+            autoplay(on = false)
+            // Those that came and went again count too.
+            var most = 0
+            scope.launch(Dispatchers.Unconfined) { core.book.collect { most = maxOf(most, suggested.size) } }
+            player.play()
+            waitFor("suggestions' answer") { answers.get() > 0 }
+            playsOn()
+            assertEquals(0, most)
+        } finally {
+            autoplay(on = true)
+        }
+    }
+
+    /** Autoplay in Settings, as the service has heard of it. */
+    private fun autoplay(on: Boolean) {
+        val set = scope.launch(Dispatchers.IO) { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = on)) } }
+        waitFor("the settings") { set.isCompleted }
+        pass(500)
+    }
+
+    @Test
+    fun `an audiobook's queue left on its last part gets no songs as it plays`() {
+        val (one, two) = listOf(silence("Quiet Orchard 1", 60), silence("Quiet Orchard 2", 60))
+        leftOn(one, two, book = lastOf(one, two, kind = SourceKind.BOOK))
+        comes()
+        val answers = answers()
+        player.play()
+        waitFor("suggestions' answer") { answers.get() > 0 }
+        assertEquals("answered while the song left on plays", two.path, queue.current!!.song.path)
+        playsOn()
+        assertEquals(listOf(one.path, two.path), queue.items.map { it.song.path })
+    }
+
+    @Test
+    fun `the queue the person changed before the first play is the one Autoplay looks at`() {
+        val songs = listOf(silence("Tide Bell", 60), silence("Ember Road", 60), silence("Paper Lantern", 60))
+        leftOn(*songs.toTypedArray(), book = lastOf(*songs.toTypedArray()))
+        comes()
+        val answers = answers()
+        // The last song up to the front: the same song and as many, but two are still to come.
+        core.change { it.move(it.currentId!!, 2, 0) }
+        pass(500)
+        player.play()
+        waitFor("suggestions' answer") { answers.get() > 0 }
+        assertEquals("answered while the song left on plays", songs[2].path, queue.current!!.song.path)
+        playsOn()
+        assertEquals(listOf(2, 0, 1).map { songs[it].path }, queue.items.map { it.song.path })
+    }
+
+    @Test
+    fun `another list tapped at its last song before the first play has its songs picked once`() {
+        val (bell, lantern) = listOf(silence("Tide Bell", 60), silence("Paper Lantern", 60))
+        leftOn(bell, lantern, book = lastOf(bell, lantern))
+        comes()
+        val pickings = pickings()
+        core.change { it.play(listOf(lantern.ref, bell.ref), 1, QueueSource(SourceKind.PLAYLIST, "walk", "Long walk"), now = 2).book }
+        player.play()
+        waitFor("Autoplay's songs") { suggested.size == AUTOPLAY_SONGS }
+        waitFor("the music") { player.isPlaying }
+        pass(3_000)
+        assertEquals("walk", queue.source.key)
+        assertEquals(AUTOPLAY_SONGS to 1, suggested.size to pickings.get())
+    }
+
+    @Test
+    fun `a last song that ends before Autoplay's songs are picked leaves the queue waiting at its first, left on it or tapped`() {
+        val (bell, lantern) = listOf(silence("Tide Bell", 60), silence("Paper Lantern", 1))
+        assertEquals(List(2) { Triple(bell.path, false, emptyList<Suggested>()) }, endsFirst(bell, lantern))
+    }
+
+    @Test
+    fun `a queue of one song that ends before Autoplay's songs are picked gets them and waits, left on it or tapped`() {
+        val lantern = silence("Paper Lantern", 1)
+        assertEquals(List(2) { Triple(lantern.path, false, List(AUTOPLAY_SONGS) { Suggested.AUTOPLAY }) }, endsFirst(lantern))
+    }
+
+    /** The queue of [songs] played from its last one, which ends as its suggestions are picked: left on it by an earlier run, then tapped. The song it is at, whether it plays, and the suggestions to come. */
+    private fun endsFirst(vararg songs: Song): List<Triple<String, Boolean, List<Suggested>>> {
+        leftOn(*songs, book = lastOf(*songs))
+        comes()
+        var ended = false
+        service.get().playbackEngine.addListener(object : EngineListener {
+            override fun onEnded() {
+                ended = true
+            }
+        })
+        return listOf("left on it", "tapped").map { how ->
+            ended = false
+            val held = CountDownLatch(1)
+            pickings(held)
+            if (how == "tapped") core.change { it.play(songs.map { song -> song.ref }, songs.lastIndex, QueueSource(SourceKind.PLAYLIST, "walk", "Long walk"), now = 2).book }
+            player.play()
+            waitFor("$how: its end") { ended && !player.playWhenReady }
+            held.countDown()
+            if (songs.size == 1) passUntil { suggested.isNotEmpty() }
+            passSlowly()
+            Triple(queue.current!!.song.path, player.playWhenReady, suggested)
+        }
+    }
+
+    @Test
+    fun `Next before the first play goes from the queue's last song to its first, paused, and nothing is added`() {
+        val (bell, lantern) = listOf(silence("Tide Bell", 60), silence("Paper Lantern", 60))
+        leftOn(bell, lantern, book = lastOf(bell, lantern))
+        comes()
+        val answers = answers()
+        player.seekToNext()
+        waitFor("suggestions' answer") { answers.get() > 0 }
+        passSlowly()
+        assertEquals(bell.path to false, queue.current!!.song.path to player.playWhenReady)
+        playsOn()
+        assertEquals(listOf(bell.path, lantern.path), queue.items.map { it.song.path })
     }
 
     /** A made-up song, a file of [seconds] of silence. */

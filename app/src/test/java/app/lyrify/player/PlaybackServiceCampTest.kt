@@ -29,6 +29,7 @@ import app.lyrify.huddle.campPlace
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibrarySource
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -44,6 +45,7 @@ import app.lyrify.stats.PlayEvents
 import app.lyrify.stats.StartedBy
 import app.lyrify.suggestions.Bucket
 import app.lyrify.suggestions.Reason
+import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.suggestions.Taste
 import app.lyrify.suggestions.playValue
 import app.lyrify.suggestions.reasonNow
@@ -81,6 +83,8 @@ import java.nio.file.Files
 import java.time.Duration
 import java.time.ZoneId
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.sin
 
 /**
@@ -612,6 +616,42 @@ class PlaybackServiceCampTest {
         goOn(1_000)
         assertNull("no Pause of theirs: ${story()}", camp.view.value.away)
         assertEquals("other music plays for the Camp's song: ${story()}", ferry.path to true, playing() to engine.isPlaying)
+    }
+
+    @Test
+    fun `a queue left on its last song gets no songs of Autoplay's as it first plays while a friend's Camp is being joined`() {
+        source.result = SongsRead.Songs(listOf(ferry, tin) + List(30) { n -> song("Music/Wide $n.mp3", artist = "Wide $n") })
+        plays(ferry, tin, at = 1)
+        service.destroy()
+        // KJB started anew: its queue is there before the library is.
+        val read = CountDownLatch(1)
+        val late = object : LibrarySource by source {
+            override fun read(): SongsRead {
+                read.await(60, TimeUnit.SECONDS)
+                return source.read()
+            }
+        }
+        LibraryGraph.putRepository(LibraryRepository(late, flowOf(Settings().let { it.copy(playback = it.playback.copy(skipShortClips = false)) }), scope))
+        SuggestionsGraph::class.java.getDeclaredField("suggestions").apply { isAccessible = true }.set(SuggestionsGraph, null)
+        runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = true)) } }
+        service = Robolectric.buildService(PlaybackService::class.java).create()
+        goOn(500)
+        read.countDown()
+        waitUntil("the player has the queue") { engine.loaded.size == 2 }
+        allClockReads()
+        val began = System.currentTimeMillis()
+        asked("Kit's invite comes") { camp.received(kit, Message.CampSignal("i-first", began, "camp-first", CampSignalType.INVITE, song = CardSong("Paper Lantern", "Kit Calloway", null, 201_000), startedAt = began, join = CampJoin.FREE)) }
+        assertTrue(asked("joining") { camp.join("camp-first") })
+        waitUntil("the Camp is live") { CampPart.liveCamp.value != null }
+        // Kit's phone has not answered yet: the own queue is still on.
+        engine.setPlayWhenReady(true)
+        waitUntil("the own song plays") { playing() == tin.path && engine.isPlaying }
+        goOn(3_000)
+        assertEquals("still joining: ${story()}", CampPhase.JOINING, camp.view.value.phase)
+        assertEquals(listOf(ferry.path, tin.path), core.book.value.current!!.items.map { it.song.path })
+        asked("the Camp is left") { camp.leave() }
+        plays(ferry, tin, at = 1)
+        waitUntil("Autoplay's songs, out of the Camp") { core.book.value.current!!.items.size > 2 }
     }
 
     private companion object {

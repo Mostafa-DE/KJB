@@ -3,6 +3,7 @@ package app.lyrify.suggestions
 import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
+import androidx.media3.common.Player
 import androidx.media3.session.MediaLibraryService
 import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
@@ -47,12 +48,14 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -760,7 +763,8 @@ object SuggestionsGraph {
  * Suggestions in the playback service: Autoplay's songs after the queue's end and Smart shuffle's among its songs, put in
  * as the queue playing, its song, its length, Shuffle, Repeat or Autoplay change; Autoplay's songs still to come leave
  * when Autoplay is turned off or Repeat on. Once a search (a run of early skips) has found a song, what still waits is
- * picked again, close to that song; and when Familiar, Mix or Discover is chosen.
+ * picked again, close to that song; and when Familiar, Mix or Discover is chosen. A queue KJB starts on before the
+ * library is read gets its songs as music first plays, so the start does no picking.
  */
 class SuggestionsPart : ServicePart {
     private var scope: CoroutineScope? = null
@@ -777,6 +781,16 @@ class SuggestionsPart : ServicePart {
         val settings = Lyrify.settings(service).settings.map { it.suggestions }
         val autoplay = settings.map { it.autoplay }.distinctUntilChanged()
         val counter = StatsGraph.counter(service)
+        val library = LibraryGraph.repository(service).state
+        val playing = callbackFlow {
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (isPlaying) trySend(Unit)
+                }
+            }
+            session.player.addListener(listener)
+            awaitClose { session.player.removeListener(listener) }
+        }
         val due = MutableStateFlow<Due?>(null)
         scope.launch {
             var searching = false
@@ -801,12 +815,18 @@ class SuggestionsPart : ServicePart {
                         core.upkeep { it.unsuggest(queue.id, Suggested.AUTOPLAY) }
                         return@collectLatest
                     }
+                    if (library.value !is LibraryState.Ready) {
+                        // Nothing plays before the library is read.
+                        playing.first()
+                        if (CampPart.liveCamp.value != null) return@collectLatest
+                    }
                     val asked = due.value
                     // A live Camp's songs to come stay: everybody in it sees them.
                     if (asked != null && CampPart.liveCamp.value == null) {
                         again(core, suggestions, asked.queue, repeat, on)
                     } else {
-                        val feeds = suggestions.feed(queue, repeat, on)
+                        // As it is now: its songs may have changed places since.
+                        val feeds = core.book.value.current?.let { suggestions.feed(it, repeat, on) }.orEmpty()
                         if (feeds.isNotEmpty()) core.upkeep { book -> feeds.fold(book) { fed, feed -> fed.suggest(feed.queueId, feed.songs, feed.by) } }
                     }
                     due.compareAndSet(asked, null)
