@@ -70,8 +70,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
 
-/** The launcher icon's true black: the brand mark's tile and the onboarding hero, in both themes. */
-val BrandBlack: Color = Color(0xFF0A0A0B)
+/** The launcher icon's warm black: the brand mark's tile and the onboarding hero, in both themes. */
+val BrandBlack: Color = Color(0xFF17130F)
 
 /** The hairline that keeps the black tile visible on a dark background, as the launcher icon's lifted edge does. */
 val BrandBlackBorder: Color = Color(0xFF3A3A3F)
