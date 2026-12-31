@@ -255,7 +255,7 @@ fun DotBadge(modifier: Modifier = Modifier) {
 /**
  * KJB's top bar: the title in Bricolage, its navigation and actions as glass circles. The page's colour at rest, opaque
  * ([TopBand]); once content is [under] it, a glass band and a hairline fade in. No colour flip. Its line: maybe Back,
- * the title (one heading, in the title style), and the actions at the end. [below]: more of the band under the line, as
+ * the title (one heading, in the title style), and the actions at the end, the sign for a TV last ([TvSign]). [below]: more of the band under the line, as
  * [MainTopBar]'s (Insights' period switch).
  */
 @Composable
@@ -282,7 +282,10 @@ fun LyrifyTopBar(
                     Box(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
                         ProvideTextStyle(MaterialTheme.typography.headlineSmall) { title() }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        actions()
+                        TvSign()
+                    }
                 }
                 below?.invoke()
             }
@@ -292,7 +295,8 @@ fun LyrifyTopBar(
 
 /**
  * The header of the main pages, the bar's roots (Library, Playlists, Search, Tools and what else the bar holds): the KJB
- * logo at the start, then the page's title in the title style, the page's own actions (user decision 2026-11-11), then
+ * logo at the start, then the page's title in the title style, the page's own actions (user decision 2026-11-11) and the
+ * sign for a TV ([TvSign]), then
  * Insights ([InsightsButton], user 2026-12-13) and at the very end Huddle ([HuddleButton]: a pill at the end, user
  * 2026-11-24), each in reach from every root but its own. One line measured as the list header's: so the title fits
  * whole, Insights' word gives way, then Huddle's, then the Insights chip ([headerGiveWay]); only then is the title cut.
@@ -317,7 +321,12 @@ fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: 
                         Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                val own = subcompose("actions") { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }.map { it.measure(loose) }
+                val own = subcompose("actions") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        actions()
+                        TvSign()
+                    }
+                }.map { it.measure(loose) }
                 val buttons = own.sumOf { it.width }
                 // Insights keeps the top bar's 4 dp item gap before Huddle, clear of Huddle's resting live ring.
                 val gap = if (!hasHuddle) 0 else 4.dp.roundToPx()

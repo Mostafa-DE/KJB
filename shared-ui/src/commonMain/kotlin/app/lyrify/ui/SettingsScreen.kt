@@ -271,8 +271,8 @@ fun SettingsScreen(
                 if (SettingItem.CLIPS in shown) SwitchRow(SettingItem.CLIPS, stringResource(Res.string.set_clips_detail), playback.skipShortClips, first = first(SettingItem.CLIPS)) { on -> setPlayback { it.copy(skipShortClips = on) } }
                 if (SettingItem.PLAY_SHARE in shown) ValueRow(SettingItem.PLAY_SHARE, stringResource(Res.string.set_playpct_value, plainNumber(playback.countPlayAfterPercent.toLong()))) { sheet = SettingsSheet.PLAY_SHARE }
                 if (SettingItem.SKIPS in shown) ValueRow(SettingItem.SKIPS, stringResource(Res.string.set_skips_value, plainNumber(playback.skipBackSeconds.toLong()), plainNumber(playback.skipForwardSeconds.toLong()))) { sheet = SettingsSheet.SKIPS }
-                if (SettingItem.LEVELLING in shown) ValueRow(SettingItem.LEVELLING, stringResource(settings.audio.levelling.label)) { sheet = SettingsSheet.LEVELLING }
-                if (SettingItem.CROSSFADE in shown) ValueRow(SettingItem.CROSSFADE, crossfadeText(settings.audio.crossfadeSeconds)) { sheet = SettingsSheet.CROSSFADE }
+                if (SettingItem.LEVELLING in shown) ValueRow(SettingItem.LEVELLING, stringResource(settings.audio.levelling.label), off = tvOff()) { sheet = SettingsSheet.LEVELLING }
+                if (SettingItem.CROSSFADE in shown) ValueRow(SettingItem.CROSSFADE, crossfadeText(settings.audio.crossfadeSeconds), off = tvOff()) { sheet = SettingsSheet.CROSSFADE }
             }
             phone(SettingsSection.SUGGESTIONS)
             if (SettingsSection.LIBRARY in drawn) section(SettingsSection.LIBRARY, sections) {
@@ -381,7 +381,7 @@ fun SettingsScreen(
                         if (SettingItem.GAPLESS in shown) SwitchRow(SettingItem.GAPLESS, stringResource(Res.string.set_gapless_detail), engine.gaplessPlayback) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
                         if (SettingItem.OFFLOAD in shown) phoneRow(SettingItem.OFFLOAD, false)
                         if (SettingItem.NOTIFICATION_BUTTONS in shown) ValueRow(SettingItem.NOTIFICATION_BUTTONS, stringResource(engine.notificationButtons.label)) { sheet = SettingsSheet.NOTIFICATION_BUTTONS }
-                        if (SettingItem.BOOST in shown) ValueRow(SettingItem.BOOST, stringResource(Res.string.set_boost_value, signedNumber(engine.levellingBoostDb))) { sheet = SettingsSheet.BOOST }
+                        if (SettingItem.BOOST in shown) ValueRow(SettingItem.BOOST, stringResource(Res.string.set_boost_value, signedNumber(engine.levellingBoostDb)), off = tvOff()) { sheet = SettingsSheet.BOOST }
                         if (SettingItem.ALBUMS_GAPLESS in shown) SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(Res.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
                             setAdvanced { it.copy(keepAlbumsGapless = on) }
                         }

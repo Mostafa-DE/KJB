@@ -129,6 +129,7 @@ fun rememberOwnNow(): OwnNowSource {
     // Read only where the ring is drawn: a tick redraws the ring, not the shell that holds this (PW1).
     val clock = rememberClockState(ui?.playing == true)
     ExtrasToasts()
+    TvToasts(settings.library)
     if (graph.features.suggestions) graph.AutoplayMessage(ui)
     val toasts = LocalToasts.current
     val shown by rememberUpdatedState(settings.playerUi.recentQueueHintShown)
@@ -454,8 +455,8 @@ private val CAMP_MENU = setOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, Sh
 
 /**
  * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Outside a
- * Camp, Start a Camp's campfire before "⋯" ([onCamp], button B). Dragged down, as anywhere on it, the player follows
- * ([PlayerFrame]). The menu stays about the song it was opened on when the next one begins under it ([onRoute]'s `about`).
+ * Camp, Start a Camp's campfire before "⋯" ([onCamp], button B), then the sign for a TV ([TvSign]). On a TV the line says
+ * where, or that its song doesn't play there ([tvLine]). Dragged down, as anywhere on it, the player follows ([PlayerFrame]). The menu stays about the song it was opened on when the next one begins under it ([onRoute]'s `about`).
  */
 @Composable
 private fun PlayerTopBar(ui: PlayerUi, names: LibrarySettings, lyricsShare: LyricsShare?, onClose: () -> Unit, onRoute: (PlayerRoute, about: PlayerUi, lyrics: LyricsShare?) -> Unit, onCamp: (() -> Unit)?) {
@@ -473,8 +474,9 @@ private fun PlayerTopBar(ui: PlayerUi, names: LibrarySettings, lyricsShare: Lyri
         val queueName = ui.queue.name ?: ui.queue.source.name.takeIf { ui.queue.source.kind == SourceKind.HUDDLE } ?: sourceLabel(ui.queue.source, ui.queue.items.size)
         val name = if (ui.item.suggested == Suggested.AUTOPLAY) stringResource(Res.string.suggest_from_autoplay, queueName) else queueName
         val bold = if (ui.item.suggested == Suggested.AUTOPLAY) stringResource(Res.string.suggest_autoplay) else name
+        val (line, strong) = tvLine(rememberTvState()) ?: (stringResource(Res.string.player_from, name) to bold)
         Text(
-            fromLine(stringResource(Res.string.player_from, name), bold, MaterialTheme.colorScheme.onSurface),
+            fromLine(line, strong, MaterialTheme.colorScheme.onSurface),
             style = SourceStyle,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -483,6 +485,7 @@ private fun PlayerTopBar(ui: PlayerUi, names: LibrarySettings, lyricsShare: Lyri
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
         )
         onCamp?.let { CampfireButton(it) }
+        TvSign()
         ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.player_more), { menu = ui })
     }
     menu?.let { opened ->

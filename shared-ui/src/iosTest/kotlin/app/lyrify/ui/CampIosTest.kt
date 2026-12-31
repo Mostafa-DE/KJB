@@ -120,8 +120,10 @@ class CampIosTest {
         val wren = FriendName("f-wren", "Wren", past = false)
         val recap = CampRecap("c-1", 1_000, 601_000, hosted = true, friends = mapOf(wren.id to 600_000L), sent = mapOf("🔥" to 3), received = mapOf("😂" to 1))
         setContent {
-            LyrifyTheme {
-                CampRecapScreen(recap, listOf(wren), library = null, favourites = emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null)
+            CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme {
+                    CampRecapScreen(recap, listOf(wren), library = null, favourites = emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null)
+                }
             }
         }
         waitForIdle()

@@ -265,6 +265,7 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.OPEN_IN_FULL -> R.drawable.ic_open_in_full
     Glyph.CLEAR_ALL -> R.drawable.ic_clear_all
     Glyph.PUSH_PIN -> R.drawable.ic_push_pin
+    Glyph.TV -> R.drawable.ic_tv
 }
 
 @Composable

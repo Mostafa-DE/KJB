@@ -217,15 +217,15 @@ fun SongMenuSheet(
                                         SheetRow.MORE_LIKE -> MenuTile(glyph(Glyph.EXPLORE), stringResource(Res.string.suggest_more_like), onClick = { onRow(row) })
                                         SheetRow.PLAY_NEXT -> MenuTile(glyph(Glyph.QUEUE_PLAY_NEXT), stringResource(Res.string.lib_play_next), onClick = { onRow(row) })
                                         SheetRow.KEEP_MOOD -> MenuTile(glyph(Glyph.GRAPHIC_EQ), stringResource(if (playing && player?.queue?.mood != null) Res.string.suggest_keep_mood_stop else Res.string.suggest_keep_mood), onClick = { onRow(row) }, enabled = playing)
-                                        SheetRow.SPEED -> MenuTile(glyph(Glyph.SPEED), stringResource(Res.string.player_menu_speed), onClick = { onRow(row) })
+                                        SheetRow.SPEED -> tvOff().let { off -> MenuTile(glyph(Glyph.SPEED), stringResource(Res.string.player_menu_speed), onClick = { onRow(row) }, supporting = off, enabled = off == null) }
                                         // Out of the player's second row since 3.1; what a running timer has left shows under its name.
                                         SheetRow.SLEEP -> player?.let { SleepTile(it) { onRow(row) } }
                                         SheetRow.REPEAT_PART -> MenuTile(glyph(Glyph.REPEAT), stringResource(if (playing && player != null && rememberPartOn(player)) Res.string.part_stop else Res.string.player_menu_ab), onClick = { onRow(row) }, enabled = playing)
                                         SheetRow.BOOKMARK -> MenuTile(glyph(Glyph.BOOKMARK_ADD), stringResource(Res.string.player_menu_bookmark), onClick = { onRow(row) }, enabled = playing)
                                         SheetRow.BOOKMARKS -> MenuTile(glyph(Glyph.BOOKMARK), stringResource(Res.string.bookmarks_title), onClick = { onRow(row) })
-                                        SheetRow.PLAY_ON -> MenuTile(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), onClick = { onRow(row) }, button = LocalUiGraph.current.outputButton)
+                                        SheetRow.PLAY_ON -> tvOff().let { off -> MenuTile(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), onClick = { onRow(row) }, supporting = off, enabled = off == null, button = LocalUiGraph.current.outputButton) }
                                         // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
-                                        SheetRow.EQUALIZER -> MenuTile(glyph(Glyph.EQUALIZER), stringResource(Res.string.player_menu_equalizer), onClick = { onRow(row) })
+                                        SheetRow.EQUALIZER -> tvOff().let { off -> MenuTile(glyph(Glyph.EQUALIZER), stringResource(Res.string.player_menu_equalizer), onClick = { onRow(row) }, supporting = off, enabled = off == null) }
                                         // The lyrics' status under the word, as the row's pill said it.
                                         SheetRow.LYRICS -> MenuTile(glyph(Glyph.LYRICS), stringResource(Res.string.lib_lyrics), onClick = { onRow(row) }, supporting = song?.let { ui?.status(it) }?.let { stringResource(it.style.label) })
                                         SheetRow.TONE -> MenuTile(glyph(Glyph.RING_VOLUME), stringResource(Res.string.player_menu_tone), onClick = { onRow(row) })

@@ -10,6 +10,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -28,6 +31,8 @@ import app.lyrify.BuildConfig
 import app.lyrify.data.LedgerState
 import app.lyrify.models.NpuChips
 import app.lyrify.player.StartWhenConnected
+import app.lyrify.cast.Tv
+import app.lyrify.cast.TvState
 import app.lyrify.settings.AdvancedSettings
 import app.lyrify.settings.AudioSettings
 import app.lyrify.settings.DockTab
@@ -40,6 +45,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,6 +89,26 @@ class SettingsPageTest {
             search(choice)
             assertEquals(choice, listOf(SettingItem.HUDDLE_RECEIVED), drawn())
         }
+    }
+
+    @Test
+    fun `levelling, its boost and crossfade are off while on the TV, and back after it`() {
+        val state = MutableStateFlow<TvState>(TvState.On("Living Room"))
+        val tv = object : Tv {
+            override val state = state
+
+            override fun leave() = Unit
+        }
+        show(on = tv) { AndroidPage(all) }
+        compose.onNodeWithText("Advanced").performClick()
+        val names = listOf(SettingItem.LEVELLING, SettingItem.CROSSFADE, SettingItem.BOOST).map { sharedWords(it.title) }
+        for (at in listOf(TvState.On("Living Room"), TvState.Lost("Living Room"), TvState.Phone(near = true))) {
+            state.value = at
+            compose.waitForIdle()
+            compose.onAllNodesWithText("Off while on the TV").assertCountEquals(if (at.onPhone) 0 else 3)
+            for (name in names) compose.onNode(hasText(name)).run { if (at.onPhone) assertIsEnabled().assertHasClickAction() else assertIsNotEnabled().assertHasNoClickAction() }
+        }
+        compose.onNodeWithText("+3 dB").assertExists()
     }
 
     @Test
@@ -290,9 +316,10 @@ class SettingsPageTest {
     private fun search(words: String) = compose.onNode(hasSetTextAction()).performTextReplacement(words)
 
     /** The page on a phone whose KJB [has] these features. [stored] is what the page is given: Suggestions reads the store itself. */
-    private fun show(has: UiFeatures = uiGraph.features, stored: Settings = all, tour: Tour? = null, page: @Composable () -> Unit) {
+    private fun show(has: UiFeatures = uiGraph.features, stored: Settings = all, tour: Tour? = null, on: Tv? = null, page: @Composable () -> Unit) {
         val graph = object : UiGraph by uiGraph {
             override val features = has
+            override val tv = MutableStateFlow(on)
             override val settings = object : SettingsStore {
                 override val settings = flowOf(stored)
                 override suspend fun update(change: (Settings) -> Settings): Boolean = true

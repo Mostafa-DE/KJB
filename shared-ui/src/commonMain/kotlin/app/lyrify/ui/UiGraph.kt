@@ -18,6 +18,8 @@ import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.books.ChapterReader
 import app.lyrify.books.noChapters
+import app.lyrify.cast.Tv
+import app.lyrify.cast.TvState
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -295,6 +297,16 @@ interface UiGraph {
      * "Play on" tile, in the tile's colour and with its name. Null where a tap on KJB's tile opens it ([playOn]).
      */
     val outputButton: (@Composable (Modifier, Color) -> Unit)?
+
+    /** The music on a TV; null on a phone that plays on none, whose screens then show no trace of it. */
+    val tv: StateFlow<Tv?>
+
+    /** The picture of the sign for a TV as [state] has it, in [tint]: Google's own, which its terms ask for. */
+    @Composable
+    fun TvIcon(state: TvState, tint: Color)
+
+    /** Opens the phone's own list of TVs, or on a TV its controls, with the way back; [onFailed] when it can't start. */
+    fun pickTv(onFailed: () -> Unit)
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
