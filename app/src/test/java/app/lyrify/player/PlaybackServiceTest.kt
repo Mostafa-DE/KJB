@@ -215,6 +215,20 @@ class PlaybackServiceTest {
 
     @Test
     @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `a service started while Google Play services update has a TV to pick once they are ready`() {
+        GoogleTvTest.Play.services = ConnectionResult.SERVICE_UPDATING
+        googleTv(null)
+        Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java)).join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
+        queued(silence("Paper Lantern"))
+        assertNotNull("the service takes no TV", TvGraph.tv.value)
+        assertEquals(TvState.Phone(near = false), TvGraph.tv.value?.state?.value)
+        GoogleTvTest.Play.services = ConnectionResult.SUCCESS
+        pass(10_000)
+        assertEquals(TvState.Phone(near = true), TvGraph.tv.value?.state?.value)
+    }
+
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class], instrumentedPackages = ["com.google.android.gms.common"])
     fun `with KJB's own parts a TV gets the song from the phone, and nothing of Google's starts before a tap`() {
         GoogleTvTest.Play.services = ConnectionResult.SUCCESS
         TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)

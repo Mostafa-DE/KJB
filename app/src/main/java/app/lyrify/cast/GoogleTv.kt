@@ -51,6 +51,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -95,8 +98,9 @@ suspend fun googleCast(
     return if (started.isSuccessful) started.result else notStarted(context, "${started.exception?.javaClass?.simpleName}")
 }
 
-/** Whether this phone has the Google Play services that casting needs; starts nothing. */
-fun canCast(context: Context): Boolean = playServices(context) == ConnectionResult.SUCCESS
+/** Whether this phone has the Google Play services that casting needs, ready or just updating or too old; starts nothing. */
+fun canCast(context: Context): Boolean =
+    playServices(context) in setOf(ConnectionResult.SUCCESS, ConnectionResult.SERVICE_UPDATING, ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED)
 
 private fun playServices(context: Context): Int = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
 
@@ -811,7 +815,7 @@ internal interface CastSide {
 }
 
 internal interface CastTold {
-    /** Whether the phone is where a TV can be: on Wi-Fi or a cable. */
+    /** Whether the phone is where a TV can be, on Wi-Fi or a cable, and Google Play services are ready. */
     fun onNear(near: Boolean)
 
     /** The first TV in Google's list. */
@@ -938,8 +942,24 @@ internal class GoogleCast(private val context: Context, private val log: (String
 
     override fun listen(told: CastTold) {
         this.told = told
+        // No longer asked for once they are ready.
+        val ready = flow {
+            var services = playServices(context)
+            if (services != ConnectionResult.SUCCESS) {
+                log("cast: Google Play services aren't ready, $services")
+                emit(false)
+                while (services != ConnectionResult.SUCCESS) {
+                    delay(10_000)
+                    services = playServices(context)
+                }
+                log("cast: Google Play services are ready")
+            }
+            emit(true)
+        }
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures).launch {
-            homeAddress(context.getSystemService(ConnectivityManager::class.java), onlyFrom = null, log).collect { told.onNear(it != null) }
+            homeAddress(context.getSystemService(ConnectivityManager::class.java), onlyFrom = null, log)
+                .combine(ready) { home, ready -> home != null && ready }
+                .collect { told.onNear(it) }
         }
     }
 

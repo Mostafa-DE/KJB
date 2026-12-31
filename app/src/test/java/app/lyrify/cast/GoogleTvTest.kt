@@ -42,6 +42,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -72,7 +73,13 @@ class GoogleTvTest {
 
     /** The process's one router stands on Android's, which Robolectric makes anew for each test. */
     @After
-    fun close() = MediaRouter.resetGlobalRouter()
+    fun close() {
+        MediaRouter.resetGlobalRouter()
+        forget()
+    }
+
+    /** The process's one is each test's own. */
+    private fun forget() = GoogleTv::class.java.getDeclaredField("made").apply { isAccessible = true }.set(null, null)
 
     @Test
     fun `the manifest names KJB's options, with Google's own player on the TV and no session or notification of Google's`() {
@@ -154,10 +161,13 @@ class GoogleTvTest {
     @Test
     @Config(shadows = [Play::class], instrumentedPackages = ["com.google.android.gms.common"])
     fun `on a phone without Google Play services KJB can't cast, and asks for them only once a screen wants to know`() {
-        Play.services = ConnectionResult.SERVICE_MISSING
-        assertEquals(null, GoogleTv.of(app))
-        assertEquals(null, tvParts(app))
+        for (services in listOf(ConnectionResult.SERVICE_DISABLED, ConnectionResult.SERVICE_INVALID, ConnectionResult.SERVICE_MISSING)) {
+            Play.services = services
+            assertEquals("a TV with $services", null, GoogleTv.of(app))
+            assertEquals("parts with $services", null, tvParts(app))
+        }
         val before = Play.asked
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.MINUTES)
         // As LyrifyApplication makes it when KJB starts.
         val graph = AndroidUiGraph(app, app.resources, ToastState.Detached)
         assertEquals("asked as KJB starts", before, Play.asked)
@@ -166,8 +176,66 @@ class GoogleTvTest {
     }
 
     @Test
-    @Config(shadows = [HomeAddressTest.Networks::class])
+    @Config(shadows = [Play::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `a phone whose Google Play services are updating or too old can cast all the same`() {
+        for (services in listOf(ConnectionResult.SERVICE_UPDATING, ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED)) {
+            Play.services = services
+            assertEquals("with $services", true, AndroidUiGraph(app, app.resources, ToastState.Detached).features.casting)
+        }
+    }
+
+    @Test
+    @Config(shadows = [Play::class, HomeAddressTest.Networks::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `a TV can be picked by itself once Google Play services have updated`() = comes(ConnectionResult.SERVICE_UPDATING)
+
+    @Test
+    @Config(shadows = [Play::class, HomeAddressTest.Networks::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `a TV can be picked by itself once Google Play services are no longer too old`() = comes(ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED)
+
+    private fun comes(services: Int) {
+        forget()
+        Play.services = services
+        val near = mutableListOf<Any?>()
+        Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java)).join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
+        val tv = GoogleTv.of(app)
+        assertNotNull("no TV with $services", tv)
+        tv!!.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TvEvents::class.java)) { _, call, with -> near.addAll(with.orEmpty().filter { call.name == "onNear" }) } as TvEvents)
+        shadowOf(Looper.getMainLooper()).idleFor(25, TimeUnit.SECONDS)
+        assertEquals("near though not ready", listOf<Any?>(false), near)
+        Play.services = ConnectionResult.SUCCESS
+        shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.SECONDS)
+        assertEquals("near after the next ask", listOf<Any?>(false, true), near)
+        assertSame("one for the process", tv, GoogleTv.of(app))
+        val before = Play.asked
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.MINUTES)
+        assertEquals("asked on though ready", before, Play.asked)
+    }
+
+    @Test
+    @Config(shadows = [Play::class, HomeAddressTest.Networks::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `Google Play services ready while the phone is off its Wi-Fi bring no TV, the Wi-Fi's return does`() {
+        Play.services = ConnectionResult.SERVICE_UPDATING
+        val near = mutableListOf<Any?>()
+        val lines = mutableListOf<String>()
+        val networks = Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java))
+        GoogleCast(app, lines::add).listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CastTold::class.java)) { _, _, with -> near += with.single() } as CastTold)
+        networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
+        shadowOf(Looper.getMainLooper()).idleFor(25, TimeUnit.SECONDS)
+        networks.leave(1)
+        Play.services = ConnectionResult.SUCCESS
+        shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.SECONDS)
+        assertEquals("near before both", setOf<Any?>(false), near.toSet())
+        networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("near with both", true, near.last())
+        assertEquals(listOf("cast: Google Play services aren't ready, 18", "cast: Google Play services are ready"), lines)
+    }
+
+    @Test
+    @Config(shadows = [Play::class, HomeAddressTest.Networks::class], instrumentedPackages = ["com.google.android.gms.common"])
     fun `a TV can be picked while the phone is on Wi-Fi, without a search for one`() {
+        Play.services = ConnectionResult.SUCCESS
+        val before = Play.asked
         val near = mutableListOf<Any?>()
         val told = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CastTold::class.java)) { _, _, with -> near += with.single() } as CastTold
         val networks = Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java))
@@ -177,6 +245,8 @@ class GoogleTvTest {
         networks.leave(1)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf<Any?>(false, true, false), near)
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.MINUTES)
+        assertEquals("Google Play services asked for once", before + 1, Play.asked)
         val flags = Regex("CALLBACK_FLAG_\\w+").findAll(File("src/main/java/app/lyrify/cast/GoogleTv.kt").readText()).map { it.value }.toList()
         assertEquals("the one search of KJB's own, for a TV that was missed", listOf("CALLBACK_FLAG_PERFORM_ACTIVE_SCAN"), flags)
     }
