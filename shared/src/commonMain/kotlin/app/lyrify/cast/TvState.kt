@@ -57,6 +57,9 @@ enum class TvTrouble {
 
     /** The TV has said nothing of the song for longer than KJB waits. */
     NO_ANSWER,
+
+    /** A podcast or an audiobook, which plays on the phone only: never handed to the TV, its place kept. Back on the phone, Play goes on with it. */
+    PHONE_ONLY,
 }
 
 /** The TV as the screens have it. Main thread. */
