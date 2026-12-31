@@ -622,6 +622,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         val asked = leaving || reason in BY_THE_PERSON || atCard && reason == CastReasonCodes.CASTING_STOPPED
         log("cast: ended, $status, reason $reason, asked $asked")
         if (missed && !leaving) {
+            // Picked again by hand with the phone's Wi-Fi there all along: nothing is searched for, so nothing is left to wait for.
+            if (coming && !away) return end(asked = false)
             // The new connection didn't come about: the break goes on.
             if (coming) tv.post(AGAIN_MS, ::look)
             coming = false

@@ -365,6 +365,20 @@ class TvBreakTest {
     }
 
     @Test
+    fun `a song that failed itself near its end while the phone was gone has not ended, and goes on where it broke`() = runTest {
+        val rig = Rig(this, from = 180_000)
+        val place = rig.there
+        rig.lost()
+        rig.tv.status = rig.tv.status?.copy(state = IDLE, idle = MediaStatus.IDLE_REASON_ERROR)
+        rig.run(20_000)
+        rig.wifiOn()
+        rig.back()
+        assertEquals("told as ended", emptyList<Pair<Long, Boolean>>(), rig.started)
+        assertEquals(2L to 1, rig.song to rig.loads)
+        assertTrue("${rig.loadedAt}, it broke at $place", rig.engine.isPlaying && rig.loadedAt in place - 300..place + 300)
+    }
+
+    @Test
     fun `a place sought during the break is where the music goes on, however long that was`() = runTest {
         val rig = Rig(this)
         rig.ended()
@@ -529,6 +543,20 @@ class TvBreakTest {
         slow.tv.told.onStarted("Den", HOME)
         slow.run(1_000)
         assertTrue(slow.state == TvState.On("Den") && slow.engine.isPlaying)
+    }
+
+    @Test
+    fun `the same TV picked by hand with the Wi-Fi there all along, and no connection coming about, is given up at once`() = runTest {
+        val rig = Rig(this)
+        rig.run(10_000)
+        val place = rig.there
+        rig.ended(status = 2154)
+        rig.run(500)
+        rig.tv.told.onStarting("Den", same = true)
+        rig.run(3_000)
+        rig.ended(status = 7, reason = CastReasonCodes.NETWORK_ERROR)
+        assertEquals(TvState.Phone(near = true, left = TvLeft.LOST) to false, rig.state to rig.tv.searching)
+        rig.assertPaused(place)
     }
 
     @Test

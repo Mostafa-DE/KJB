@@ -493,7 +493,9 @@ class TvEngine(
         if (followCall != 0L) {
             if (report.answered < followCall) return
             // Without the phone it couldn't go on: no fault of the song, and none that has ended meanwhile is played over.
-            if (gaveUp(report) && (seekOwed || awayMs == 0L || !endedItself())) return turn { give() }
+            // One that failed itself has not ended, whatever the clock says.
+            val failed = report.idle == TvIdle.FAILED && report.uid == given.firstOrNull()?.item?.uid
+            if (gaveUp(report) && (failed || seekOwed || awayMs == 0L || !endedItself())) return turn { give() }
         }
         if (loadRefused && followCall == 0L) {
             loadRefused = false
