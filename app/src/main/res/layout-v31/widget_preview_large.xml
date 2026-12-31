@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The widget picker's picture of "KJB large" (Android 12 and later, which reads previewLayout): the Glow widget's large
-     layout on KJB's default cover, its glow drawn as a soft light: the big cover, the heart and Queue, the name, then
-     back 30 s, Previous, Play, Next and forward 10 s (the player's jumps by default). Gaps are empty FrameLayouts: a
-     picture the home screen draws as a RemoteViews may hold only the views those allow. -->
+<!-- The widget picker's picture of "KJB large" (Android 12 and later, which reads previewLayout): the Glow widget's
+     large layout on KJB's default cover, its glow drawn as a soft light: the big cover, the heart and Queue, the
+     name, then back 30 s, Previous, Play, Next and forward 10 s (the player's jumps by default). Gaps are empty
+     FrameLayouts: a picture the home screen draws as a RemoteViews may hold only the views those allow. The home
+     screen draws it without AppCompat, so android:tint is right. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@android:id/background"
@@ -11,7 +12,7 @@
     android:background="@drawable/widget_preview_glow"
     android:orientation="vertical"
     android:padding="16dp"
-    tools:ignore="Overdraw">
+    tools:ignore="Overdraw,UseAppTint">
 
     <LinearLayout
         android:layout_width="match_parent"

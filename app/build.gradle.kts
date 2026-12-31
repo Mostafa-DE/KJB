@@ -385,7 +385,8 @@ abstract class CheckHuddleHost : DefaultTask() {
  * failed with NoSuchMethodException in 3.0.2 to 3.0.4 (debug builds are not shrunk, so they never showed it). Reads the
  * APK's dex with the SDK's dexdump, the interface by the name R8's [mapping] gives it; a class implementing it through a
  * superclass or another interface counts, abstract ones do not. Finding none fails too, so a dexdump that changed its
- * output never passes unseen. [report] lists the callbacks checked.
+ * output never passes unseen. The classes in [named], which a library makes by the name in AndroidManifest.xml, are held to
+ * the same. [report] lists all it checked.
  */
 abstract class CheckWidgetCallbacks @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:InputDirectory
@@ -399,6 +400,9 @@ abstract class CheckWidgetCallbacks @Inject constructor(private val exec: ExecOp
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val dexdump: RegularFileProperty
+
+    @get:Input
+    abstract val named: ListProperty<String>
 
     @get:OutputFile
     abstract val report: RegularFileProperty
@@ -440,7 +444,11 @@ abstract class CheckWidgetCallbacks @Inject constructor(private val exec: ExecOp
                     "them by reflection, so every widget tap would fail: keep them in app/proguard-rules.pro.",
             )
         }
-        report.get().asFile.writeText(callbacks.joinToString("") { "${dotted(it.name)} <init>()\n" })
+        val unmade = named.get().filter { name -> classes["L${name.replace('.', '/')};"]?.noArgConstructor != true }
+        if (unmade.isNotEmpty()) {
+            throw GradleException("${unmade.joinToString()}: not in ${file.name} by that name with a no-argument constructor, which a library makes it with: keep it in app/proguard-rules.pro.")
+        }
+        report.get().asFile.writeText((callbacks.map { dotted(it.name) } + named.get()).joinToString("") { "$it <init>()\n" })
     }
 
     /** A class's descriptor as its name: "Lapp/lyrify/widget/WidgetHeart;" is app.lyrify.widget.WidgetHeart. */
@@ -499,12 +507,13 @@ androidComponents {
     // The release asset: KJB-<version>.apk.
     onVariants(selector().withBuildType("release")) { variant ->
         variant.outputs.forEach { output -> output.outputFileName.set(output.versionName.map { "KJB-$it.apk" }) }
-        // Its widget buttons work: assembleRelease fails when R8 removed a callback's constructor (CheckWidgetCallbacks).
+        // Its widget buttons work and its Cast library can start: assembleRelease fails when R8 removed a constructor (CheckWidgetCallbacks).
         val name = variant.name.replaceFirstChar(Char::uppercase)
         val callbacks = tasks.register<CheckWidgetCallbacks>("check${name}WidgetCallbacks") {
             apk.set(variant.artifacts.get(SingleArtifact.APK))
             mapping.set(variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE))
             dexdump.set(androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/${android.buildToolsVersion}/dexdump") })
+            named.add("app.lyrify.cast.GoogleTvOptions")
             report.set(layout.buildDirectory.file("reports/widget-callbacks-${variant.name}.txt"))
         }
         tasks.matching { it.name == "assemble$name" }.configureEach { dependsOn(callbacks) }

@@ -6,7 +6,8 @@
          titles, artists, song titles, track counts and lengths, and gets covers from coverartarchive.org and the
          archive.org servers it redirects to. The update check asks api.github.com for KJB's latest release every hour
          while KJB is in front, and at once from Settings > About > Check for updates; Install downloads its APK from
-         github.com. -->
+         github.com. Playing on a TV hands the TV its songs over the home network (cast/SongServer.kt), and from the tap on
+         the cast sign on Google's Cast library reports to Google (README, What leaves your phone). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- All files access: find songs in MediaStore and create .lrc files next to them in any
@@ -61,7 +62,8 @@
          (POST_NOTIFICATIONS, asked on the first download). Getting the add-on uses the install permissions above. -->
     <uses-permission android:name="${dlAddonPackage}.permission.BIND_DL" />
     <!-- Whether a VPN is on (NetworkCapabilities.TRANSPORT_VPN): YouTube often refuses a VPN's address, so the Downloads
-         page says so, and a failure says to turn it off. A normal permission; WorkManager's manifest asks for it too. -->
+         page says so, and a failure says to turn it off. Also whether the phone is on
+         a network a TV can be on (cast/HomeAddress.kt). A normal permission; WorkManager's manifest asks for it too. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- player: permissions -->

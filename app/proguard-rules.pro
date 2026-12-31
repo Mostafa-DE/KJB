@@ -17,3 +17,7 @@
 # without this R8 removed the constructors and every widget tap failed (3.0.2 to 3.0.4). assembleRelease checks the
 # APK for them (checkReleaseWidgetCallbacks in app/build.gradle.kts).
 -keep class * implements androidx.glance.appwidget.action.ActionCallback { <init>(); }
+
+# Playing on a TV (cast/GoogleTv.kt): Google's Cast library makes KJB's options by the name in AndroidManifest.xml, which
+# R8 cannot see. checkReleaseWidgetCallbacks looks for the constructor too.
+-keep class app.lyrify.cast.GoogleTvOptions { <init>(); }

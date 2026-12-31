@@ -36,7 +36,7 @@ val THIRD_PARTY: List<Shipped> = listOf(
             "androidx.documentfile, androidx.drawerlayout, androidx.emoji2, androidx.exifinterface, androidx.fragment, " +
             "androidx.graphics, androidx.interpolator, androidx.legacy, androidx.lifecycle, androidx.loader, " +
             "androidx.localbroadcastmanager, androidx.media, androidx.mediarouter, androidx.navigationevent, androidx.palette, " +
-            "androidx.print, androidx.profileinstaller, androidx.recyclerview, androidx.room, androidx.savedstate, " +
+            "androidx.print, androidx.profileinstaller, androidx.recyclerview, androidx.resourceinspection, androidx.room, androidx.savedstate, " +
             "androidx.sqlite, androidx.startup, androidx.tracing, androidx.vectordrawable, androidx.versionedparcelable, " +
             "androidx.viewpager, androidx.window, androidx.work",
         APACHE, AOSP, listOf(APACHE_TEXT),
@@ -73,7 +73,7 @@ val THIRD_PARTY: List<Shipped> = listOf(
         "Firebase",
         "com.google.firebase 35.2.0 (BoM): firebase-messaging 26.0.2, firebase-common, firebase-components, " +
             "firebase-installations, firebase-datatransport, firebase-encoders, firebase-annotations; " +
-            "com.google.android.datatransport 5.0.0: transport-api, transport-backend-cct, transport-runtime. Huddle's wake-ups",
+            "com.google.android.datatransport 5.0.0: transport-api, transport-backend-cct, transport-runtime. Huddle's wake-ups; Google Cast uses datatransport too",
         APACHE, "Google LLC", listOf(APACHE_TEXT),
     ),
     Shipped(
@@ -93,7 +93,7 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped("Accompanist", "com.google.accompanist: accompanist-drawablepainter 0.37.3, brought in by Coil", APACHE, AOSP, listOf(APACHE_TEXT)),
     Shipped(
         "Protocol Buffers",
-        "Google's protobuf runtime, inside androidx.datastore and androidx.glance",
+        "Google's protobuf runtime, inside androidx.datastore, androidx.glance and Google Cast",
         "BSD 3-Clause", "Google Inc.", listOf("bsd-3-clause-protobuf.txt"),
     ),
     Shipped(

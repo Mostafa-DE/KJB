@@ -172,12 +172,17 @@ gets covers from the Cover Art Archive and archive.org.
   iPhone, its model, iOS version, language and time zone, whether KJB came from the App Store, and the address Apple
   gives your phone for wake-ups. Like any server your phone talks to, Google also sees its internet address.
   On iPhone Apple sees it too: the phone stays connected to Apple for every app's notifications.
-- To play on a TV, KJB uses Google's Cast library, on phones with Google Play services. KJB starts it when you pick a
-  TV, not before. The TV gets each song, its cover, title, artist and album from your phone, over your home network.
-  From then on the library tells Google, encrypted, about its search for TVs and its connection to one, about your phone,
-  and about the app and the version of the library in it. Google says that this holds nothing that can be traced back to
-  you, is kept for a short time, and is used to see how the library is used and to improve it. Neither you nor KJB can
-  switch it off or delete it. Like any server your phone talks to, Google also sees its internet address.
+- To play on a TV, KJB uses Google's Cast library, on phones with Google Play services. KJB starts it when you tap the
+  cast sign, not before. The TV gets each song's file as it is, with its tags, and its cover, title, artist and album
+  from your phone, unencrypted, over the Wi-Fi you are on. The player on the TV is a web page of Google's, so the TV
+  goes online for it. The TV itself may send Google usage data, such as which apps you cast from, unless you switch
+  that off [in its own settings](https://support.google.com/chromecast/answer/6076570). While a TV plays, other
+  Android devices on the same network get a notification that lets them control it too; each can switch that off in
+  its own settings. From your tap on, the library tells Google, encrypted, about its search for TVs and its connection
+  to one, about your phone, and about the app and the version of the library in it. Google says that this holds
+  nothing that can be traced back to you, is kept for a short time, and is used to see how the library is used and to
+  improve it. Neither you nor KJB can switch it off or delete it. Like any server your phone talks to, Google also
+  sees its internet address.
 - When a friend taps Get your copy on a song, KJB asks you before it sends it, unless you set Settings > Huddle > Song
   requests from friends to Send automatically. If you don't have the song, or KJB can't send it, your phone tells them
   by itself that they can't get it from you. It also tells a friend who sends you a song file whether you already have
@@ -193,8 +198,8 @@ gets covers from the Cover Art Archive and archive.org.
   each result's picture from YouTube.
 - Crash reports stay on your phone: the last 10, without song names, paths or lyrics. Nothing is sent unless you share
   one.
-- No account, no ads, and no analytics but what Google's Cast library sends once you play on a TV. ONNX Runtime's
-  telemetry is switched off.
+- No account, no ads, and no analytics but what Google's Cast library sends once you tap the cast sign. ONNX
+  Runtime's telemetry is switched off.
 - Backups hold no songs, no `.lrc` files, no Bluetooth addresses and no sound analysis (after a restore it runs again,
   once, while the phone charges). Without a backup passphrase they hold your Huddle friends and their keys as they
   are, so anyone with the file can read them. Past Camps aren't in them, but what a Camp left in your
@@ -213,7 +218,7 @@ gets covers from the Cover Art Archive and archive.org.
 | Modify system settings | Only to set a tone as your ringtone, alarm or notification sound | Asked when you tap Set |
 | Set alarms | Only so "Open Clock" can show your alarm list. KJB never sets or changes an alarm | Granted at install |
 | Install unknown apps ("Allow from this source") | To install a KJB update or an add-on when you tap Install. KJB first checks the file is KJB's own | Asked the first time you install one from KJB |
-| Internet, network state | LRCLIB, Covers & tags, similar artists, Huddle, the hourly update check, and downloading updates and add-ons from GitHub. Network state also tells Downloads whether a VPN is on | Granted at install |
+| Internet, network state | LRCLIB, Covers & tags, similar artists, Huddle, the hourly update check, downloading updates and add-ons from GitHub, and playing on a TV: your songs to the TV, and what Google's Cast library tells Google. Network state also tells Downloads whether a VPN is on, and KJB whether the phone is on a network a TV can be on | Granted at install |
 | Use the add-ons | So KJB can talk to KJB AI and KJB Downloads. Android grants it only to apps signed with KJB's key | Granted at install |
 | Foreground services, wake lock | Playing music with the screen off; the overnight AI run, the model download and Downloads | Granted at install |
 | Notifications | A friend's song, Camp invite or ask to join your Camp while KJB isn't on your screen, songs sent between friends, and the progress of the AI and Downloads | Asked once when your first friend joins, and when the AI or a download starts |
@@ -355,7 +360,8 @@ Program grant you additional permission to convey the resulting work.
 - Playback is [Media3](https://github.com/androidx/media); the AI add-on uses [ONNX Runtime](https://onnxruntime.ai),
   Qualcomm AI Hub's Whisper, UVR's MDX-Net and wav2vec2 models (see `NOTICE`).
 - Playing on a TV goes through [Google's Cast library](https://developers.google.com/cast), which isn't free software:
-  the build gets it from Google's Maven under the Android SDK License (see `NOTICE`).
+  the build gets it from Google's Maven under the Android SDK License (see `NOTICE`). Whoever builds KJB with it also
+  agrees to the [Google Cast SDK Additional Developer Terms](https://developers.google.com/cast/docs/terms).
 - Keep this mood's sound analysis runs [Essentia](https://essentia.upf.edu/models.html)'s Discogs-EffNet and
   MSD-MusiCNN models with the DEAM and emoMusic heads, by the Music Technology Group, Universitat Pompeu Fabra, under
   [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): non-commercial use only (see `NOTICE`), on
@@ -364,4 +370,5 @@ Program grant you additional permission to convey the resulting work.
 - Icons: Material Symbols. Font: Bricolage Grotesque (SIL Open Font License 1.1).
 
 Samsung and Samsung Music are trademarks of Samsung Electronics Co., Ltd. Snapdragon and Qualcomm are trademarks of
-Qualcomm Incorporated. KJB is not affiliated with, endorsed by, or sponsored by Samsung or Qualcomm.
+Qualcomm Incorporated. Google Cast is a trademark of Google LLC. KJB is not affiliated with, endorsed by, or
+sponsored by Samsung, Qualcomm or Google.

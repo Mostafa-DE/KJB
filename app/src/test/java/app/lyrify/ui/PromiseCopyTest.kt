@@ -40,13 +40,23 @@ class PromiseCopyTest {
         val left = paragraphs(File("../README.md").readText().substringAfter("**What leaves your phone**").substringBefore("\n## ")).joinToString(" ")
         val cast = left.split(" - ").filter { "Google's Cast library" in it }
         assertEquals("the library's own item, and the one on analytics", 2, cast.size)
-        for (part in listOf(
-            "on phones with Google Play services", "KJB starts it when you pick a TV, not before", "over your home network", "its search for TVs",
-            "its connection to one", "about your phone", "the version of the library", "Neither you nor KJB can switch it off or delete it",
-        )) {
-            assertTrue("$part: ${cast[0]}", part in cast[0])
-        }
-        assertTrue(cast[1], cast[1].startsWith("No account, no ads, and no analytics but what Google's Cast library sends"))
+        assertEquals(
+            "To play on a TV, KJB uses Google's Cast library, on phones with Google Play services. KJB starts it when " +
+                "you tap the cast sign, not before. The TV gets each song's file as it is, with its tags, and its cover, " +
+                "title, artist and album from your phone, unencrypted, over the Wi-Fi you are on. The player on the TV is " +
+                "a web page of Google's, so the TV goes online for it. The TV itself may send Google usage data, such as " +
+                "which apps you cast from, unless you switch that off [in its own " +
+                "settings](https://support.google.com/chromecast/answer/6076570). While a TV plays, other Android devices " +
+                "on the same network get a notification that lets them control it too; each can switch that off in its " +
+                "own settings. From your tap on, the library tells Google, encrypted, about its search for TVs and its " +
+                "connection to one, about your phone, and about the app and the version of the library in it. Google says " +
+                "that this holds nothing that can be traced back to you, is kept for a short time, and is used to see how " +
+                "the library is used and to improve it. Neither you nor KJB can switch it off or delete it. Like any " +
+                "server your phone talks to, Google also sees its internet address.",
+            cast[0],
+        )
+        assertEquals("No account, no ads, and no analytics but what Google's Cast library sends once you tap the cast sign. " +
+            "ONNX Runtime's telemetry is switched off.", cast[1])
     }
 
     @Test

@@ -90,22 +90,23 @@ Third-party software and assets built into the app (player, screens and storage)
 - Firebase (https://github.com/firebase/firebase-android-sdk), from the Firebase BoM 35.2.0: firebase-messaging 26.0.2,
   firebase-common, firebase-components, firebase-installations, firebase-datatransport, firebase-encoders and
   firebase-annotations, with com.google.android.datatransport 5.0.0 (transport-api, transport-backend-cct,
-  transport-runtime), Apache License 2.0, Copyright Google LLC. Huddle's wake-ups.
+  transport-runtime), Apache License 2.0, Copyright Google LLC. Huddle's wake-ups; Google Cast uses datatransport too.
 - Google Play services client libraries (play-services-base 18.11.0, play-services-basement, play-services-cloud-messaging
   17.4.0, play-services-stats, play-services-tasks) and firebase-iid-interop and firebase-measurement-connector, under
   the Android Software Development Kit License (android-sdk-license.txt, https://developer.android.com/studio/terms),
   Copyright Google LLC. Brought in by Firebase and Google Cast.
 - Google Cast sender libraries (play-services-cast-framework 23.0.0, play-services-cast 23.0.0, play-services-flags
   18.1.0), under the Android Software Development Kit License (android-sdk-license.txt,
-  https://developer.android.com/studio/terms), Copyright Google LLC. Playing on a TV.
+  https://developer.android.com/studio/terms), Copyright Google LLC. Playing on a TV. Whoever builds KJB with them also
+  agrees to the Google Cast SDK Additional Developer Terms of Service (https://developers.google.com/cast/docs/terms).
 - javax.inject 1 (https://github.com/javax-inject/javax-inject), Apache License 2.0, Copyright The JSR-330 Expert
   Group. Brought in by Firebase.
 - Guava 33.3.1-android and failureaccess 1.0.2 (https://github.com/google/guava), Apache License 2.0, Copyright The
   Guava Authors. Brought in by Media3.
 - Accompanist Drawable Painter 0.37.3 (https://github.com/google/accompanist), Apache License 2.0, Copyright The
   Android Open Source Project. Brought in by Coil.
-- Protocol Buffers (https://github.com/protocolbuffers/protobuf), inside AndroidX DataStore and Glance, BSD 3-Clause
-  License, Copyright 2008 Google Inc.
+- Protocol Buffers (https://github.com/protocolbuffers/protobuf), inside AndroidX DataStore, Glance and Google
+  Cast, BSD 3-Clause License, Copyright 2008 Google Inc.
 - Material Symbols Rounded (https://github.com/google/material-design-icons), Apache License 2.0, Copyright Google LLC.
   The icons in app/src/main/res/drawable/ic_*.xml (except the launcher's own) are its vector drawables, weight 400,
   grade 0, 24 dp, as Google publishes them.
@@ -219,7 +220,8 @@ Copyright 2016-2025 JetBrains s.r.o and contributors
    Copyright 2017 JetBrains s.r.o and respective authors and developers
 
 Samsung and Samsung Music are trademarks of Samsung Electronics Co., Ltd. Snapdragon and Qualcomm are trademarks of
-Qualcomm Incorporated. KJB is not affiliated with, endorsed by, or sponsored by Samsung or Qualcomm.
+Qualcomm Incorporated. Google Cast is a trademark of Google LLC. KJB is not affiliated with, endorsed by, or
+sponsored by Samsung, Qualcomm or Google.
 
 Bricolage Grotesque and Roboto Flex licence
 

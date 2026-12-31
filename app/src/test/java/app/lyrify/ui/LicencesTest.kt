@@ -205,6 +205,10 @@ class LicencesTest {
                 assertTrue("$where, $part: $words", part in words)
             }
         }
+        assertEquals("Android SDK License", THIRD_PARTY.single { it.name == "Google Cast" }.licence)
+        for (part in listOf("under the Android Software Development Kit License", "https://developers.google.com/cast/docs/terms")) {
+            assertTrue(part, part in said.getValue("NOTICE"))
+        }
     }
 
     /** The iPhone's list is iosMain's, which no test here compiles: its rows' names and texts are read from the source. */
