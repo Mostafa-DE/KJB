@@ -656,6 +656,18 @@ class TvEngineTest {
         assertEquals("load [20] 0 true", ended.asked().single { it.startsWith("load") })
         assertTrue(ended.engine.isPlaying && ended.tv.aloud)
 
+        // Gone on to with the remote: the song before was left, not heard to its end.
+        val left = Rig(this, songs = 1)
+        left.play(positionMs = 60_000)
+        left.engine.apply(Edit.Insert(1, listOf(bell)))
+        left.run(60)
+        left.engine.broken()
+        left.run(100)
+        left.engine.connected(back = true)
+        left.told()
+        left.tv.say(TvReport(left.tv.answered, TvDoing.IDLE, 20, null, idle = TvIdle.FINISHED))
+        assertEquals(listOf("start 20"), left.told())
+
         val failed = back(cantPlay = setOf(20)) {
             engine.applyAll(listOf(Edit.Remove(1, 1), Edit.Insert(1, listOf(Projected(21, song("Songs/Wind Chime.mp3"))))))
             run(15_000)
