@@ -3031,6 +3031,8 @@ class SongFilesTest {
                 phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
                 // Marked, and not saved yet.
                 phone.access = false
+                val refused = CompletableDeferred<Unit>()
+                phone.onCanSave = { refused.complete(Unit) }
                 val fileId = two.friendsCard()
                 assertEquals(FileStep.DONE, two.files.receive(fileId))
                 two.libraryRead = !cardFirst
@@ -3039,6 +3041,8 @@ class SongFilesTest {
                 if (cardFirst) two.campsCard(campId)
                 two.till("$cardFirst: marked") { two.member.marked() }
                 assertEquals("$cardFirst: looked for", !cardFirst, two.hash in two.camp.view.value.lookedUp)
+                // KJB's own Keep after the mark, over before there is access: later it would save the song first.
+                two.till("$cardFirst: refused") { refused.isCompleted }
                 if (!cardFirst) two.looked()
                 phone.library += two.member.song(Random(133).nextBytes(10_000), at = "Music/Rips/Paper Lantern.mp3").copy(durationMs = DAY_MS)
                 phone.access = true
