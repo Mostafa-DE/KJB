@@ -42,6 +42,7 @@ class TvCastingTest {
         val songs = MutableStateFlow<TvSongs?>(server)
         val asked = mutableListOf<Inet4Address>()
         val live = MutableStateFlow(false)
+        var awake = false
         val heard = mutableListOf<String>()
         val queue = (1L..6L).map { Projected(it, song("Songs/Paper Lantern $it.mp3")) }
         private var place = 0 to 0L
@@ -51,7 +52,7 @@ class TvCastingTest {
                 tv.onFetch = fetched
                 songs
             },
-            phone, { MediaItem.Builder().setMediaId("${it.uid}").build() }, { it.uid in phoneOnly }, ::keep, ::sync, live, scope, { test.currentTime }, {},
+            phone, { MediaItem.Builder().setMediaId("${it.uid}").build() }, { it.uid in phoneOnly }, ::keep, ::sync, live, { awake = it }, scope, { test.currentTime }, {},
         )
         val engine get() = casting.engine
         val state get() = casting.state.value
@@ -332,6 +333,28 @@ class TvCastingTest {
         assertEquals(Repeat.OFF, rig.phone.repeat)
         rig.engine.volume = 0.3f
         assertEquals(0.3f, rig.phone.volume)
+    }
+
+    @Test
+    fun `the phone stays awake while the TV plays or may come back, never while it is paused or the phone plays`() = runTest {
+        val rig = Rig(this).playing()
+        assertFalse(rig.awake)
+        rig.connect()
+        assertTrue(rig.awake)
+        rig.engine.setPlayWhenReady(false)
+        assertFalse(rig.awake)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(1_000)
+        rig.tv.cut = true
+        rig.tv.events.onBroken()
+        rig.run(30_000)
+        assertTrue(rig.awake)
+        rig.run(31_000)
+        assertEquals(TvState.Phone(left = TvLeft.LOST), rig.state)
+        assertFalse(rig.awake)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(1_000)
+        assertFalse("the phone's player has its own", rig.awake)
     }
 
     @Test

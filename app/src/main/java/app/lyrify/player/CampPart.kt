@@ -3,6 +3,7 @@ package app.lyrify.player
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.HandlerThread
@@ -168,6 +169,25 @@ fun campResume(engine: CrossfadeEngine, turns: CampTurns, view: CampView, number
     // Only a resume, its start stamped ([app.lyrify.huddle.Camp.resumeForEveryone]): the Camp's first Play has none (Grok review).
     val uid = engine.loaded.getOrNull(engine.index)?.takeIf { view.state?.startMs != null } ?: return
     if (turns.takes(view, uid, engine.positionMs, playWhenReady = true, left = false, number)) engine.campHold(true)
+}
+
+/**
+ * Keeps the phone awake, its Wi-Fi too, while last told true, for [ms] from then at most: one wake lock [name]d so, its
+ * time renewed each time. A Wi-Fi lock that cannot be taken is left out; the wake lock still holds.
+ */
+internal fun stayAwake(context: Context, name: String, ms: Long): (Boolean) -> Unit {
+    val cpu = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, name).apply { setReferenceCounted(false) }
+    @Suppress("DEPRECATION")
+    var wifi = runCatching { context.getSystemService(WifiManager::class.java)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, name)?.apply { setReferenceCounted(false) } }.getOrNull()
+    return { on ->
+        if (on) {
+            cpu.acquire(ms)
+            runCatching { wifi?.acquire() }.onFailure { wifi = null }
+        } else {
+            if (cpu.isHeld) cpu.release()
+            wifi?.takeIf { it.isHeld }?.release()
+        }
+    }
 }
 
 /** A start's hold keeps the phone awake this long from each turn at most (a hold lasts under 2 s; fx3 item 7). */
@@ -469,20 +489,8 @@ class CampPart : ServicePart, CampPlayer {
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val output = LiveEq.of(service).output
         lateMs = { settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0 }
-        // Awake while a start holds the player (fx3 item 7), Wi-Fi too (16.3): one wake lock, its time renewed each turn, let
-        // go once it plays. A Wi-Fi lock that cannot be taken is left out; the wake lock still holds.
-        val holdAwake = service.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KJB:camp-start").apply { setReferenceCounted(false) }
-        @Suppress("DEPRECATION")
-        var wifi = runCatching { service.getSystemService(WifiManager::class.java)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "KJB:camp")?.apply { setReferenceCounted(false) } }.getOrNull()
-        val awake: (Boolean) -> Unit = { on ->
-            if (on) {
-                holdAwake.acquire(HOLD_AWAKE_MS)
-                runCatching { wifi?.acquire() }.onFailure { wifi = null }
-            } else {
-                if (holdAwake.isHeld) holdAwake.release()
-                wifi?.takeIf { it.isHeld }?.release()
-            }
-        }
+        // Awake while a start holds the player (fx3 item 7), Wi-Fi too (16.3): its time renewed each turn, let go once it plays.
+        val awake = stayAwake(service, "KJB:camp", HOLD_AWAKE_MS)
         val hostMoved = { if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.ownQueue }) scope.launch { camp.changed() } }
         // The player moved by itself or as asked (a song started, it played or stopped, it ended): the follower steps at once.
         val stirred = MutableStateFlow(0L)

@@ -1,6 +1,7 @@
 package app.lyrify.cast
 
 import androidx.media3.common.MediaItem
+import app.lyrify.player.EngineListener
 import app.lyrify.player.PlaybackEngine
 import app.lyrify.player.Projected
 import kotlinx.coroutines.CoroutineScope
@@ -16,12 +17,16 @@ import java.net.Inet4Address
 /** How long the phone may take to find its address on the TV's network. */
 private const val SERVE_MS: Long = 10_000
 
+/** The phone stays awake this long from the TV's last news at most: longer than it waits for a lost one. */
+const val AWAKE_MS: Long = 2 * LOST_MS
+
 /** What casting stands on: the TV's [port], and the songs made ready for a TV at an address, null while the phone has none on its network. */
 class TvParts(val port: TvPort, val songs: (tv: Inet4Address, fetched: () -> Unit) -> Flow<TvSongs?>)
 
 /**
  * The service's casting: what the TV's connection says moves the music to the TV and back ([engine]) and is what the
- * screens see ([state]). [live] is whether a Camp is on, which never plays on a TV. Main thread.
+ * screens see ([state]). [live] is whether a Camp is on, which never plays on a TV. The phone is kept [awake] while the TV
+ * plays, as it reads the songs from it. Main thread.
  */
 class TvCasting(
     private val parts: TvParts,
@@ -31,6 +36,7 @@ class TvCasting(
     keep: () -> Unit,
     sync: () -> Unit,
     private val live: StateFlow<Boolean>,
+    private val awake: (Boolean) -> Unit,
     private val scope: CoroutineScope,
     clock: () -> Long,
     private val log: (String) -> Unit,
@@ -52,6 +58,9 @@ class TvCasting(
 
     init {
         parts.port.listen(this)
+        switch.addListener(object : EngineListener {
+            override fun onChanged() = awake(!_state.value.onPhone && engine.playWhenReady)
+        })
         scope.launch {
             tv.stuck.collect { stuck -> _state.value.let { if (it is TvState.On) _state.value = it.copy(stuck = stuck) } }
         }
@@ -65,6 +74,7 @@ class TvCasting(
         if (_state.value !is TvState.Phone) parts.port.leave(stop = true)
         serving?.cancel()
         waiting?.cancel()
+        awake(false)
     }
 
     override fun onNear(near: Boolean) {

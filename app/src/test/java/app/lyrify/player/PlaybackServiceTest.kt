@@ -7,6 +7,7 @@ import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
@@ -59,6 +60,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.shadows.ShadowPowerManager
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.Inet4Address
@@ -66,10 +68,11 @@ import java.net.InetAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 
 /** What the play counter and Remember my place are told by the real service, session and players, over made-up songs. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], shadows = [PlaybackServiceTest.Storage::class, PlaybackServiceTest.Track::class], instrumentedPackages = ["androidx.media3.datasource"])
+@Config(sdk = [35], shadows = [PlaybackServiceTest.Storage::class, PlaybackServiceTest.Track::class, PlaybackServiceTest.Power::class], instrumentedPackages = ["androidx.media3.datasource"])
 class PlaybackServiceTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -180,6 +183,7 @@ class PlaybackServiceTest {
         assertTrue("${player.currentPosition}", player.currentPosition in 2_000L..5_000L)
         assertEquals(2, player.mediaItemCount)
         assertEquals("one play goes on", 0, told.count { it is PlayEvent.Started || it is PlayEvent.Ended || it is PlayEvent.Seeked })
+        assertTrue("awake for the TV", Power.locks.getValue("KJB:tv").isHeld)
         assertEquals("the phone holds nothing", emptyList<Long>(), service.get().playbackEngine.loaded)
         assertNotNull("nor the audio focus", shadowOf(app.getSystemService(AudioManager::class.java)).lastAbandonedAudioFocusRequest)
 
@@ -197,6 +201,7 @@ class PlaybackServiceTest {
         checkNotNull(TvGraph.tv.value).leave()
         val place = player.currentPosition
         assertTrue("$place", place in 7_900L..9_000L)
+        assertFalse("asleep again", Power.locks.getValue("KJB:tv").isHeld)
         pass(3_000)
         assertFalse("aloud by itself", player.playWhenReady || service.get().playbackEngine.isPlaying)
         assertEquals(1 to place, player.currentMediaItemIndex to player.currentPosition)
@@ -356,6 +361,17 @@ class PlaybackServiceTest {
         passUntil(done)
         val stands = if (::service.isInitialized) player.run { "state $playbackState, play $playWhenReady, held back by $playbackSuppressionReason, at $currentPosition, read to $bufferedPosition, loading $isLoading, error ${playerError?.errorCodeName}" } else "no service yet"
         assertTrue("waited 30 s for $what: $stands", done())
+    }
+
+    /** The phone's wake locks by their names: of Robolectric's own only the last one made can be asked. */
+    @Implements(PowerManager::class)
+    class Power : ShadowPowerManager() {
+        @Implementation
+        override fun newWakeLock(flags: Int, tag: String): PowerManager.WakeLock = super.newWakeLock(flags, tag).also { locks[tag] = it }
+
+        companion object {
+            val locks = ConcurrentHashMap<String, PowerManager.WakeLock>()
+        }
     }
 
     /** The phone's storage, which a computer has none of: ExoPlayer reads a song there from [files], by its name. */

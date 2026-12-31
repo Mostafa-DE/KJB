@@ -55,6 +55,7 @@ import app.lyrify.books.openedIntoBook
 import app.lyrify.books.playIsBook
 import app.lyrify.books.playingBook
 import app.lyrify.books.skipsFor
+import app.lyrify.cast.AWAKE_MS
 import app.lyrify.cast.TvCasting
 import app.lyrify.cast.TvGraph
 import app.lyrify.huddle.HuddleGraph
@@ -219,7 +220,7 @@ class PlaybackService : MediaLibraryService() {
             later = { task -> main.post(task) },
         )
         casting = TvGraph.parts(this)?.let { parts ->
-            TvCasting(parts, phone, ::mediaItem, { !music(it.song) || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, scope, SystemClock::elapsedRealtime) { Log.d(LOG_TAG, it) }
+            TvCasting(parts, phone, ::mediaItem, { !music(it.song) || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, stayAwake(this, "KJB:tv", AWAKE_MS), scope, SystemClock::elapsedRealtime) { Log.d(LOG_TAG, it) }
         }
         engine = casting?.engine ?: phone
         TvGraph.put(casting)
