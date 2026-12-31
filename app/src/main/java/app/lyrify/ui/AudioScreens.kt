@@ -1245,7 +1245,7 @@ private val OutputKey.icon: Int
         OutputKind.USB -> R.drawable.ic_usb
         OutputKind.BLUETOOTH -> R.drawable.ic_headphones
         OutputKind.CAR -> R.drawable.ic_directions_car
-        OutputKind.OTHER -> R.drawable.ic_speaker
+        OutputKind.TV, OutputKind.OTHER -> R.drawable.ic_speaker
     }
 
 @Composable

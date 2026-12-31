@@ -20,7 +20,7 @@ class SleepPart : ServicePart {
     private var driver: SleepDriver? = null
 
     override fun start(service: PlaybackService, session: MediaLibraryService.MediaLibrarySession) {
-        val engine = service.playbackEngine
+        val engine = service.musicEngine
         val shared = PlayerGraph.extras(service).also { extras = it }
         val driver = SleepDriver(
             EngineExtras(engine),

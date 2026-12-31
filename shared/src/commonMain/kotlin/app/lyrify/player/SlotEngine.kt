@@ -289,15 +289,7 @@ class SlotEngine(
         promoteIfStarted()
         val before = items
         val at = currentIndex
-        items = edits.fold(items) { list, edit ->
-            when (edit) {
-                is Edit.Remove -> list.subList(0, edit.at) + list.subList(edit.at + edit.count, list.size)
-                is Edit.Insert -> list.subList(0, edit.at) + edit.items + list.subList(edit.at, list.size)
-                is Edit.Move -> list.toMutableList().apply { add(edit.to, removeAt(edit.from)) }
-                is Edit.Replace -> list.toMutableList().apply { set(edit.at, edit.item) }
-                is Edit.Refresh -> list.toMutableList().apply { edit.items.forEachIndexed { offset, item -> set(edit.at + offset, item) } }
-            }
-        }
+        items = items.edited(edits) { it }
         settle(before, at)
     }
 

@@ -55,6 +55,9 @@ import app.lyrify.books.openedIntoBook
 import app.lyrify.books.playIsBook
 import app.lyrify.books.playingBook
 import app.lyrify.books.skipsFor
+import app.lyrify.cast.AWAKE_MS
+import app.lyrify.cast.TvCasting
+import app.lyrify.cast.TvGraph
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
@@ -154,10 +157,17 @@ class PlaybackService : MediaLibraryService() {
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO + logFailures)
     private var session: MediaLibrarySession? = null
     private lateinit var core: PlayerCore
-    private lateinit var engine: CrossfadeEngine
+    private lateinit var phone: CrossfadeEngine
+    private lateinit var engine: PlaybackEngine
 
-    /** The engine, for the parts that work on the player itself (speed, the sleep timer's fade, a live Camp's gain and fades). */
-    internal val playbackEngine: CrossfadeEngine get() = engine
+    /** The music on a TV and back; null on a phone that can't cast, whose engine is the phone's own player alone. */
+    private var casting: TvCasting? = null
+
+    /** The phone's own player, for the parts that need what only it has (a live Camp's gain and fades, the phone's output); whatever follows the music takes [musicEngine]. */
+    internal val playbackEngine: CrossfadeEngine get() = phone
+
+    /** The engine the music goes through, for the parts that follow it (speed, the sleep timer, books). */
+    internal val musicEngine: PlaybackEngine get() = engine
     private lateinit var player: LyrifyPlayer
     private lateinit var bridge: QueueBridge
     private lateinit var settings: StateFlow<Settings>
@@ -174,7 +184,7 @@ class PlaybackService : MediaLibraryService() {
     /** The play counter and Friends sharing (Huddle), without a book's plays, which go to the book log (books/BookPlayback.kt). */
     private val plays = BookPlayFilter({ event -> Lyrify.playEvents(this).onEvent(event); shared.onEvent(event) }, { event -> Lyrify.bookEvents(this).onEvent(event) }) { path -> playIsBook(path, core.book.value.current, library.value) }
     private val tracker = PlayTracker(plays::onEvent, System::currentTimeMillis)
-    private val offload = OffloadGate { engine.setOffload(it) }
+    private val offload = OffloadGate { phone.setOffload(it) }
 
     /** The notification posted once more after a burst of updates, so the phone's media card catches up ([NotificationRepost]). */
     private val repost = NotificationRepost(scope) { triggerNotificationUpdate() }
@@ -200,7 +210,7 @@ class PlaybackService : MediaLibraryService() {
         // One gapless player; with Crossfade on, a second one in the same audio session (A2), waiting with the song a
         // Next goes to while the music plays, each holding a few songs of the queue the engine holds (PW2). Focus is the
         // engine's then.
-        engine = CrossfadeEngine(
+        phone = CrossfadeEngine(
             newSlot = { GaplessEngine(this, settings::value, levels, ::mediaItem) },
             itemOf = ::mediaItem,
             rules = QueueFadeRules(core, PlayerGraph.extras(this), settings::value, bookSpeed = { bookSpeed() }, campSpeed = { CampPart.speed.value }),
@@ -209,8 +219,13 @@ class PlaybackService : MediaLibraryService() {
             clock = SystemClock::elapsedRealtime,
             later = { task -> main.post(task) },
         )
+        casting = TvGraph.parts(this)?.let { parts ->
+            TvCasting(parts, phone, ::mediaItem, { !music(it.song) || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, stayAwake(this, "KJB:tv", AWAKE_MS), scope, SystemClock::elapsedRealtime) { Log.d(LOG_TAG, it) }
+        }
+        engine = casting?.engine ?: phone
+        TvGraph.put(casting)
         // The phone's sound effects panel needs the player's own session from the start (A1).
-        PlayerGraph.audioSessionId = engine.audioSessionId
+        PlayerGraph.audioSessionId = phone.audioSessionId
         // The song playing gone with none after it (Remove from queue, the trash): the player stops where the queue waits,
         // and the parts hear that nothing is left to play (a sleep timer by songs ends).
         bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) }, coverVersion = CoverVersions::of, clock = SystemClock::elapsedRealtime, later = { ms ->
@@ -247,7 +262,8 @@ class PlaybackService : MediaLibraryService() {
                     scope.launch { ahead.sortedDescending().forEach { at -> rows.getOrNull(at)?.let { (entry) -> camp.remove(entry.id, now = at == 0) } } }
                 }
             }
-        }, liveCamp = { CampPart.liveCamp.value }) { CampPart.waiting.value }
+        }, liveCamp = { CampPart.liveCamp.value }, tv = { casting?.takeUnless { it.state.value.onPhone } }) { CampPart.waiting.value }
+        casting?.let { tv -> scope.launch { combine(tv.state, tv.volume) { _, _ -> }.collect { player.changed() } } }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
         thumbnails = ThumbnailLoader(this)
@@ -296,10 +312,10 @@ class PlaybackService : MediaLibraryService() {
         // states and clock samples keep coming.
         scope.launch {
             combine(settings, CampPart.live) { now, camp -> now to camp }.collect { (now, camp) ->
-                engine.setCrossfade(if (camp) 0 else now.audio.crossfadeSeconds)
-                engine.handFadeMs = if (camp) SHORT_FADE_MS else 0
-                engine.setWakeMode(if (camp) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
-                engine.setGapless(now.advanced.gaplessPlayback)
+                phone.setCrossfade(if (camp) 0 else now.audio.crossfadeSeconds)
+                phone.handFadeMs = if (camp) SHORT_FADE_MS else 0
+                phone.setWakeMode(if (camp) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
+                phone.setGapless(now.advanced.gaplessPlayback)
                 player.changed()
             }
         }
@@ -333,7 +349,7 @@ class PlaybackService : MediaLibraryService() {
     /** The phone wants memory back: Crossfade's second player, waiting with the next song, is let go (PW2). */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (::engine.isInitialized && memoryLow(level)) engine.trimMemory()
+        if (::phone.isInitialized && memoryLow(level)) phone.trimMemory()
     }
 
     /** Each update Media3 makes to the media notification; once they stop, [repost] posts it once more. */
@@ -345,14 +361,15 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         // Written before the process may go; what is not in the queues' file yet, also what a full disk refused, is written too, off the main thread.
-        engine.loaded.getOrNull(engine.index)?.let { uid -> core.savePlaceNow(uid, engine.positionMs) }
+        keepPlace()
         core.flush()
         core.follow(null)
-        heardSoFar()
         tracker.end(PlayEnd.STOPPED)
         parts.forEach { it.stop() }
         session?.release()
         session = null
+        TvGraph.put(null)
+        casting?.stop()
         // Its threads would outlive the service; the notification is going anyway.
         thumbnails.shutdown()
         engine.release()
@@ -393,6 +410,12 @@ class PlaybackService : MediaLibraryService() {
     /** The bridge applied now, before a controller's items are matched against the engine's. */
     private fun sync() {
         if (core.ready.value) library.value?.let { bridge.sync(core.book.value, ::playable) }
+    }
+
+    /** Where the player is now, for the play counter and in the book at once: before the player goes, or the music to another one. */
+    private fun keepPlace() {
+        heardSoFar()
+        engine.loaded.getOrNull(engine.index)?.let { uid -> core.savePlaceNow(uid, engine.positionMs) }
     }
 
     /** Where the queue playing is (its song and position), into `playback.json`. */
@@ -478,10 +501,10 @@ class PlaybackService : MediaLibraryService() {
             // suggestion that put the song there, for Keep this mood's log.
             tracker.start(
                 item.song, song?.durationMs ?: C.TIME_UNSET, engine.positionMs, engine.isPlaying,
-                ended = ended, leftAtMs = engine.fadeFromMs,
+                ended = ended, leftAtMs = phone.fadeFromMs,
                 start = PlayStart(
                     by, queue.source.kind, queue.shuffled, song?.let(::songKey),
-                    output = if (browse.inCar) OutputKind.CAR else (readOutput(getSystemService(AudioManager::class.java), OutputCause.PLAYBACK, engine.isPlaying, following = true) ?: LiveEq.of(this@PlaybackService).output.value).kind,
+                    output = if (casting?.state?.value?.onPhone == false) OutputKind.TV else if (browse.inCar) OutputKind.CAR else (readOutput(getSystemService(AudioManager::class.java), OutputCause.PLAYBACK, phone.isPlaying, following = true) ?: LiveEq.of(this@PlaybackService).output.value).kind,
                     playlistId = playlistIdOf(queue.source.kind, queue.source.key),
                     suggested = item.suggested,
                 ),
@@ -490,7 +513,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlayingChanged(playing: Boolean) {
             if (playing) failedInARow = 0
-            PlayerGraph.audioSessionId = engine.audioSessionId
+            PlayerGraph.audioSessionId = phone.audioSessionId
             tracker.position(engine.positionMs, playing)
             this@PlaybackService.playing.value = playing
             // A real pause only: a skip stops playing for a moment too (the next song loading), and a run of skips is two

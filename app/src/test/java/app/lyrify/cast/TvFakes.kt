@@ -1,0 +1,212 @@
+package app.lyrify.cast
+
+import app.lyrify.player.Projected
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * A TV behind the port, on virtual time: it takes each call [answerMs] after it was made and says how it stands, needs
+ * [loadMs] for a load, plays each song [lengthOf] long and goes on to the next it has. It can't play the songs in
+ * [cantPlay], keeps silent while [silent], and hears nothing while its connection is [cut]. [next] is what becomes of the
+ * next call. [calls] notes what it was asked.
+ */
+class FakeTv(private val scope: CoroutineScope, private val clock: () -> Long, private val lengthOf: (Long) -> Long = { 200_000 }) : TvPort {
+    enum class Fate { DONE, REFUSED, ANSWER_LOST }
+
+    val calls = mutableListOf<String>()
+    var answerMs = 100L
+    var loadMs = 300L
+    var cantPlay = emptySet<Long>()
+    var silent = false
+    var cut = false
+    var next = Fate.DONE
+
+    /** Whether it asks the phone for a song it loads. */
+    var asks = true
+    var onFetch: () -> Unit = {}
+    var listener: TvEvents? = null
+        private set
+    val events: TvEvents get() = checkNotNull(listener)
+    var number = 0L
+        private set
+    var answered = 0L
+        private set
+    var has: List<TvSong> = emptyList()
+        private set
+
+    /** The call that handed over each song, by its address. */
+    private val handedBy = HashMap<String, Long>()
+    private var at = 0
+    var doing = TvDoing.IDLE
+        private set
+    private var idle: TvIdle? = null
+    private var theirs = false
+    private var willPlay = false
+    private var base = 0L
+    private var since = 0L
+    private var going: Job? = null
+
+    val uid: Long? get() = has.getOrNull(at)?.uid
+    val aloud: Boolean get() = doing == TvDoing.PLAYING && !theirs
+    val positionMs: Long get() = if (aloud) base + clock() - since else base
+
+    override fun listen(events: TvEvents?) {
+        listener = events
+    }
+
+    override fun load(songs: List<TvSong>, positionMs: Long, play: Boolean): Long = call("load ${songs.map { it.uid }} $positionMs $play") { call ->
+        songs.forEach { handedBy[it.url] = call }
+        theirs = false
+        has = songs
+        begin(0, positionMs, play)
+    }
+
+    override fun append(songs: List<TvSong>): Long = call("append ${songs.map { it.uid }}") { call ->
+        songs.forEach { handedBy[it.url] = call }
+        has = has + songs
+    }
+
+    override fun remove(uids: List<Long>): Long = call("remove $uids") {
+        val now = uid
+        has = has.filterNot { it.uid in uids && it.uid != now }
+        at = has.indexOfFirst { it.uid == now }
+    }
+
+    /** Nothing for a song it isn't on as it is asked, nor for one it has left by the time it hears it. */
+    override fun seek(uid: Long, positionMs: Long): Long {
+        val on = this.uid
+        return call("seek $uid $positionMs") { if (uid == on && uid == this.uid) stand(doing, positionMs) }
+    }
+
+    override fun setPlaying(play: Boolean): Long = call("play $play") { if (doing != TvDoing.IDLE) stand(if (play) TvDoing.PLAYING else TvDoing.PAUSED, positionMs) }
+
+    override fun clear(): Long = call("clear") { if (!theirs) fresh() }
+
+    override fun ask(): Long = call(null) {}
+
+    override fun setVolume(volume: Float) {
+        calls += "volume $volume"
+    }
+
+    override fun leave(stop: Boolean) {
+        calls += "leave $stop"
+        if (stop) fresh()
+        scope.launch {
+            delay(answerMs)
+            listener?.onEnded(asked = true)
+        }
+    }
+
+    /** Somebody at the TV, by its remote. */
+    fun remote(doing: TvDoing, positionMs: Long = this.positionMs, idle: TvIdle? = null) {
+        this.idle = idle
+        stand(doing, positionMs)
+        say()
+    }
+
+    /** Somebody else's song playing there. */
+    fun taken() {
+        fresh()
+        theirs = true
+        doing = TvDoing.PLAYING
+        say()
+    }
+
+    /** The song [uid], handed over already, turns out to be one it can't play. */
+    fun fail(uid: Long) = events.onFailed(uid, handedBy.getValue(has.first { it.uid == uid }.url), "refused")
+
+    /** With nothing on it, as another TV is. */
+    fun fresh() {
+        has = emptyList()
+        theirs = false
+        stand(TvDoing.IDLE, 0)
+    }
+
+    /** Tells how it stands, or [report] as it is. */
+    fun say(report: TvReport = TvReport(answered, doing, uid, uid?.let { positionMs }, uid?.let(lengthOf), idle, willPlay, theirs)) {
+        if (!silent && !cut) listener?.onReport(report)
+    }
+
+    private fun call(name: String?, change: (Long) -> Unit): Long {
+        name?.let { calls += it }
+        val call = ++number
+        val fate = if (cut) Fate.REFUSED else next
+        next = Fate.DONE
+        scope.launch {
+            delay(answerMs)
+            // Of a call under way as the connection broke nothing is told.
+            if (cut && fate == Fate.REFUSED) events.onRefused(call, unchanged = true, "no connection")
+            if (cut || silent) return@launch
+            if (fate != Fate.REFUSED) change(call)
+            if (fate != Fate.DONE) events.onRefused(call, unchanged = fate == Fate.REFUSED, "refused")
+            answered = call
+            say()
+        }
+        return call
+    }
+
+    private fun begin(at: Int, positionMs: Long, play: Boolean) {
+        this.at = at
+        stand(TvDoing.LOADING, positionMs)
+        willPlay = play
+        going = scope.launch {
+            delay(loadMs)
+            if (asks) onFetch()
+            val song = has[at]
+            if (song.uid in cantPlay) {
+                idle = TvIdle.FAILED
+                doing = TvDoing.IDLE
+                listener?.onFailed(song.uid, handedBy.getValue(song.url), "refused")
+            } else {
+                stand(if (play) TvDoing.PLAYING else TvDoing.PAUSED, positionMs)
+            }
+            say()
+        }
+    }
+
+    private fun stand(doing: TvDoing, positionMs: Long) {
+        going?.cancel()
+        base = positionMs
+        since = clock()
+        this.doing = doing
+        if (doing != TvDoing.IDLE) idle = null
+        willPlay = doing == TvDoing.PLAYING
+        if (doing == TvDoing.PLAYING) {
+            going = scope.launch {
+                val length = lengthOf(has[at].uid)
+                delay(length - positionMs)
+                if (at + 1 < has.size) {
+                    begin(at + 1, 0, play = true)
+                } else {
+                    idle = TvIdle.FINISHED
+                    stand(TvDoing.IDLE, length)
+                }
+                say()
+            }
+        }
+    }
+}
+
+/** Addresses for the songs: [live] ones not taken back yet, none for a song [missing] from the phone. */
+class FakeTvSongs(private val readMs: Long = 50) : TvSongs {
+    val live = mutableListOf<Long>()
+    var missing = emptySet<Long>()
+
+    override suspend fun ready(item: Projected): TvSong? {
+        delay(readMs)
+        if (item.uid in missing) return null
+        live += item.uid
+        return TvSong(item.uid, "http://phone/${++made}", "audio/mpeg", item.song.title, item.song.artist, item.song.album, null, item.song.durationMs)
+    }
+
+    override fun forget(song: TvSong) {
+        live -= song.uid
+    }
+
+    private companion object {
+        /** No address twice, whichever server gave it. */
+        var made = 0
+    }
+}
