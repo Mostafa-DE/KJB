@@ -4,8 +4,11 @@ import androidx.media3.common.MediaItem
 import app.lyrify.audio.FadeRig
 import app.lyrify.audio.FakeSlot
 import app.lyrify.library.song
+import app.lyrify.player.Edit
 import app.lyrify.player.EngineListener
+import app.lyrify.player.PlaybackEngine
 import app.lyrify.player.Projected
+import app.lyrify.player.parkAtEnd
 import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastReasonCodes
 import kotlinx.coroutines.CoroutineScope
@@ -35,8 +38,8 @@ class TvBreakTest {
     @get:Rule
     val timeout: Timeout = Timeout.seconds(60)
 
-    /** On the TV, the second song playing [from] there, or paused. [cut], the TV goes on by itself and hears nothing. */
-    private class Rig(private val test: TestScope, play: Boolean = true, from: Long = 40_000) {
+    /** On the TV, the second song of [count] playing [from] there, or paused. [cut], the TV goes on by itself and hears nothing. */
+    private class Rig(private val test: TestScope, play: Boolean = true, from: Long = 40_000, count: Int = 6) {
         private val scope = CoroutineScope(test.backgroundScope.coroutineContext + UnconfinedTestDispatcher(test.testScheduler))
         val phone = FakeSlot(0, { test.currentTime }, { 200_000 })
         val tv = GoogleTvCallsTest.FakeCast { ms, run ->
@@ -47,7 +50,7 @@ class TvBreakTest {
         }
         val songs = MutableStateFlow<TvSongs?>(FakeTvSongs())
         val live = MutableStateFlow(false)
-        private val queue = (1L..6L).map { Projected(it, song("Songs/Paper Lantern $it.mp3")) }
+        private val queue = (1L..count).map { Projected(it, song("Songs/Paper Lantern $it.mp3")) }
         private var place = 0 to 0L
         private var heard = 0
         var cut = false
@@ -71,6 +74,9 @@ class TvBreakTest {
                 override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
                     started += uid to natural
                 }
+
+                // As the player's service does.
+                override fun onEnded() = parkAtEnd(engine, following = false)
             })
             engine.setPlayWhenReady(play)
             scope.launch {
@@ -140,6 +146,7 @@ class TvBreakTest {
             run(100)
             if (first == "the end") wifiOff() else ended()
             assertEquals(TvState.Lost("Den"), state)
+            before = tv.sent.size
             run(1)
         }
 
@@ -157,6 +164,10 @@ class TvBreakTest {
             val url = tv.sent.takeLastWhile { !LOAD.matches(it) }.first { it.startsWith("append") }.substringAfter("append ")
             tv.status = CastStatus(state, idle, url, positionMs = positionMs)
         }
+
+        /** The loads the TV got since the connection broke last. */
+        val loads get() = tv.sent.drop(before).count(LOAD::matches)
+        private var before = 0
 
         /** The place of the last load the TV got. */
         val loadedAt get() = tv.sent.mapNotNull(LOAD::matchEntire).last().groupValues[2].toLong()
@@ -283,6 +294,8 @@ class TvBreakTest {
         rig.run(1_000)
         assertFalse("the library tries by itself still", rig.tv.searching)
         rig.ended()
+        assertFalse("from inside the library's own call", rig.tv.searching)
+        rig.run(1)
         assertEquals(TvState.Lost("Den") to true, rig.state to rig.tv.searching)
         rig.back()
         assertEquals(TvState.On("Den"), rig.state)
@@ -321,6 +334,122 @@ class TvBreakTest {
             assertEquals(how, 2L, rig.song)
             assertTrue("$how: ${rig.loadedAt}, it broke at $place", rig.engine.isPlaying && rig.loadedAt in place - 300..place + 300)
             assertEquals("$how: the songs after it", 4, rig.tv.sent.takeLastWhile { !LOAD.matches(it) }.count { it.startsWith("append") })
+        }
+    }
+
+    @Test
+    fun `a song that must have ended while the phone was gone is not played over`() = runTest {
+        // The next one failed there, for want of the phone, or nothing is there any more.
+        for (how in listOf("failed", "nothing there")) {
+            val rig = Rig(this, from = 180_000)
+            rig.lost()
+            if (how == "failed") rig.next(0, IDLE, MediaStatus.IDLE_REASON_ERROR) else rig.tv.status = null
+            rig.run(20_000)
+            rig.wifiOn()
+            rig.back()
+            assertEquals(how, listOf(3L to true), rig.started)
+            assertEquals(how, 0L to 1, rig.loadedAt to rig.loads)
+            assertTrue(how, rig.state == TvState.On("Den") && rig.engine.isPlaying)
+        }
+
+        val last = Rig(this, from = 180_000, count = 2)
+        last.lost()
+        last.tv.status = null
+        last.run(20_000)
+        last.wifiOn()
+        last.back()
+        last.run(5_000)
+        assertEquals("the queue is over: it waits at its first song", listOf(1L to false), last.started)
+        assertFalse("aloud by itself", last.engine.playWhenReady || last.tv.status?.state == PLAYING || last.phone.isPlaying)
+        assertEquals(0L, last.engine.positionMs)
+    }
+
+    @Test
+    fun `a place sought during the break is where the music goes on, however long that was`() = runTest {
+        val rig = Rig(this)
+        rig.ended()
+        rig.engine.seek(1, 190_000)
+        rig.run(100)
+        rig.wifiOff()
+        rig.tv.status = null
+        rig.run(20_000)
+        rig.wifiOn()
+        rig.back()
+        assertEquals("2 at 190000", "${rig.song} at ${rig.loadedAt}")
+        assertEquals(emptyList<Pair<Long, Boolean>>(), rig.started)
+    }
+
+    @Test
+    fun `another song or queue chosen during the break is what plays there, once, wherever the TV is by then`() = runTest {
+        val tide = (11L..13L).map { Projected(it, song("Songs/Tide Bell $it.mp3")) }
+        val choices = listOf<Triple<String, PlaybackEngine.() -> Unit, String>>(
+            Triple("Next", { seek(2, 0) }, "3 at 0"),
+            Triple("a jump", { jump(4, 10_000) }, "5 at 10000"),
+            Triple("a new queue", { load(tide, 1, 0) }, "12 at 0"),
+            Triple("the song playing taken out", { apply(Edit.Remove(1)) }, "3 at 0"),
+        )
+        for ((what, choose, chosen) in choices) {
+            val rig = Rig(this)
+            rig.lost()
+            rig.run(5_000)
+            rig.next(5_000)
+            rig.engine.choose()
+            assertFalse(what, rig.phone.isPlaying)
+            rig.run(5_000)
+            rig.wifiOn()
+            rig.back()
+            rig.run(5_000)
+            assertEquals(what, chosen, "${rig.tv.loaded.last().first().uid} at ${rig.loadedAt}")
+            assertEquals("$what: loads", 1, rig.loads)
+            assertEquals("$what: plays", listOf(rig.song to false), rig.started)
+            assertTrue(what, rig.state == TvState.On("Den") && rig.engine.isPlaying)
+        }
+    }
+
+    @Test
+    fun `a song added or taken out after the one playing during the break changes only what comes next`() = runTest {
+        val bell = Projected(20, song("Songs/Tide Bell.mp3"))
+        for ((what, edit, next) in listOf(Triple("added", Edit.Insert(2, listOf(bell)), 20L), Triple("taken out", Edit.Remove(2), 4L))) {
+            val rig = Rig(this)
+            rig.run(10_000)
+            val place = rig.there
+            rig.lost()
+            rig.engine.apply(edit)
+            rig.run(5_000)
+            rig.wifiOn()
+            rig.back()
+            assertEquals(what, 2L, rig.song)
+            assertTrue("$what: ${rig.loadedAt}, it broke at $place", rig.loads == 1 && rig.loadedAt in place + 5_000..place + 7_000)
+            assertEquals(what, emptyList<Pair<Long, Boolean>>(), rig.started)
+            rig.next(100)
+            rig.run(6_000)
+            assertEquals("$what: what comes next", listOf(next to false), rig.started)
+        }
+    }
+
+    @Test
+    fun `the TV's answer before the phone's server is there, or a server that is another one again, makes one load at the TV's place`() = runTest {
+        for (how in listOf("no server yet", "another server")) {
+            val rig = Rig(this)
+            rig.run(10_000)
+            val place = rig.there
+            rig.lost()
+            rig.run(20_000)
+            if (how == "another server") rig.wifiOn() else rig.tv.told.onNear(true)
+            rig.tv.found()
+            rig.tv.told.onStarted("Den", HOME)
+            rig.run(500)
+            rig.songs.value = null
+            rig.cut = false
+            rig.run(1_000)
+            assertEquals("$how: with nothing to load it from", 0, rig.loads)
+            rig.songs.value = FakeTvSongs(readMs = 2_000)
+            rig.run(3_000)
+            assertEquals(how, 2L to 1, rig.song to rig.loads)
+            assertTrue("$how: ${rig.loadedAt}, it broke at $place", rig.engine.isPlaying && rig.loadedAt in place + 20_000..place + 22_000)
+            rig.run(10_000)
+            assertEquals("$how: the songs after it", 4, rig.tv.sent.takeLastWhile { !LOAD.matches(it) }.count { it.startsWith("append") })
+            assertEquals(how, emptyList<Pair<Long, Boolean>>(), rig.started)
         }
     }
 
@@ -388,6 +517,46 @@ class TvBreakTest {
         same.run(1_000)
         assertEquals(TvState.On("Den"), same.state)
         assertTrue(same.engine.isPlaying)
+
+        // The Wi-Fi was there all along, and the new connection takes its time.
+        val slow = Rig(this)
+        slow.ended(status = 2154)
+        slow.run(500)
+        slow.tv.told.onStarting("Den", same = true)
+        slow.run(3_000)
+        assertEquals("given up as it was coming", TvState.Lost("Den"), slow.state)
+        slow.cut = false
+        slow.tv.told.onStarted("Den", HOME)
+        slow.run(1_000)
+        assertTrue(slow.state == TvState.On("Den") && slow.engine.isPlaying)
+    }
+
+    @Test
+    fun `the TV picked again right after it was given up as it came back is a new pick`() = runTest {
+        val rig = Rig(this)
+        rig.lost()
+        rig.wifiOn()
+        rig.tv.found()
+        rig.casting.leave()
+        rig.tv.status = null
+        rig.tv.told.onStarting("Den", same = true)
+        assertEquals(TvState.Connecting("Den"), rig.state)
+        rig.cut = false
+        rig.tv.told.onStarted("Den", HOME)
+        rig.run(3_000)
+        assertEquals(TvState.On("Den"), rig.state)
+        assertFalse(rig.engine.playWhenReady)
+    }
+
+    @Test
+    fun `Google's list closed during a break is no Stop for the next one`() = runTest {
+        val rig = Rig(this)
+        rig.lost()
+        rig.wifiOn()
+        rig.tv.told.onClosed()
+        rig.back()
+        assertEquals(TvState.On("Den"), rig.state)
+        rig.lost()
     }
 
     @Test
@@ -456,6 +625,24 @@ class TvBreakTest {
         rig.back()
         assertEquals(TvState.On("Den"), rig.state)
         assertTrue("${rig.loadedAt}, it broke at $place", rig.engine.isPlaying && rig.loadedAt in place + 50_000..place + 52_000)
+    }
+
+    @Test
+    fun `a break before the TV has answered after the first counts the time since that one`() = runTest {
+        val rig = Rig(this, from = 180_000)
+        rig.lost()
+        rig.run(20_000)
+        rig.next(2_000)
+        rig.wifiOn()
+        rig.tv.found()
+        rig.tv.told.onStarted("Den", HOME)
+        rig.run(200)
+        rig.lost()
+        rig.run(1_000)
+        rig.wifiOn()
+        rig.back()
+        assertEquals("it ended by itself meanwhile", listOf(3L to true), rig.started)
+        assertTrue("${rig.loadedAt}", rig.engine.isPlaying && rig.loadedAt in 3_000L..5_000L)
     }
 
     @Test

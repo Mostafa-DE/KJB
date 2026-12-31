@@ -315,6 +315,18 @@ class GoogleTvCallsTest {
     }
 
     @Test
+    fun `a connection the library takes up again itself after it had ended it is back, and its next end is told`() {
+        connected("a")
+        tv.told.onEnded(2156, CastReasonCodes.CASTING_STOPPED)
+        tv.told.onNear(true)
+        assertEquals(true, tv.searching)
+        tv.told.onBack("Den", ADDRESS)
+        assertEquals("connected Den $ADDRESS true" to false, told.connection.lastOrNull() to tv.searching)
+        tv.told.onEnded(2156, CastReasonCodes.CASTING_STOPPED)
+        assertEquals("broken", told.connection.lastOrNull())
+    }
+
+    @Test
     fun `clear takes all from the TV, and leaves the connection`() {
         connected("a", "b")
         val clear = port.clear()
@@ -498,19 +510,26 @@ class GoogleTvCallsTest {
 
     @Test
     fun `an end the library calls stopped is the person's with Google's card open or closed up to 5 s before, and only then`() {
-        fun ended(stop: () -> Unit): String? {
+        tv.told.onNear(true)
+        fun ended(music: Boolean = true, stop: () -> Unit = {}): String? {
+            tv.status = null
             connect()
+            if (music) load("a")
             stop()
             tv.told.onEnded(2156, CastReasonCodes.CASTING_STOPPED)
             tv.choosing = false
             now += 60_000
+            tv.runLate()
             return told.connection.lastOrNull()
         }
         fun closed(ms: Long) = ended {
             tv.told.onClosed()
             now += ms
         }
-        assertEquals("nobody stopped it", "ended false", ended {})
+        assertEquals("nobody stopped it", "ended false", ended())
+        assertEquals("a break before it is over", "broken", told.connection.dropLast(1).last())
+        assertEquals("with nothing of KJB's there", "ended false", ended(music = false))
+        assertEquals("nothing to wait for", "connected Den $ADDRESS false", told.connection.dropLast(1).last())
         assertEquals("the card is open", "ended true", ended { tv.choosing = true })
         assertEquals("ended true", closed(0))
         assertEquals("ended true", closed(5_000))
@@ -519,10 +538,15 @@ class GoogleTvCallsTest {
 
     @Test
     fun `the list a TV was picked in has no Stop, so an end soon after it closed is not the person's`() {
+        tv.told.onNear(true)
         tv.told.onStarting("Den")
         tv.told.onClosed()
         tv.told.onStarted("Den", ADDRESS)
+        tv.answer()
+        load("a")
         tv.told.onEnded(2156, CastReasonCodes.CASTING_STOPPED)
+        assertEquals("broken", told.connection.lastOrNull())
+        tv.runLate()
         assertEquals("ended false", told.connection.lastOrNull())
     }
 
@@ -612,10 +636,13 @@ class GoogleTvCallsTest {
         tv.told.onEnded(0, 0)
 
         tv.status = null
+        tv.told.onNear(true)
         connect()
         port.load(listOf(song(1, "a")), 0, true)
         tv.told.onBroken(2016)
         tv.told.onEnded(7, CastReasonCodes.NETWORK_ERROR)
+        tv.runLate()
+        assertEquals("ended false", told.connection.lastOrNull())
         tv.told.onStarting("Den")
         tv.told.onStarted("Den", ADDRESS)
         port.leave(stop = true)
@@ -648,9 +675,12 @@ class GoogleTvCallsTest {
 
     @Test
     fun `nothing of one connection answers in the next`() {
+        tv.told.onNear(true)
         connected("a")
         port.seek(1, 1_000)
         tv.told.onEnded(7, CastReasonCodes.NETWORK_ERROR)
+        tv.runLate()
+        assertEquals("ended false", told.connection.lastOrNull())
         tv.told.onStarting("Den")
         tv.told.onStarted("Den", ADDRESS)
         val before = told.reports.size

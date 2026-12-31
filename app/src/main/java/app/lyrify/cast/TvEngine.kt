@@ -377,7 +377,8 @@ class TvEngine(
         lost = true
         behind = true
         lostAt = clock()
-        if (left.isEmpty()) brokeAt = if (isPlaying) clock() else null
+        // Broken again before the TV has said a word: the time since the first break counts.
+        if (left.isEmpty() && awayMs == 0L) brokeAt = if (isPlaying) clock() else null
         stopWaiting()
         val sure = given.takeWhile { it.call <= answered }.size
         if (sure < given.size || removals.any { it > answered }) anew = true
@@ -491,10 +492,10 @@ class TvEngine(
         gaveBack()
         if (followCall != 0L) {
             if (report.answered < followCall) return
-            // Without the phone it couldn't go on: no fault of the song.
-            if (report.doing == TvDoing.IDLE && (report.idle == null || report.idle == TvIdle.FAILED)) return turn { give() }
+            // Without the phone it couldn't go on: no fault of the song, and none that has ended meanwhile is played over.
+            if (gaveUp(report) && (seekOwed || awayMs == 0L || !endedItself())) return turn { give() }
         }
-        if (loadRefused) {
+        if (loadRefused && followCall == 0L) {
             loadRefused = false
             // Idle, though on the same song: the round of Repeat one before this one.
             if (report.doing == TvDoing.IDLE || report.uid != given.first().item.uid) return turn { stick(TvTrouble.NO_ANSWER) }
@@ -525,6 +526,7 @@ class TvEngine(
         if (report.answered >= failedCall && (report.doing == TvDoing.PLAYING || report.doing == TvDoing.PAUSED)) failedAhead = true
         turn {
             when {
+                followCall != 0L && gaveUp(report) -> if (at == 0) finished() else give()
                 report.doing != TvDoing.IDLE && followCall != 0L -> {
                     if (!seekOwed && report.answered >= seekCall) report.positionMs?.let { baseMs = it }
                     if (!playOwed && report.answered >= playCall) playWhenReady = report.willPlay
@@ -559,6 +561,9 @@ class TvEngine(
             }
         }
     }
+
+    /** The TV stands idle with a song it couldn't get, or with none and no word why. */
+    private fun gaveUp(report: TvReport): Boolean = report.doing == TvDoing.IDLE && (report.idle == null || report.idle == TvIdle.FAILED)
 
     /** Whether the song playing ended by itself, not by a remote: it was near its length, or came near it while the connection was broken. */
     private fun endedItself(): Boolean = (lengthMs ?: queue.getOrNull(index)?.song?.durationMs)?.let { positionMs + awayMs >= it - END_NEAR_MS } == true

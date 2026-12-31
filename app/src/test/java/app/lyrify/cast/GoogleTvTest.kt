@@ -17,12 +17,17 @@ import app.lyrify.R
 import app.lyrify.ui.AndroidUiGraph
 import app.lyrify.ui.ToastState
 import app.lyrify.SHARED_SOURCE_ROOTS
+import com.google.android.gms.cast.Cast
+import com.google.android.gms.cast.CastDevice
 import com.google.android.gms.cast.CastMediaControlIntent
+import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.OptionsProvider
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.tasks.TaskCompletionSource
@@ -34,6 +39,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -61,6 +67,10 @@ import java.util.concurrent.TimeUnit
 class GoogleTvTest {
     private val app = RuntimeEnvironment.getApplication()
     private val packages = app.packageManager
+
+    /** The process's one router stands on Android's, which Robolectric makes anew for each test. */
+    @After
+    fun close() = MediaRouter.resetGlobalRouter()
 
     @Test
     fun `the manifest names KJB's options, with Google's own player on the TV and no session or notification of Google's`() {
@@ -169,28 +179,99 @@ class GoogleTvTest {
         assertEquals("the one search of KJB's own, for a TV that was missed", listOf("CALLBACK_FLAG_PERFORM_ACTIVE_SCAN"), flags)
     }
 
+    /** The TVs the phone sees at home. */
+    private class Home(context: Context) : MediaRouteProvider(context) {
+        var asked: MediaRouteDiscoveryRequest? = null
+        var picks = 0
+
+        override fun onDiscoveryRequestChanged(request: MediaRouteDiscoveryRequest?) {
+            asked = request
+        }
+
+        override fun onCreateRouteController(routeId: String): RouteController {
+            picks++
+            return object : RouteController() {}
+        }
+
+        fun has(vararg tvs: String) {
+            val fits = IntentFilter().apply { addCategory(CastMediaControlIntent.categoryForCast(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)) }
+            descriptor = MediaRouteProviderDescriptor.Builder().addRoutes(tvs.map { MediaRouteDescriptor.Builder(it, it).addControlFilter(fits).build() }).build()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    /** A connection of the library's, by its public side alone: it knows no TV and does nothing. */
+    @Implements(CastSession::class)
+    class NoSession {
+        @Implementation
+        fun getCastDevice(): CastDevice? = null
+
+        @Implementation
+        fun getRemoteMediaClient(): RemoteMediaClient? = null
+
+        @Implementation
+        fun addCastListener(listener: Cast.Listener) = Unit
+
+        @Implementation
+        fun removeCastListener(listener: Cast.Listener) = Unit
+
+        @Implementation
+        fun getVolume(): Double = 0.0
+
+        @Implementation
+        fun isMute(): Boolean = false
+    }
+
+    /** The session the library makes for the TV picked, from its start to its end. */
+    private fun GoogleCast.session(on: () -> Unit = {}) {
+        val session = Shadow.newInstanceOf(CastSession::class.java)
+        sessions.onSessionStarting(session)
+        sessions.onSessionStarted(session, "")
+        on()
+        sessions.onSessionEnded(session, CastStatusCodes.NETWORK_ERROR)
+    }
+
     @Test
+    @Config(shadows = [NoSession::class], instrumentedPackages = ["com.google.android.gms.cast.framework"])
+    fun `the TV connected last is known again as it is picked, and one that got no connection is let go of`() {
+        val router = MediaRouter.getInstance(app)
+        val home = Home(app)
+        val told = mutableListOf<String>()
+        val google = GoogleCast(app) {}
+        fun pick(tv: String) = router.routes.single { it.name == tv }.select()
+        fun same() = told.last { it.startsWith("onStarting") }
+        try {
+            router.addProvider(home)
+            home.has("Den", "Hall")
+            google.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CastTold::class.java)) { _, call, with -> told += call.name + with.orEmpty().drop(1).joinToString(prefix = " ") } as CastTold)
+            pick("Hall")
+            google.session()
+            pick("Den")
+            google.session()
+            assertEquals("another TV", "onStarting false", same())
+            google.session()
+            assertEquals("the same TV", "onStarting true", same())
+
+            router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+            google.search(true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Den", router.selectedRoute.name)
+            told.clear()
+            google.leave(stop = false)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("a tap on it would do nothing", true, router.selectedRoute.isDefault)
+            assertEquals("its end", 1, told.count { it.startsWith("onEnded") })
+        } finally {
+            google.search(false)
+            router.removeProvider(home)
+        }
+    }
+
+    @Test
+    @Config(shadows = [NoSession::class], instrumentedPackages = ["com.google.android.gms.cast.framework"])
     fun `the TV connected last is searched for actively, found among others and picked, and the search is over then`() {
         val router = MediaRouter.getInstance(app)
-        val home = object : MediaRouteProvider(app) {
-            var asked: MediaRouteDiscoveryRequest? = null
-            var picks = 0
-
-            override fun onDiscoveryRequestChanged(request: MediaRouteDiscoveryRequest?) {
-                asked = request
-            }
-
-            override fun onCreateRouteController(routeId: String): RouteController {
-                picks++
-                return object : RouteController() {}
-            }
-
-            fun has(vararg tvs: String) {
-                val fits = IntentFilter().apply { addCategory(CastMediaControlIntent.categoryForCast(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)) }
-                descriptor = MediaRouteProviderDescriptor.Builder().addRoutes(tvs.map { MediaRouteDescriptor.Builder(it, it).addControlFilter(fits).build() }).build()
-                shadowOf(Looper.getMainLooper()).idle()
-            }
-        }
+        val home = Home(app)
         val told = mutableListOf<String>()
         val google = GoogleCast(app) {}
         fun picked() = router.selectedRoute.name.takeUnless { router.selectedRoute.isDefault }
@@ -198,7 +279,10 @@ class GoogleTvTest {
         try {
             router.addProvider(home)
             home.has("Den", "Hall")
-            google.route = router.routes.single { it.name == "Den" }.id
+            router.routes.single { it.name == "Den" }.select()
+            google.session()
+            router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+            home.picks = 0
             home.has()
             google.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CastTold::class.java)) { _, call, _ -> told += call.name } as CastTold)
             shadowOf(Looper.getMainLooper()).idle()

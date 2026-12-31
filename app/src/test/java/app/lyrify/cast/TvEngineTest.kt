@@ -671,6 +671,8 @@ class TvEngineTest {
         left.told()
         left.tv.say(TvReport(left.tv.answered, TvDoing.IDLE, 20, null, idle = TvIdle.FINISHED))
         assertEquals(listOf("start 20"), left.told())
+        left.run(1_000)
+        assertEquals("load [20] 0 true", left.asked().last { it.startsWith("load") })
 
         val failed = back(cantPlay = setOf(20)) {
             engine.applyAll(listOf(Edit.Remove(1, 1), Edit.Insert(1, listOf(chime))))
