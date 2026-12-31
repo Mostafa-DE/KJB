@@ -1,0 +1,628 @@
+package app.lyrify.cast
+
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import app.lyrify.audio.nextIndexFor
+import app.lyrify.player.Edit
+import app.lyrify.player.EngineListener
+import app.lyrify.player.PlaybackEngine
+import app.lyrify.player.Projected
+import app.lyrify.player.Repeat
+import app.lyrify.player.edited
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/** Songs handed to the TV after the one playing, so it goes on while the phone sleeps. */
+private const val AHEAD: Int = 5
+
+/** How often the TV is asked how it stands while it plays or loads. */
+private const val LOOK_MS: Long = 5_000
+
+/** A song that hasn't begun on the TV after this doesn't play there. */
+private const val START_MS: Long = 20_000
+
+/** A TV that has said nothing for this long is gone. */
+const val LOST_MS: Long = 60_000
+
+/** A song left this close to its length played to its end: the place is only as fresh as the TV's last word. */
+private const val END_NEAR_MS: Long = LOOK_MS + 3_000
+
+/** A place this far from where it should be was moved to on the TV. */
+private const val MOVED_MS: Long = 4_000
+
+/** The songs of the queue made ready for the TV. */
+interface TvSongs {
+    /**
+     * [item] at addresses of its own from now on; null when the phone has no file of it to give (gone, or still arriving).
+     * Called on the main thread, works off it. Cancelled, it leaves no address behind.
+     */
+    suspend fun ready(item: Projected): TvSong?
+
+    /** Takes back [song]'s addresses, the cover's too. */
+    fun forget(song: TvSong)
+}
+
+/**
+ * The player on a TV: the whole queue as KJB has it, the song playing and [AHEAD] more of it handed to the TV through
+ * [port], and what the TV says of them told as a player's own events. Another song is always a new load. The place runs on
+ * by the phone's [clock] between the TV's words. A song that can't go on there stands paused with its [stuck]; nothing is
+ * skipped, and no [error] is told, which would. [phoneOnly] songs are never handed over. Whoever listens to the port
+ * passes on what is said of the songs; [gone] is told when nothing of KJB's plays there any more. Main thread.
+ */
+@OptIn(UnstableApi::class)
+class TvEngine(
+    private val port: TvPort,
+    private val itemOf: (Projected) -> MediaItem,
+    private val phoneOnly: (Projected) -> Boolean,
+    private val scope: CoroutineScope,
+    private val clock: () -> Long,
+    private val log: (String) -> Unit,
+    private val gone: (TvLeft) -> Unit,
+) : PlaybackEngine {
+    private enum class Phase { IDLE, LOADING, PLAYING, PAUSED, ENDED, STUCK, LOST }
+
+    /** A song the TV has, by the call that handed it over. */
+    private class Given(val item: Projected, val song: TvSong, val call: Long)
+
+    private val listeners = mutableListOf<EngineListener>()
+    private val news = ArrayDeque<(EngineListener) -> Unit>()
+    private var telling = false
+    private var toldPlaying = false
+
+    /** The connection to the TV is broken: nothing is asked of it. */
+    private var lost = false
+
+    private var queue: List<Projected> = emptyList()
+    private var repeat = Repeat.OFF
+    private var phase = Phase.IDLE
+
+    /** Where the songs are made ready; null while the phone has no address the TV could read them at. */
+    private var songs: TvSongs? = null
+
+    /** What the TV has: the song playing first, then those after it. Empty while it has none of this queue. */
+    private var given: List<Given> = emptyList()
+
+    /** Songs the TV is done with, taken back at its next word: it may still be reading them. */
+    private var past: List<TvSong> = emptyList()
+
+    /** Songs the TV couldn't take before their turn: none is handed over past one, and at its turn it is tried again. */
+    private var bad: Set<Long> = emptySet()
+
+    /** The last load, and the last call that said whether to play: what the TV said before them says nothing of either. */
+    private var loadCall = Long.MAX_VALUE
+    private var playCall = 0L
+    private var seekCall = 0L
+
+    /** Asked since the load and before the TV answered it, or while the connection was broken: made once it takes calls. */
+    private var playOwed = false
+    private var seekOwed = false
+
+    /** The newest call the TV has answered. */
+    private var answered = 0L
+
+    /** Whether the TV asked the phone for a song since the last load. */
+    private var fetched = false
+    private var heardAt = 0L
+    private var baseMs = 0L
+    private var since = 0L
+    private var lengthMs: Long? = null
+    private var loading: Job? = null
+    private var filling: Job? = null
+    private var starting: Job? = null
+    private var looking: Job? = null
+
+    private val _stuck = MutableStateFlow<TvStuck?>(null)
+
+    /** How often the song playing got stuck since it was picked or last played. */
+    private var tries = 0
+
+    /** The song playing that can't go on, and why. */
+    val stuck: StateFlow<TvStuck?> = _stuck.asStateFlow()
+
+    override var items: List<MediaItem> = emptyList()
+        private set
+    override var loaded: List<Long> = emptyList()
+        private set
+    override var index: Int = -1
+        private set
+    override var playWhenReady: Boolean = false
+        private set
+    override val positionMs: Long
+        get() = if (isPlaying) (baseMs + clock() - since).coerceAtMost(maxOf(baseMs, lengthMs ?: Long.MAX_VALUE)) else baseMs
+    override val playbackState: Int
+        get() = when (phase) {
+            Phase.IDLE -> Player.STATE_IDLE
+            Phase.LOADING, Phase.LOST -> Player.STATE_BUFFERING
+            Phase.PLAYING, Phase.PAUSED, Phase.STUCK -> Player.STATE_READY
+            Phase.ENDED -> Player.STATE_ENDED
+        }
+    override val isPlaying: Boolean get() = phase == Phase.PLAYING && playWhenReady
+    override val isLoading: Boolean get() = phase == Phase.LOADING
+    override val suppression: Int get() = Player.PLAYBACK_SUPPRESSION_REASON_NONE
+    override val error: PlaybackException? get() = null
+    override val audioSessionId: Int get() = C.AUDIO_SESSION_ID_UNSET
+    override val bufferedMs: Long get() = positionMs
+    override val durationMs: Long get() = lengthMs ?: C.TIME_UNSET
+
+    // The TV plays each song as it is; the sleep timer's fade must not turn the TV itself down.
+    override val playbackParameters: PlaybackParameters get() = PlaybackParameters.DEFAULT
+    override var volume: Float = 1f
+
+    override fun setPlaybackParameters(parameters: PlaybackParameters) = Unit
+
+    override fun setOffload(allowed: Boolean) = Unit
+
+    override fun setGapless(on: Boolean) = Unit
+
+    override fun addListener(listener: EngineListener) {
+        listeners += listener
+    }
+
+    override fun carries(at: Int, item: Projected): Boolean = items[at] == itemOf(item)
+
+    override fun load(items: List<Projected>, index: Int, positionMs: Long) = turn {
+        val had = loaded.isNotEmpty()
+        hold(items, items.map(itemOf))
+        bad = emptySet()
+        if (items.isEmpty() || index < 0) {
+            this.index = -1
+            quiet()
+            stand(Phase.IDLE, 0)
+            playWhenReady = false
+            if (had) tell { it.onEnded() }
+        } else {
+            start(index, positionMs)
+        }
+    }
+
+    override fun apply(edit: Edit) = applyAll(listOf(edit))
+
+    override fun applyAll(edits: List<Edit>) = turn {
+        val playing = queue.getOrNull(index)
+        val rest = queue.drop(index + 1).map { it.uid }
+        hold(queue.edited(edits) { it }, items.edited(edits, itemOf))
+        val again = edits.flatMapTo(HashSet()) { edit ->
+            when (edit) {
+                is Edit.Replace -> listOf(edit.item.uid)
+                is Edit.Refresh -> edit.items.map { it.uid }
+                is Edit.Remove, is Edit.Insert, is Edit.Move -> emptyList()
+            }
+        }
+        bad = bad - again
+        index = loaded.indexOf(playing?.uid)
+        when {
+            playing == null -> Unit
+            // As a player goes on when its song is taken from under it; the bridge moves off it first.
+            index < 0 -> rest.firstOrNull { it in loaded }?.let { start(loaded.indexOf(it), 0) } ?: ended(0)
+            queue[index].song.path != playing.song.path && phase != Phase.IDLE -> {
+                rest()
+                give()
+            }
+            else -> fill(again)
+        }
+    }
+
+    override fun seek(index: Int, positionMs: Long) = turn {
+        if (index !in queue.indices) return@turn
+        if (index != this.index) return@turn start(index, positionMs)
+        val from = this.positionMs
+        baseMs = positionMs
+        since = clock()
+        tell { it.onSeeked(from, positionMs) }
+        when {
+            phase == Phase.IDLE || phase == Phase.STUCK || loading?.isActive == true -> Unit
+            given.isEmpty() -> give()
+            else -> {
+                seekOwed = true
+                pay()
+            }
+        }
+    }
+
+    override fun setPlayWhenReady(play: Boolean) = turn {
+        if (play == playWhenReady) return@turn
+        rest()
+        playWhenReady = play
+        when {
+            phase == Phase.IDLE || phase == Phase.ENDED || loading?.isActive == true -> Unit
+            given.isEmpty() -> if (play && index >= 0) give()
+            else -> {
+                playOwed = true
+                pay()
+            }
+        }
+    }
+
+    override fun pauseAtQueueEnd() = setPlayWhenReady(false)
+
+    override fun prepare() = turn { if (phase == Phase.IDLE && index >= 0) give() }
+
+    override fun stop() = turn {
+        if (phase == Phase.IDLE) return@turn
+        rest()
+        quiet()
+        stand(Phase.IDLE, baseMs)
+    }
+
+    override fun release() {
+        quiet()
+        listeners.clear()
+        gaveBack()
+    }
+
+    override fun setRepeat(repeat: Repeat) = turn {
+        this.repeat = repeat
+        fill()
+    }
+
+    // What the TV and its connection say
+
+    /** Songs are made ready by [songs] from now on, none while null: the addresses before are gone, so the song playing is handed over anew at its place. */
+    fun serve(songs: TvSongs?) = turn {
+        this.songs = songs
+        given = emptyList()
+        past = emptyList()
+        if (phase == Phase.LOADING || phase == Phase.PLAYING || phase == Phase.PAUSED) {
+            rest()
+            give()
+        }
+    }
+
+    /** The connection broke: the place stands where the TV was last heard of, as nobody knows how long it goes on. */
+    fun broken() = turn {
+        lost = true
+        stopWaiting()
+        if (phase == Phase.LOADING || phase == Phase.PLAYING || phase == Phase.PAUSED) stand(Phase.LOST, baseMs)
+    }
+
+    /** The connection that broke is back: the TV says how it stands. */
+    fun back() = turn {
+        lost = false
+        if (phase != Phase.LOST) return@turn
+        if (given.isEmpty()) return@turn give()
+        stand(Phase.LOADING, baseMs)
+        await()
+        fill()
+        port.ask()
+    }
+
+    /** The TV asked the phone for a song. */
+    fun fetched() {
+        fetched = true
+    }
+
+    fun refused(call: Long, code: String?) = turn {
+        log("cast: the TV refused call $call, $code")
+        when {
+            lost || given.isEmpty() -> Unit
+            call == loadCall -> stick(TvTrouble.CANT_PLAY)
+            // A song to come that didn't get there: handed over again at the next change.
+            given.any { it.call == call } -> cutFrom(given.indexOfFirst { it.call == call })
+            // It stands as before: its next word says how.
+            call == playCall || call == seekCall -> {
+                if (call == playCall) playCall = 0 else seekCall = 0
+                port.ask()
+            }
+        }
+    }
+
+    fun failed(uid: Long?, code: String?) = turn {
+        log("cast: the TV failed a song, $code")
+        val at = given.indexOfFirst { it.item.uid == uid }
+        when {
+            at == 0 -> stick(refusal())
+            // It went on to that song before it said so.
+            at == 1 && endedItself() -> {
+                goOn(natural = true, 0)
+                stick(refusal())
+            }
+            at > 0 -> {
+                bad = bad + given[at].item.uid
+                port.remove(given.drop(at).map { it.item.uid })
+                cutFrom(at)
+            }
+        }
+    }
+
+    fun report(report: TvReport) {
+        if (lost || report.answered < loadCall) return
+        answered = report.answered
+        heardAt = clock()
+        gaveBack()
+        if (report.idle == TvIdle.TAKEN) {
+            // Whatever plays there now is somebody else's: not even a pause is asked any more.
+            turn {
+                rest()
+                cutFrom(0)
+                loadCall = Long.MAX_VALUE
+            }
+            return gone(TvLeft.TAKEN)
+        }
+        val known = given.filter { it.call <= report.answered }
+        val at = when {
+            report.idle == TvIdle.FINISHED -> known.lastIndex
+            report.uid == null -> 0
+            else -> given.indexOfFirst { it.item.uid == report.uid }
+        }
+        if (at < 0) return elsewhere(report)
+        // Songs that passed while the phone heard nothing: each is told of on its own.
+        for (hop in 1..at) turn { goOn(natural = hop > 1 || endedItself(), if (hop == at && report.doing != TvDoing.IDLE) report.positionMs else 0) }
+        turn {
+            when (report.idle.takeIf { report.doing == TvDoing.IDLE }) {
+                TvIdle.FINISHED -> finished()
+                // The song to come that it couldn't take, its turn come: tried once more, then it's the one that is stuck.
+                TvIdle.FAILED -> if (bad.isNotEmpty() && endedItself()) finished() else stick(refusal())
+                TvIdle.STOPPED -> {
+                    rest()
+                    cutFrom(0)
+                    quiet()
+                    playWhenReady = false
+                    stand(Phase.PAUSED, baseMs)
+                }
+                else -> if (report.doing != TvDoing.IDLE) stands(report)
+            }
+        }
+    }
+
+    /** Whether the song playing ended by itself, not by a remote: it was near its length. */
+    private fun endedItself(): Boolean = (lengthMs ?: queue.getOrNull(index)?.song?.durationMs)?.let { positionMs >= it - END_NEAR_MS } == true
+
+    /** On to the next song the TV has. */
+    private fun goOn(natural: Boolean, positionMs: Long) {
+        past = past + given.first().song
+        given = given.drop(1)
+        index = loaded.indexOf(given.first().item.uid)
+        tries = 0
+        lengthMs = null
+        fetched = true
+        baseMs = positionMs
+        since = clock()
+        val uid = loaded[index]
+        tell { it.onSongStarted(uid, lap = false, natural = natural) }
+        fill()
+    }
+
+    /** The TV is on a song KJB doesn't have there any more: one of the queue picked with a remote, or one taken out as it began. */
+    private fun elsewhere(report: TvReport) = turn {
+        val next = nextIndexFor(index, queue.size, repeat)
+        val at = loaded.indexOf(report.uid).takeIf { it >= 0 } ?: next ?: index
+        start(at, if (loaded[at] == report.uid) report.positionMs else 0, natural = at == next && endedItself())
+    }
+
+    private fun finished() {
+        // It stands idle: there is nothing to pause there.
+        cutFrom(0)
+        lengthMs?.let { baseMs = it }
+        val next = nextIndexFor(index, queue.size, repeat)
+        when {
+            next != null -> start(next, 0, natural = true)
+            repeat != Repeat.OFF -> start(index, 0, natural = true, lap = true)
+            else -> ended(baseMs)
+        }
+    }
+
+    private fun ended(positionMs: Long) {
+        quiet()
+        stand(Phase.ENDED, positionMs)
+        tell { it.onEnded() }
+    }
+
+    /** The song playing as the TV has it. */
+    private fun stands(report: TvReport) {
+        if (seekOwed || playOwed) {
+            pay()
+        } else {
+            val should = positionMs
+            val settled = phase == Phase.PLAYING || phase == Phase.PAUSED
+            if (report.answered >= seekCall) {
+                baseMs = report.positionMs
+                since = clock()
+                if (settled && abs(report.positionMs - should) > MOVED_MS) tell { it.onSeeked(should, report.positionMs) }
+            }
+            if (report.answered >= playCall && report.doing != TvDoing.LOADING) playWhenReady = report.doing == TvDoing.PLAYING
+        }
+        report.durationMs?.let { lengthMs = it }
+        val now = when (report.doing) {
+            TvDoing.PLAYING -> Phase.PLAYING
+            TvDoing.PAUSED -> Phase.PAUSED
+            else -> Phase.LOADING
+        }
+        if (now != phase) {
+            val at = if (now == Phase.PLAYING) baseMs else positionMs
+            stand(now, at)
+            if (now == Phase.PLAYING) tries = 0
+            if (now == Phase.LOADING) await() else starting?.cancel()
+        }
+    }
+
+    // What the TV is asked
+
+    private fun start(at: Int, positionMs: Long, natural: Boolean = false, lap: Boolean = false) {
+        index = at
+        tries = 0
+        lengthMs = null
+        baseMs = positionMs
+        val uid = loaded[at]
+        tell { it.onSongStarted(uid, lap, natural) }
+        give()
+    }
+
+    /** The song playing handed to the TV in place of all it had, at its place, playing or paused as asked. */
+    private fun give() {
+        stopWaiting()
+        val item = queue[index]
+        stand(Phase.LOADING, baseMs)
+        _stuck.value = null
+        bad = bad - item.uid
+        if (phoneOnly(item)) return stick(TvTrouble.PHONE_ONLY)
+        cutFrom(0)
+        loadCall = Long.MAX_VALUE
+        if (lost) return stand(Phase.LOST, baseMs)
+        await()
+        val songs = songs ?: return
+        loading = scope.launch {
+            // No file to give yet: it may still arrive, else the wait for the start ends it.
+            val song = songs.ready(item) ?: return@launch
+            fetched = false
+            playOwed = false
+            seekOwed = false
+            loadCall = port.load(listOf(song), baseMs, playWhenReady)
+            playCall = loadCall
+            seekCall = loadCall
+            given = listOf(Given(item, song, loadCall))
+            log("cast: load $loadCall, ${song.type}, ${sizeClass(item)}, at ${baseMs / 1000} s, ${if (playWhenReady) "playing" else "paused"}")
+            fill()
+        }
+    }
+
+    /** What was asked while the TV couldn't be: now that it can. */
+    private fun pay() {
+        if (lost || answered < loadCall) return
+        if (seekOwed) seekCall = port.seek(baseMs)
+        if (playOwed) playCall = port.setPlaying(playWhenReady)
+        seekOwed = false
+        playOwed = false
+    }
+
+    /** The songs after the one playing made to be on the TV what the queue has there, those [again] with new details handed over anew. */
+    private fun fill(again: Set<Long> = emptySet()) {
+        filling?.cancel()
+        val songs = songs
+        if (songs == null || given.isEmpty()) return
+        val wanted = ahead()
+        val kept = given.drop(1).zip(wanted).takeWhile { (has, want) -> has.item.uid == want.uid && has.item.song.path == want.song.path && want.uid !in again }.size
+        if (given.size > 1 + kept) {
+            port.remove(given.drop(1 + kept).map { it.item.uid })
+            cutFrom(1 + kept)
+        }
+        filling = scope.launch {
+            for (item in wanted.drop(kept)) {
+                val song = songs.ready(item) ?: break
+                given = given + Given(item, song, port.append(listOf(song)))
+            }
+        }
+    }
+
+    /** The songs that come after the one playing on their own, as far as they can be handed over; none twice. */
+    private fun ahead(): List<Projected> = generateSequence(nextIndexFor(index, queue.size, repeat)) { nextIndexFor(it, queue.size, repeat) }
+        .takeWhile { it != index }
+        .map { queue[it] }
+        .takeWhile { it.uid !in bad && !phoneOnly(it) }
+        .take(AHEAD)
+        .toList()
+
+    private fun cutFrom(at: Int) {
+        past = past + given.drop(at).map { it.song }
+        given = given.take(at)
+    }
+
+    /** The TV stops where it is, and what it had is taken back. */
+    private fun quiet() {
+        stopWaiting()
+        if (given.isNotEmpty() && !lost) port.setPlaying(false)
+        cutFrom(0)
+        loadCall = Long.MAX_VALUE
+        _stuck.value = null
+        gaveBack()
+    }
+
+    private fun stick(why: TvTrouble) {
+        log("cast: stuck, $why, at ${positionMs / 1000} s")
+        val at = positionMs
+        quiet()
+        playWhenReady = false
+        stand(Phase.STUCK, at)
+        _stuck.value = TvStuck(loaded[index], why, ++tries)
+    }
+
+    private fun refusal(): TvTrouble = if (fetched) TvTrouble.CANT_PLAY else TvTrouble.CANT_REACH
+
+    private fun gaveBack() {
+        songs?.let { past.forEach(it::forget) }
+        past = emptyList()
+    }
+
+    /** The bounded wait for the song's start, and the looks at the TV while it loads or plays. */
+    private fun await() {
+        starting?.cancel()
+        starting = scope.launch {
+            delay(START_MS)
+            turn { stick(if (answered < loadCall) TvTrouble.NO_ANSWER else refusal()) }
+        }
+        looking?.cancel()
+        heardAt = clock()
+        looking = scope.launch {
+            while (true) {
+                delay(LOOK_MS)
+                when {
+                    phase == Phase.PAUSED -> heardAt = clock()
+                    clock() - heardAt > LOST_MS -> return@launch gone(TvLeft.LOST)
+                    given.isNotEmpty() -> port.ask()
+                }
+            }
+        }
+    }
+
+    private fun stopWaiting() {
+        listOf(loading, filling, starting, looking).forEach { it?.cancel() }
+    }
+
+    // The player's own state
+
+    private fun hold(queue: List<Projected>, items: List<MediaItem>) {
+        this.queue = queue
+        this.items = items
+        loaded = queue.map { it.uid }
+    }
+
+    private fun stand(phase: Phase, positionMs: Long) {
+        this.phase = phase
+        baseMs = positionMs
+        since = clock()
+    }
+
+    /** The clock's place kept: what comes next stands or starts from there. */
+    private fun rest() {
+        baseMs = positionMs
+        since = clock()
+    }
+
+    private fun tell(call: (EngineListener) -> Unit) {
+        news += call
+    }
+
+    /** One change: made whole, then told; what a listener changes meanwhile is told after it. */
+    private fun turn(change: () -> Unit) {
+        change()
+        val playing = isPlaying
+        if (playing != toldPlaying) {
+            toldPlaying = playing
+            tell { it.onPlayingChanged(playing) }
+        }
+        tell { it.onChanged() }
+        if (telling) return
+        telling = true
+        try {
+            while (news.isNotEmpty()) news.removeFirst().let { call -> listeners.toList().forEach(call) }
+        } finally {
+            telling = false
+        }
+    }
+
+    private fun sizeClass(item: Projected): String = when (item.song.sizeBytes shr 20) {
+        in 0 until 10 -> "under 10 MB"
+        in 10 until 100 -> "under 100 MB"
+        else -> "100 MB or more"
+    }
+}

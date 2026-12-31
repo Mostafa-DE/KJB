@@ -58,6 +58,17 @@ sealed interface Edit {
     data class Refresh(val at: Int, val items: List<Projected>) : Edit
 }
 
+/** The songs a player holds after [edits], each song they bring in as [of] has it. */
+fun <T> List<T>.edited(edits: List<Edit>, of: (Projected) -> T): List<T> = edits.fold(this) { list, edit ->
+    when (edit) {
+        is Edit.Remove -> list.subList(0, edit.at) + list.subList(edit.at + edit.count, list.size)
+        is Edit.Insert -> list.subList(0, edit.at) + edit.items.map(of) + list.subList(edit.at, list.size)
+        is Edit.Move -> list.toMutableList().apply { add(edit.to, removeAt(edit.from)) }
+        is Edit.Replace -> list.toMutableList().apply { set(edit.at, of(edit.item)) }
+        is Edit.Refresh -> list.toMutableList().apply { edit.items.forEachIndexed { offset, item -> set(edit.at + offset, of(item)) } }
+    }
+}
+
 /**
  * At most this many edits reach the player for one change of the queue playing ([plan]). Each edit makes ExoPlayer build
  * its whole list again, on its playback thread too, and the lists that thread sends back wait on the main thread until
