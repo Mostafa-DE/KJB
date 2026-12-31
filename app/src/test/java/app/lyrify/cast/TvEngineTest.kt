@@ -765,7 +765,7 @@ class TvEngineTest {
             assertNull(word, rig.engine.stuck.value)
         }
         val on = listOf(back(Repeat.ALL), back(Repeat.ALL, positionMs = 60_000, remote = true), back(Repeat.ONE))
-        assertEquals("a round goes on", listOf("start 1 natural", "start 1", "start 2"), on.map { it.told().single() })
+        assertEquals("a round goes on", listOf(listOf("start 1 natural"), listOf("start 1"), listOf("start 2")), on.map { it.told() })
         assertEquals(listOf(1L, 1L, 2L), on.map { rig -> rig.tv.uid.takeIf { rig.engine.isPlaying && rig.tv.aloud } })
 
         val live = Rig(this, songs = 3)
@@ -783,6 +783,23 @@ class TvEngineTest {
             rig.run(1_000)
             assertTrue("its Play", rig.tv.aloud && rig.tv.uid == 2L && rig.engine.isPlaying)
             near(62_500, rig.tv.positionMs)
+        }
+
+        val next = back(positionMs = 60_000, remote = true)
+        next.engine.apply(Edit.Insert(2, listOf(Projected(20, song("Songs/Tide Bell.mp3")))))
+        next.engine.jump(2, 0)
+        val again = back(positionMs = 60_000, remote = true)
+        again.tv.cut = true
+        again.engine.broken()
+        again.run(5_000)
+        again.tv.cut = false
+        again.engine.connected(back = true)
+        for ((uid, rig) in listOf(20L to next, 2L to again)) {
+            rig.run(1_000)
+            assertEquals("waits", uid to TvDoing.PAUSED, rig.tv.uid to rig.tv.doing)
+            rig.engine.setPlayWhenReady(true)
+            rig.run(1_000)
+            assertEquals("its Play", uid, rig.tv.uid.takeIf { rig.tv.aloud && rig.engine.isPlaying })
         }
     }
 

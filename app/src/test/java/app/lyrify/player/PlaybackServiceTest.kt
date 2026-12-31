@@ -458,6 +458,33 @@ class PlaybackServiceTest {
     }
 
     @Test
+    fun `the last song picked with the TV's remote and taken out while the connection is broken leaves the song before it paused at its place`() {
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"), silence("Wind Chime"))
+        val tv = onTv(*songs, lengthOf = { 200_000 })
+        val uids = core.book.value.current!!.items.map { it.uid }
+        player.seekToNext()
+        waitFor("the second song") { tv.aloud && tv.uid == uids[1] && tv.has.size == 2 && player.isPlaying }
+        pass(5_000)
+        tv.cut = true
+        tv.events.onBroken()
+        val at = player.currentPosition
+        tv.remoteNext()
+        core.change { it.remove(it.current!!.id, uids[2])!!.book }
+        pass(5_000)
+        assertTrue("the TV is on it", tv.aloud && tv.uid == uids[2])
+        tv.cut = false
+        tv.events.onConnected("Rook's TV", InetAddress.getByAddress(byteArrayOf(10, 0, 0, 7)) as Inet4Address, back = true)
+        pass(2_000)
+        assertFalse("nobody asked for it", tv.aloud || player.playWhenReady)
+        assertEquals(emptyList<String>(), finished().map { it.second })
+        assertEquals(songs[1].path, core.book.value.current?.current?.song?.path)
+        assertEquals(1 to at, player.currentMediaItemIndex to player.currentPosition)
+        assertTrue("$at", at > 4_000)
+        player.play()
+        waitFor("its Play") { tv.aloud && tv.uid == uids[1] && player.isPlaying }
+    }
+
+    @Test
     fun `End of song on a TV stops the music before the next song, though the TV takes no pause while it changes songs`() {
         val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"))
         val tv = onTv(*songs)

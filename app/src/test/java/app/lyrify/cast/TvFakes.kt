@@ -121,8 +121,9 @@ class FakeTv(private val scope: CoroutineScope, private val clock: () -> Long, p
         say()
     }
 
-    /** Next on its remote. */
+    /** Next on its remote; nothing after the last song it has. */
     fun remoteNext() {
+        if (at + 1 >= has.size) return
         begin(at + 1, 0, play = true)
         changing = true
         say()
