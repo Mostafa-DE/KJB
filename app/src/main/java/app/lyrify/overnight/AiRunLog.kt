@@ -41,10 +41,12 @@ class AiRunLog(
     @Synchronized
     fun tail(lines: Int): List<String> = (read(older) + read(file)).takeLast(lines)
 
+    /** False when the phone kept a file. */
     @Synchronized
-    fun clear() {
+    fun clear(): Boolean {
         file.delete()
         older.delete()
+        return !file.exists() && !older.exists()
     }
 
     private fun read(file: File): List<String> = try {

@@ -2,7 +2,9 @@ package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,10 +23,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -38,6 +43,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -78,6 +84,7 @@ import app.lyrify.settings.PlayerUiSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.ThemeChoice
+import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -98,6 +105,7 @@ import org.robolectric.annotation.GraphicsMode
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import org.robolectric.shadows.ShadowSystemClock
 
 /** Playing on a TV as the player and the top bars show it, over a TV of the test's own. Made-up names only. */
 @RunWith(RobolectricTestRunner::class)
@@ -114,6 +122,9 @@ class TvScreensTest {
     }
 
     private val tv = FakeTv()
+
+    /** The TV of the player's service that runs now. */
+    private val service = MutableStateFlow<Tv?>(null)
     private val lantern = song("Music/Made up/Amber Lantern.mp3", title = "Amber Lantern", artist = "Kit Calloway")
     private val long = song("Music/Made up/Long.mp3", title = "The Longest Title in the Whole of This Made-up Library, Live", artist = "Kit Calloway")
     private val birch = song("Music/Made up/Birch Harbour.mp3", title = "Birch Harbour", artist = "Kit Calloway")
@@ -129,10 +140,10 @@ class TvScreensTest {
     /** Tells the last tap on the sign that nothing started. */
     private var failed: () -> Unit = {}
 
-    /** [first] in a queue of two, or the one [at] there. */
-    private fun playing(at: Int = 0, first: Song = lantern, kind: SourceKind = SourceKind.SONGS): PlayerUi? {
-        val book = QueueBook().play(listOf(first.ref, birch.ref), at, QueueSource(kind, "songs", ""), now = 1).book
-        return playerUi(book, Repeat.OFF, place = null, Transport(), Library.of(listOf(first, birch), Settings()), now = 0)
+    /** [first] and [second] in a queue, playing the one [at] there. */
+    private fun playing(at: Int = 0, first: Song = lantern, kind: SourceKind = SourceKind.SONGS, second: Song = birch): PlayerUi? {
+        val book = QueueBook().play(listOf(first.ref, second.ref), at, QueueSource(kind, "songs", ""), now = 1).book
+        return playerUi(book, Repeat.OFF, place = null, Transport(), Library.of(listOf(first, second), Settings()), now = 0)
     }
 
     private val uid = loaded.value!!.queue.items[0].uid
@@ -145,6 +156,7 @@ class TvScreensTest {
     }
 
     private fun show(on: Tv? = tv, content: @Composable () -> Unit) {
+        service.value = on
         val extras = PlayerExtras(
             object : SongStateStorage {
                 override suspend fun load() = stored.value
@@ -158,7 +170,7 @@ class TvScreensTest {
             val app = rememberAndroidUiGraph(toasts)
             val graph = remember(app) {
                 object : UiGraph by app {
-                    override val tv = MutableStateFlow(on)
+                    override val tv = service
                     override val extras = extras
 
                     @Composable
@@ -202,7 +214,7 @@ class TvScreensTest {
                 LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }, LocalLyrics provides lyrics,
                 LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalUiGraph provides graph,
             ) { LyrifyTheme(content = content) }
-            LaunchedEffect(toasts) { snapshotFlow { toasts.current?.toast?.text }.collect { if (it != null) says += it } }
+            LaunchedEffect(toasts) { snapshotFlow { toasts.current }.collect { if (it != null) says += it.toast.text } }
         }
         compose.waitForIdle()
     }
@@ -212,9 +224,21 @@ class TvScreensTest {
         compose.waitForIdle()
     }
 
-    private fun said(count: Int) = compose.waitUntil("$count said, now $says", 10_000) {
+    private fun said(count: Int) = until({ "$count said, now $says" }) { says.size >= count }
+
+    private fun until(what: () -> String, holds: () -> Boolean) {
+        try {
+            compose.waitUntil(10_000) { compose.waitForIdle(); holds() }
+        } catch (_: ComposeTimeoutException) {
+            assertTrue(what(), holds())
+        }
+    }
+
+    /** Still [count] said, past the time a message waits for the player. */
+    private fun noMore(count: Int) {
+        compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
-        says.size >= count
+        assertEquals("$says", count, says.size)
     }
 
     private fun menu(): Unit = compose.onNodeWithContentDescription(sharedWords("player_more")).performClick().let { compose.waitForIdle() }
@@ -381,16 +405,30 @@ class TvScreensTest {
         said(1)
         assertEquals(listOf("The TV can't play “Amber Lantern”."), says)
         compose.onNodeWithText("Can't play this on Living Room").assertExists()
-        compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
-        compose.waitUntil("the next song plays", 10_000) { compose.waitForIdle(); loaded.value!!.let { it.item.uid == birchUid && it.playing } }
-        // The TV's name comes later than the state: the same trouble, said once.
+        // The TV's name comes later than the state: the message stays, none takes its place.
         state(TvState.On("Kitchen", TvStuck(uid, TvTrouble.CANT_PLAY)))
-        assertEquals(1, says.size)
+        noMore(1)
         compose.onNodeWithText("Can't play this on Kitchen").assertExists()
+        compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
+        until({ "the next song plays: ${loaded.value}" }) { loaded.value!!.let { it.item.uid == birchUid && it.playing } }
+        // Named anew once the message has gone: the same trouble, said once.
+        state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
+        noMore(1)
         // Play tried it again, and it stands there still.
         state(TvState.On("Kitchen", TvStuck(uid, TvTrouble.CANT_PLAY, tries = 2)))
         said(2)
         assertEquals(List(2) { "The TV can't play “Amber Lantern”." }, says)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun nextOntoAPodcastAsksForNoPlayWhichWouldSayItTwice() {
+        loaded.value = playing(second = song("Music/Made up/Birch Harbour.mp3", isPodcast = true))
+        showMessages()
+        state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
+        said(1)
+        compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
+        until({ "the podcast: ${loaded.value}" }) { loaded.value!!.item.uid == birchUid }
+        assertFalse("Play was asked for", loaded.value!!.playing)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -420,11 +458,12 @@ class TvScreensTest {
         state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
         said(1)
         compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
-        compose.waitUntil("the next song plays", 10_000) { compose.waitForIdle(); loaded.value!!.playing }
+        until({ "the next song: ${loaded.value}" }) { loaded.value!!.item.uid == birchUid }
         opened++
-        compose.waitForIdle()
+        noMore(1)
         state(TvState.Lost("Living Room"))
         state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
+        noMore(1)
         state(TvState.On("Living Room", TvStuck(birchUid, TvTrouble.CANT_PLAY)))
         said(2)
         assertEquals(listOf("The TV can't play “Amber Lantern”.", "The TV can't play “Birch Harbour”."), says)
@@ -437,7 +476,10 @@ class TvScreensTest {
     private fun showMessages() = show {
         rememberOwnNow()
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) {
-            Box(Modifier.width(width.dp).fillMaxHeight(), contentAlignment = Alignment.BottomStart) { ToastSlot(Modifier.padding(horizontal = ScreenPadding)) }
+            Box(Modifier.width(width.dp).fillMaxHeight()) {
+                LyrifyTopBar(title = {})
+                ToastSlot(Modifier.align(Alignment.BottomStart).padding(horizontal = ScreenPadding))
+            }
         }
     }
 
@@ -449,18 +491,37 @@ class TvScreensTest {
         for (wide in listOf(320, 360)) for (scale in listOf(1f, 1.3f, 2f)) {
             width = wide
             font = scale
+            compose.waitForIdle()
+            val at = "$wide dp, $scale"
+            says.clear()
+            compose.onNodeWithContentDescription(SIGN).performClick()
+            compose.runOnIdle { failed() }
+            whole("$at, not started")
+            dismiss()
+            HuddleGraph.camp(compose.activity).putView(CampView(CampPhase.HOSTING, "camp-1", null, "Kit"))
+            compose.waitForIdle()
+            says.clear()
+            compose.onNodeWithContentDescription("A Camp can't play on a TV.").performClick()
+            whole("$at, in a Camp")
+            dismiss()
+            HuddleGraph.camp(compose.activity).putView(CampView())
+            state(TvState.Connecting(null))
+            says.clear()
+            state(TvState.Phone(near = true, left = TvLeft.CAMP))
+            whole("$at, a Camp meanwhile")
+            assertEquals(at, "Camps play on phones only.", says.single())
             val sentences = TvTrouble.entries.map { TvState.On(null, TvStuck(uid, it)) } + TvLeft.entries.flatMap { listOf(TvState.On(null), TvState.Phone(near = true, left = it)) }
             for (state in sentences) {
                 says.clear()
                 state(state)
-                if (state.onPhone || (state as TvState.On).stuck != null) whole("$wide dp, $scale, $state", cut.takeIf { !state.onPhone })
+                if (state.onPhone || (state as TvState.On).stuck != null) whole("$at, $state", cut.takeIf { !state.onPhone })
             }
             state(TvState.Phone(near = true))
         }
     }
 
     /** The sentence said last is on the screen, none of it cut, with [title] in it and Next to tap; three lines at most in words of the usual size. */
-    private fun whole(at: String, title: String?) {
+    private fun whole(at: String, title: String? = null) {
         said(1)
         val words = says.single()
         if (title != null) {
@@ -472,6 +533,11 @@ class TvScreensTest {
         // Not hasVisualOverflow: asked this way, it is true of any line shorter than the room it has.
         assertFalse("$at: \"$words\" is cut", laid.single().didOverflowHeight || (0 until laid.single().lineCount).any(laid.single()::isLineEllipsized))
         if (font == 1f) assertTrue("$at: \"$words\" on ${laid.single().lineCount} lines", laid.single().lineCount <= 3)
+    }
+
+    private fun dismiss() {
+        compose.onNodeWithText(says.last()).performSemanticsAction(SemanticsActions.Dismiss)
+        compose.waitForIdle()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -506,14 +572,91 @@ class TvScreensTest {
         assertEquals(listOf("Camps play on phones only, so the music left the TV.", "Camps play on phones only."), says)
     }
 
+    /** KJB's screen is there; false: swiped away, or the phone is turned. */
+    private var inView by mutableStateOf(true)
+
+    private fun showSign() = show {
+        if (inView) rememberOwnNow()
+        Column {
+            LyrifyTopBar(title = { Text("Amber Lantern") })
+            Box(Modifier.height(400.dp), contentAlignment = Alignment.BottomStart) { ToastSlot() }
+        }
+    }
+
+    private fun away(meanwhile: () -> Unit) {
+        inView = false
+        compose.waitForIdle()
+        meanwhile()
+        inView = true
+        compose.waitForIdle()
+    }
+
     @Test(timeout = TIMEOUT_MS)
-    fun aWayBackOverBeforeTheScreenOpensIsNotSaid() {
-        tv.state.value = TvState.Phone(near = true, left = TvLeft.LOST)
-        tv.state.value = TvState.Phone(near = true)
-        show { rememberOwnNow() }
-        state(TvState.Phone(near = true, left = TvLeft.TAKEN))
+    fun aCampThatTookTheMusicWhileKjbWasAwaySaysItLeftTheTv() {
+        showSign()
+        state(TvState.On("Living Room"))
+        away { state(TvState.Phone(near = true, left = TvLeft.CAMP)) }
         said(1)
-        assertEquals(listOf("Something else started on the TV. Your music is paused on your phone."), says)
+        assertEquals(listOf("Camps play on phones only, so the music left the TV."), says)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aNewServiceSaysTheSameTroubleAgain() {
+        val stuck = TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY))
+        showSign()
+        state(stuck)
+        said(1)
+        dismiss()
+        away { }
+        noMore(1)
+        away { service.value = FakeTv().also { it.state.value = stuck } }
+        said(2)
+        assertEquals(List(2) { "The TV can't play “Amber Lantern”." }, says)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun whatIsKeptOfWhatWasSaidHoldsNoTv() {
+        showSign()
+        state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
+        said(1)
+        // The screen goes first, then the service.
+        inView = false
+        compose.waitForIdle()
+        service.value = null
+        compose.waitForIdle()
+        val held = Class.forName("app.lyrify.ui.TvScreensKt").getDeclaredField("said").apply { isAccessible = true }.get(null)!!
+        assertEquals(emptyList<Tv>(), held.javaClass.declaredFields.map { it.apply { isAccessible = true }.get(held) }.filterIsInstance<Tv>())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aStartThatFailedLongAgoIsNotSaid() {
+        showSign()
+        compose.onNodeWithContentDescription(SIGN).performClick()
+        away {
+            compose.runOnIdle { failed() }
+            ShadowSystemClock.advanceBy(Duration.ofMinutes(2))
+        }
+        noMore(0)
+        away { compose.runOnIdle { failed() } }
+        said(1)
+        assertEquals(listOf("KJB couldn't start casting. Check that Google Play services is up to date."), says)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSwitchThatIsOffIsDimmedOnceWithItsRow() {
+        show {
+            Column {
+                SwitchRow(SettingItem.GAPLESS, null, checked = true) {}
+                SwitchRow(SettingItem.ALBUMS_GAPLESS, null, checked = true, off = "Off while on the TV") {}
+            }
+        }
+        // How far the switch stands out from its row, on the line through its middle.
+        val (works, off) = listOf(SettingItem.GAPLESS, SettingItem.ALBUMS_GAPLESS).map { item ->
+            val row = compose.onNodeWithText(sharedWords(item.title)).captureToImage().toPixelMap()
+            val line = (row.width - with(compose.density) { 72.dp.roundToPx() } until row.width).map { row[it, row.height / 2] }.map { it.red + it.green + it.blue }
+            line.max() - line.min()
+        }
+        assertEquals("$off of $works", 0.38f, off / works, 0.04f)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -523,11 +666,15 @@ class TvScreensTest {
             nav = LocalNavigator.current
             if (FullScreen.Equalizer in nav.state.views) EqualizerView()
         }
-        compose.runOnIdle { nav.show(FullScreen.Equalizer) }
-        compose.waitForIdle()
-        assertEquals(listOf<FullScreen>(FullScreen.Equalizer), nav.state.views)
+        // From the player, then the player again, as its notification asks for it: that one stays, once.
+        val asked = listOf(FullScreen.Player, FullScreen.Equalizer, FullScreen.Player)
+        for (view in asked) {
+            compose.runOnIdle { nav.show(view) }
+            compose.waitForIdle()
+        }
+        assertEquals(asked, nav.state.views)
         state(TvState.On("Living Room"))
-        assertEquals(emptyList<FullScreen>(), nav.state.views)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
     }
 
     /** Set-up comes before the player's service, so no [UiGraph.tv] is there yet. */
@@ -587,13 +734,12 @@ class TvScreensTest {
         stored.value = SongState(speeds = mapOf(lantern.path to Speed(1.5f)))
         show { PlayerView(Settings()) }
         val chip = hasText(sharedWords("speed_value", "1.5")) and hasClickAction()
-        compose.waitUntil("the chip", 10_000) { compose.onAllNodes(chip).fetchSemanticsNodes().isNotEmpty() }
+        until({ "the chip" }) { compose.onAllNodes(chip).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(chip).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("speed_title")).assertExists()
         state(TvState.On("Living Room"))
-        compose.waitUntil("the sheet and the chip gone", 10_000) {
-            compose.waitForIdle()
+        until({ "the sheet and the chip gone" }) {
             compose.onAllNodesWithText(sharedWords("speed_title")).fetchSemanticsNodes().isEmpty() && compose.onAllNodes(chip).fetchSemanticsNodes().isEmpty()
         }
         state(TvState.Phone(near = true))

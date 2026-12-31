@@ -177,7 +177,8 @@ fun SwitchRow(
         first = first,
         modifier = Modifier.foundMark(item).alpha(if (off == null) 1f else DISABLED_ALPHA).toggleable(checked, enabled = enabled && off == null, role = Role.Switch, onValueChange = onSwitch),
         supporting = (off ?: detail)?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        trailing = { LyrifySwitch(checked, enabled = enabled && off == null) },
+        // The row dims it with the rest while off.
+        trailing = { LyrifySwitch(checked, enabled = enabled) },
     )
 }
 

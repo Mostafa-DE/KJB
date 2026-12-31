@@ -344,7 +344,7 @@ class TvEngine(
     /** The TV couldn't play the song [uid] that [call] handed it; one of a load that is gone by now is no news. */
     fun failed(uid: Long?, call: Long?, code: String?) = turn {
         val at = given.indexOfFirst { it.call == call && it.item.uid == uid }
-        log.failed(code)
+        log.failed(uid, code)
         when {
             // Which one it doesn't say: how it stands does.
             call == null -> if (!lost) port.ask()

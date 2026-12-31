@@ -43,6 +43,7 @@ import app.lyrify.update.INSTALL_TRIES
 import app.lyrify.update.UpdateState
 import app.lyrify.update.Updates
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -235,11 +236,14 @@ fun rememberCheckNow(): () -> Unit {
     }
 }
 
-/** Settings > About > Crash reports' line: how many are kept, or that only the log of a TV is, read again whenever [refresh] changes. */
+/** How often Clear was done: what shows the reports reads them again, though their sheet has closed meanwhile. */
+private var clears by mutableIntStateOf(0)
+
+/** Settings > About > Crash reports' line: how many are kept, or that only the log of a TV is, read again whenever [refresh] changes and after Clear. */
 @Composable
 fun crashLine(refresh: Any?): String {
     val context = LocalContext.current
-    val kept by produceState(0 to false, refresh) { value = withContext(Dispatchers.IO) { CrashLog.store(context).list().size to TvLog.of(context).text().isNotEmpty() } }
+    val kept by produceState(0 to false, refresh, clears) { value = withContext(Dispatchers.IO) { CrashLog.store(context).list().size to TvLog.of(context).text().isNotEmpty() } }
     val (count, tv) = kept
     return if (count > 0) pluralStringResource(R.plurals.crashes_kept, count, count) else stringResource(if (tv) R.string.crashes_none_tv else R.string.crashes_none)
 }
@@ -264,13 +268,12 @@ fun CrashReportsSheet(onDismiss: () -> Unit) {
     val store = remember(context) { CrashLog.store(context) }
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf<CrashStep>(CrashStep.List) }
-    var reads by remember { mutableIntStateOf(0) }
     var clearing by remember { mutableStateOf(false) }
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val tvLog = remember(context) { TvLog.of(context) }
     // Read together, so what is shown is all there is.
-    val kept by produceState<Pair<List<CrashEntry>, String>?>(null, reads) { value = withContext(Dispatchers.IO) { store.list() to tvLog.text() } }
+    val kept by produceState<Pair<List<CrashEntry>, String>?>(null, clears) { value = withContext(Dispatchers.IO) { store.list() to tvLog.text() } }
     val entries = kept?.first
     val tv = kept?.second.orEmpty()
     SheetFlow(step, onDismiss) { at ->
@@ -291,10 +294,13 @@ fun CrashReportsSheet(onDismiss: () -> Unit) {
             onConfirm = {
                 clearing = false
                 scope.launch {
-                    withContext(Dispatchers.IO) { store.clear() }
-                    val cleared = tvLog.clear()
-                    reads++
-                    if (!cleared) toasts.show(Toast(resources.getString(R.string.crashes_clear_failed), R.drawable.ic_error, Tone.ERROR))
+                    // Both, though the sheet is closed meanwhile.
+                    withContext(NonCancellable) {
+                        withContext(Dispatchers.IO) { store.clear() }
+                        val cleared = tvLog.clear()
+                        clears++
+                        if (!cleared) toasts.show(Toast(resources.getString(R.string.crashes_clear_failed), R.drawable.ic_error, Tone.ERROR))
+                    }
                 }
             },
             onDismiss = { clearing = false },

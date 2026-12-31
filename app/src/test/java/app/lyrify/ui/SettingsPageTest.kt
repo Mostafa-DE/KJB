@@ -140,9 +140,15 @@ class SettingsPageTest {
     }
 
     @Test
-    fun `What's new names this build's release and shows the cards up to it, none of a release still to come`() {
-        show { AndroidPage(all) }
-        val due = whatsNewDue(0, BuildConfig.VERSION_CODE)
+    fun `What's new names this build's release and shows the cards up to it, none of a release still to come`() = whatsNew(casting = true, newest = "4.7.1")
+
+    @Test
+    fun `What's new names the release before where the newest is about a TV and the phone plays on none`() = whatsNew(casting = false, newest = "4.7")
+
+    private fun whatsNew(casting: Boolean, newest: String) {
+        show(uiGraph.features.copy(casting = casting)) { AndroidPage(all) }
+        val due = whatsNewDue(0, BuildConfig.VERSION_CODE, casting)
+        assertEquals(newest, due.first().name)
         compose.onNodeWithText("See what came in KJB ${due.first().name}").performClick()
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("whats_new_eyebrow", due.first().name).uppercase()).assertExists()

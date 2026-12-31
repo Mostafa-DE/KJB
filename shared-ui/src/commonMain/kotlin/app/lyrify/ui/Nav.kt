@@ -572,6 +572,12 @@ data class NavState(
         return if (at < 0) this else copy(views = views.take(at), reopen = null)
     }
 
+    /** Takes [view] away and leaves the views above it; the same one under it and over it is there once. */
+    fun leave(view: FullScreen): NavState {
+        val left = views.filter { it != view }
+        return copy(views = left.filterIndexed { at, shown -> left.getOrNull(at + 1) != shown })
+    }
+
     /**
      * Back: the top view, else the top page (back where it was opened from, when that was a view or a song's sheet), else
      * the last tab in the history; null when only leaving the app is left.
@@ -878,6 +884,10 @@ class Navigator(initial: NavState, private val has: (Page) -> Boolean = { true }
 
     fun close(view: FullScreen) {
         state = state.close(view)
+    }
+
+    fun leave(view: FullScreen) {
+        state = state.leave(view)
     }
 
     fun rename(old: Page, new: Page) {

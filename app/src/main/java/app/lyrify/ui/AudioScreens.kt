@@ -152,7 +152,7 @@ import kotlin.math.sqrt
 fun EqualizerView() {
     val nav = LocalNavigator.current
     val onTv = rememberTvState().onTv()
-    LaunchedEffect(onTv) { if (onTv) nav.close(FullScreen.Equalizer) }
+    LaunchedEffect(onTv) { if (onTv) nav.leave(FullScreen.Equalizer) }
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current

@@ -107,21 +107,37 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
         }
         val before = last
         last = report
-        if (before?.uid != null && before.uid != report.uid) {
-            val left = before.positionMs?.let { before.durationMs?.minus(it) }
-            write("song over, ${before.positionMs?.let { "last heard of at $it ms" } ?: "its place unknown"}, ${if (left == null) "its length unknown" else if (left <= NEAR_END_MS) "near its end" else "not near its end"}")
-        }
-        report.uid?.let { ahead.remove(it) }?.let {
-            begin("the song's start")
-            write("next song: $it")
-        }
+        over(before, report.uid)
+        follows(report.uid)
         if (before != null && before.uid == report.uid && before.doing == report.doing && before.idle == report.idle && before.theirs == report.theirs && now - placeAt < PLACE_MS) return
         placeAt = now
         write("${report.doing}${report.idle?.let { " $it" }.orEmpty()}${if (report.theirs) ", somebody else's" else ""}${report.positionMs?.let { " at $it ms" } ?: ", place unknown"}")
     }
 
-    /** A song failed on the TV, with the TV's own [code]. */
-    fun failed(code: String?) = write("song failed, ${plain(code)}")
+    /** The song [uid] failed on the TV, with the TV's own [code]; the TV may never have told of it. */
+    @Synchronized
+    fun failed(uid: Long?, code: String?) {
+        if (uid != null && last?.uid != uid) {
+            over(last, uid)
+            last = null
+        }
+        follows(uid)
+        write("song failed, ${plain(code)}")
+    }
+
+    /** The song last told of, [before], is over once the TV is on [uid]. */
+    private fun over(before: TvReport?, uid: Long?) {
+        if (before?.uid == null || before.uid == uid) return
+        val left = before.positionMs?.let { before.durationMs?.minus(it) }
+        write("song over, ${before.positionMs?.let { "last heard of at $it ms" } ?: "its place unknown"}, ${if (left == null) "its length unknown" else if (left <= NEAR_END_MS) "near its end" else "not near its end"}")
+    }
+
+    /** The song [uid], where it was handed over after the others and not told of yet ([append]). */
+    private fun follows(uid: Long?) {
+        val song = ahead.remove(uid ?: return) ?: return
+        begin("the song's start")
+        write("next song: $song")
+    }
 
     /** The TV refused the call numbered [call]. */
     @Synchronized
@@ -149,10 +165,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
     /** Nothing kept, not even a line still waiting to be written; false when the phone kept it. */
     suspend fun clear(): Boolean = synchronized(this) {
         headless = !where.startsWith(PHONE)
-        scope.async {
-            log.clear()
-            log.tail(1).isEmpty()
-        }
+        scope.async { log.clear() }
     }.await()
 
     private fun begin(what: String) {

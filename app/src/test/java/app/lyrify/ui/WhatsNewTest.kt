@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -77,22 +78,22 @@ class WhatsNewTest {
         val fresh = SettingsJson.decode("{}")!!.nav
         val stored = whatsNewFirstSeen(fresh.whatsNewSeen, fresh.setupDone, setupShows = true, current = 19)
         assertEquals(19, stored)
-        assertEquals(emptyList<Release>(), whatsNewDue(stored!!, current = 19, listOf(older)))
+        assertEquals(emptyList<Release>(), whatsNewDue(stored!!, current = 19, casting = true, listOf(older)))
         // A 4.1 phone (versionCode 18): its setup finished, nothing stored for What's new.
         val updated = SettingsJson.decode("""{"version":4,"nav":{"lastTab":"TOOLS","setupDone":true,"tourSeen":true}}""")!!.nav
         assertNull(whatsNewFirstSeen(updated.whatsNewSeen, updated.setupDone, setupShows = false, current = 19))
-        assertEquals(listOf(older), whatsNewDue(updated.whatsNewSeen, current = 19, listOf(older)))
+        assertEquals(listOf(older), whatsNewDue(updated.whatsNewSeen, current = 19, casting = true, listOf(older)))
         // A 4.1 test build installed new stored 18 itself: 4.2 shows all the same.
-        assertEquals(listOf(older), whatsNewDue(18, current = 19, listOf(older)))
+        assertEquals(listOf(older), whatsNewDue(18, current = 19, casting = true, listOf(older)))
     }
 
     @Test
     fun `seen once, it never shows again, and a release not out yet never shows by itself`() {
-        assertEquals(emptyList<Release>(), whatsNewDue(19, current = 19, listOf(older)))
+        assertEquals(emptyList<Release>(), whatsNewDue(19, current = 19, casting = true, listOf(older)))
         assertNull(whatsNewFirstSeen(19, setupDone = true, setupShows = false, current = 19))
         assertNull(whatsNewFirstSeen(19, setupDone = false, setupShows = true, current = 20))
         // 4.2's cards wait on a 4.1 build (18) for the release that brings them.
-        assertEquals(emptyList<Release>(), whatsNewDue(0, current = 18, listOf(older)))
+        assertEquals(emptyList<Release>(), whatsNewDue(0, current = 18, casting = true, listOf(older)))
     }
 
     @Test
@@ -104,8 +105,8 @@ class WhatsNewTest {
 
     @Test
     fun `a phone that skipped a release sees both, the newest first`() {
-        assertEquals(listOf(newer, older), whatsNewDue(18, current = 20, listOf(older, newer)))
-        assertEquals(listOf(newer), whatsNewDue(19, current = 20, listOf(older, newer)))
+        assertEquals(listOf(newer, older), whatsNewDue(18, current = 20, casting = true, listOf(older, newer)))
+        assertEquals(listOf(newer), whatsNewDue(19, current = 20, casting = true, listOf(older, newer)))
     }
 
     @Test
@@ -115,22 +116,29 @@ class WhatsNewTest {
         val card = new.cards.single()
         assertEquals("Take the stage on your TV", sharedWords(card.title))
         assertEquals(
-            "Tap the cast sign at the top, pick your TV and turn it up \uD83E\uDD18 Your phone is the remote. Podcasts, audiobooks and Camps play on phones only.",
+            "On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up \uD83E\uDD18 Your phone is the remote. Podcasts, audiobooks and Camps play on phones only.",
             sharedWords(card.text),
         )
         assertEquals(TryIt.PLAYER, card.tryIt)
         // The build that ships it.
         assertEquals(29, BuildConfig.VERSION_CODE)
         assertTrue(BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME.startsWith("4.7.1"))
-        assertEquals(listOf(new), whatsNewDue(27, current = 29))
-        assertEquals(emptyList<Release>(), whatsNewDue(29, current = 29))
+        assertEquals(listOf(new), whatsNewDue(27, current = 29, casting = true))
+        assertEquals(emptyList<Release>(), whatsNewDue(29, current = 29, casting = true))
     }
 
     @Test
-    fun `KJB 4_7's release is versionCode 27 with its six cards, the next after this build's while that is 26`() {
+    fun `a phone that can't play on a TV hears nothing of one, and 4_7 is the newest it has`() {
+        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 29, casting = false))
+        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 29, casting = false))
+        assertEquals(RELEASES, whatsNewDue(0, current = 29, casting = true))
+    }
+
+    @Test
+    fun `KJB 4_7's release is versionCode 27 with its six cards`() {
         assertEquals(listOf(29, 27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
         // Settings and the shell open with the build's own release: this build's, and named 26 or 27 the same.
-        for (version in listOf(BuildConfig.VERSION_CODE, 26, 27)) assertEquals(version, whatsNewDue(0, version).first().versionCode)
+        for (version in listOf(BuildConfig.VERSION_CODE, 26, 27)) assertEquals(version, whatsNewDue(0, version, casting = true).first().versionCode)
         assertEquals(listOf("4.7.1", "4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
         val next = RELEASES.single { it.versionCode == 27 }
         assertEquals(
@@ -228,19 +236,19 @@ class WhatsNewTest {
     @Test
     fun `a phone on 4_6 sees 4_7's cards once, one on 4_5 4_6's after them, a new 4_7 install none`() {
         val (new, last) = RELEASES.drop(1)
-        assertEquals(listOf(new), whatsNewDue(26, current = 27))
-        assertEquals(listOf(new, last), whatsNewDue(25, current = 27))
+        assertEquals(listOf(new), whatsNewDue(26, current = 27, casting = true))
+        assertEquals(listOf(new, last), whatsNewDue(25, current = 27, casting = true))
         assertEquals(27, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 27))
-        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 27))
+        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 27, casting = true))
     }
 
     @Test
     fun `a build still named 26 has none of 4_7's cards whatever it saw, and one named 27 has every release's`() {
-        for (seen in 0..27) assertTrue("$seen", whatsNewDue(seen, current = 26).none { it.versionCode == 27 })
+        for (seen in 0..27) assertTrue("$seen", whatsNewDue(seen, current = 26, casting = true).none { it.versionCode == 27 })
         // Its own are there all the same, for who hasn't seen them.
-        assertEquals(listOf(RELEASES[2]), whatsNewDue(25, current = 26))
-        assertEquals(RELEASES.drop(2), whatsNewDue(0, current = 26))
-        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 27))
+        assertEquals(listOf(RELEASES[2]), whatsNewDue(25, current = 26, casting = true))
+        assertEquals(RELEASES.drop(2), whatsNewDue(0, current = 26, casting = true))
+        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 27, casting = true))
     }
 
     @Test
@@ -315,7 +323,7 @@ class WhatsNewTest {
     fun `not in a Camp it opens and is stored as seen at once, and Skip closes it for good`() {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true)))
         var phase by mutableStateOf(CampPhase.LISTENING)
-        compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, phase, { change -> settings = change(settings) }, current = 19) } }
+        compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, phase, { change -> settings = change(settings) }, current = 19, casting = true) } }
         calm()
         // In a Camp: not now.
         compose.onAllNodesWithText(sharedWords("whats_new_camp_title")).assertCountEquals(0)
@@ -334,7 +342,7 @@ class WhatsNewTest {
     fun `a phone updated from 4_6 to 4_7 gets its six cards once, and a build still named 26 opens nothing`() {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 26)))
         var version by mutableStateOf(26)
-        compose.setContent { Shell { key(version) { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = version) } } }
+        compose.setContent { Shell { key(version) { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = version, casting = true) } } }
         val skip = sharedWords("whats_new_skip")
         calm()
         compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
@@ -353,12 +361,53 @@ class WhatsNewTest {
     }
 
     @Test
+    fun `what came with the TV opens only on a phone that can play on one, and goes for good where one no longer can`() {
+        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 27)))
+        var casting by mutableStateOf(false)
+        compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = 29, casting) } }
+        val skip = sharedWords("whats_new_skip")
+        calm()
+        compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
+        assertEquals(27, settings.nav.whatsNewSeen)
+        casting = true
+        calm()
+        compose.onNodeWithText("Take the stage on your TV").assertExists()
+        assertEquals(29, settings.nav.whatsNewSeen)
+        for (can in listOf(false, true)) {
+            casting = can
+            calm()
+            compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun `open on its last card, the sheet comes back on the last it still has once the TV's is gone`() {
+        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 26)))
+        var casting = true
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = 29, casting) } }
+        calm()
+        repeat(6) {
+            compose.onNodeWithText(sharedWords("tour_next")).performClick()
+            compose.waitForIdle()
+        }
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 7, 7)).assertExists()
+        casting = false
+        assertEquals(null, runCatching { restoration.emulateSavedInstanceStateRestore(); calm() }.exceptionOrNull())
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 6, 6)).assertExists()
+        compose.onNodeWithText("Small things, tuned up").assertExists()
+        compose.onNodeWithText(sharedWords("tour_done")).performClick()
+        calm()
+        compose.onAllNodesWithContentDescription(sharedWords("whats_new_skip")).assertCountEquals(0)
+    }
+
+    @Test
     fun `while the tour is still to come or showing it waits, and opens once the tour has ended`() {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true)))
         val tour = Tour()
         compose.setContent {
             CompositionLocalProvider(LocalTour provides tour) {
-                Shell { WhatsNewHost(settings.nav.whatsNewSeen, settings.nav.tourSeen, CampPhase.NONE, { change -> settings = change(settings) }, current = 19) }
+                Shell { WhatsNewHost(settings.nav.whatsNewSeen, settings.nav.tourSeen, CampPhase.NONE, { change -> settings = change(settings) }, current = 19, casting = true) }
             }
         }
         // Not seen yet, waiting for the library: the tour comes first.
