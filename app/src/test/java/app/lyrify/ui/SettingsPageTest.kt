@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -92,23 +93,43 @@ class SettingsPageTest {
     }
 
     @Test
-    fun `levelling, its boost and crossfade are off while on the TV, and back after it`() {
+    fun `levelling, its boost, crossfade and gapless are off while on the TV, and back after it`() {
         val state = MutableStateFlow<TvState>(TvState.On("Living Room"))
-        val tv = object : Tv {
-            override val state = state
-
-            override fun leave() = Unit
-        }
-        show(on = tv) { AndroidPage(all) }
+        show(on = tv(state)) { AndroidPage(all) }
         compose.onNodeWithText("Advanced").performClick()
         val names = listOf(SettingItem.LEVELLING, SettingItem.CROSSFADE, SettingItem.BOOST).map { sharedWords(it.title) }
         for (at in listOf(TvState.On("Living Room"), TvState.Lost("Living Room"), TvState.Phone(near = true))) {
             state.value = at
             compose.waitForIdle()
-            compose.onAllNodesWithText("Off while on the TV").assertCountEquals(if (at.onPhone) 0 else 3)
+            compose.onAllNodesWithText("Off while on the TV").assertCountEquals(if (at.onPhone) 0 else 5)
             for (name in names) compose.onNode(hasText(name)).run { if (at.onPhone) assertIsEnabled().assertHasClickAction() else assertIsNotEnabled().assertHasNoClickAction() }
+            for (item in listOf(SettingItem.GAPLESS, SettingItem.ALBUMS_GAPLESS)) compose.onNode(hasText(sharedWords(item.title)) and isToggleable()).run { if (at.onPhone) assertIsEnabled() else assertIsNotEnabled() }
         }
         compose.onNodeWithText("+3 dB").assertExists()
+    }
+
+    @Test
+    fun `an open sheet of what is off on a TV goes when the music moves there, and another stays`() {
+        val state = MutableStateFlow<TvState>(TvState.Phone(near = true))
+        show(on = tv(state)) { AndroidPage(all) }
+        compose.onNodeWithText("Advanced").performClick()
+        val sheets = listOf(SettingItem.LEVELLING to "set_levelling_sheet", SettingItem.CROSSFADE to "set_crossfade_sheet", SettingItem.BOOST to "set_boost_sheet", SettingItem.SKIPS to "set_skips_sheet")
+        for ((item, words) in sheets) {
+            state.value = TvState.Phone(near = true)
+            compose.waitForIdle()
+            compose.onNode(hasText(sharedWords(item.title)) and hasClickAction()).performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText(sharedWords(words)).assertExists()
+            state.value = TvState.On("Living Room")
+            compose.waitForIdle()
+            assertEquals(item.name, if (item == SettingItem.SKIPS) 1 else 0, compose.onAllNodesWithText(sharedWords(words)).fetchSemanticsNodes().size)
+        }
+    }
+
+    private fun tv(at: MutableStateFlow<TvState>) = object : Tv {
+        override val state = at
+
+        override fun leave() = Unit
     }
 
     @Test

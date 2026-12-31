@@ -49,12 +49,12 @@
     <string name="setup_restricted_title">Greyed out?</string>
     <string name="setup_restricted_detail">Your phone blocks this for apps from outside an app store. Open App info, tap the three dots, then Allow restricted settings. Then try again.</string>
     <!-- What leaves the phone, on Welcome: this, then a sentence for each feature that sends something and is on (UiFeatures). -->
-    <string name="setup_privacy">Only names and lengths leave your phone.</string>
+    <string name="setup_privacy">For lyrics and covers, only names and lengths leave your phone.</string>
     <string name="setup_privacy_lyrics">Lyrics lookups send the title, artist, album and length to LRCLIB.</string>
     <string name="setup_privacy_covers">Covers &amp; tags sends album titles, artists, song titles, track counts and lengths to MusicBrainz, and gets covers from the Cover Art Archive and archive.org.</string>
     <string name="setup_privacy_similar">To find similar artists, KJB sends the names of artists you play to MusicBrainz and their ids to ListenBrainz.</string>
     <string name="setup_privacy_huddle">Huddle sends what you share with friends through its server, sealed so only their phones can read it.</string>
-    <string name="setup_privacy_tv">A TV you play on gets each song's file as it is, with its tags, and its cover, unencrypted, over the Wi-Fi you are on. Others on that Wi-Fi may control what plays, unless you switch that off in the Google Home app. The TV itself may send Google usage data, which you can switch off there, in the TV's settings or in its maker's app; some, like its model, is always sent. Once you tap the cast sign, Google's Cast library tells Google about your phone, KJB, its search for TVs and its connection to one, and nobody can switch that off.</string>
+    <string name="setup_privacy_tv">A TV you play on gets each song's file as it is, with its tags, and its cover, unencrypted, over the Wi-Fi you are on. Others on that Wi-Fi may control what plays; the Google Home app has a switch that takes the controls off their phones. The TV itself may send Google usage data, which you can switch off in Google Home, in the TV's settings or in its maker's app; some, like its model, is always sent. Once you tap the cast sign, Google's Cast library tells Google about your phone, KJB, its search for TVs and its connection to one, and nobody can switch that off.</string>
     <string name="setup_privacy_updates">While you use KJB, it asks github.com every hour for a newer version.</string>
     <string name="open_app_info">Open App info</string>
     <string name="check_back">Back</string>

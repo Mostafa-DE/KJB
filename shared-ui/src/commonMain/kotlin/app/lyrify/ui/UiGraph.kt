@@ -379,7 +379,7 @@ interface WhyThis {
 
 /**
  * The features one platform drops or leaves for later (handoff/ios/design.md section 7, u-plan.md D5 and 8.1), all on for
- * Android; no defaults, so each graph chooses every new one. A row of a feature that is off is not drawn, never greyed.
+ * Android, but [casting] is the phone's; no defaults, so each graph chooses every new one. A row of a feature that is off is not drawn, never greyed.
  */
 @HiddenFromObjC
 data class UiFeatures(
@@ -441,6 +441,8 @@ data class UiFeatures(
     val wakesItself: Boolean,
     /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there. */
     val tools: Boolean,
+    /** This phone can play on a TV at all, whatever [UiGraph.tv] is now: Welcome's sentence on it. */
+    val casting: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

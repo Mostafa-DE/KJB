@@ -546,6 +546,7 @@ class TvEngine(
             for (item in wanted.drop(kept)) {
                 val song = songs.ready(item) ?: break
                 given = given + Given(item, song, port.append(listOf(song)))
+                log.append(item.uid, song.type, item.song.sizeBytes)
             }
         }
     }

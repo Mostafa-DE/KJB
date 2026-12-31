@@ -454,8 +454,8 @@ fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean
 private val CAMP_MENU = setOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.SONG_INFO)
 
 /**
- * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Outside a
- * Camp, Start a Camp's campfire before "⋯" ([onCamp], button B), then the sign for a TV ([TvSign]). On a TV the line says
+ * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Before "⋯"
+ * the sign for a TV ([TvSign]), and before it, outside a Camp, Start a Camp's campfire ([onCamp], button B). On a TV the line says
  * where, or that its song doesn't play there ([tvLine]). Dragged down, as anywhere on it, the player follows ([PlayerFrame]). The menu stays about the song it was opened on when the next one begins under it ([onRoute]'s `about`).
  */
 @Composable

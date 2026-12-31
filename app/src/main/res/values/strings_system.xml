@@ -57,6 +57,7 @@
     <!-- Crash reports -->
     <string name="set_crashes">Crash reports</string>
     <string name="crashes_none">None</string>
+    <string name="crashes_none_tv">No crashes, and a TV log</string>
     <plurals name="crashes_kept">
         <item quantity="one">%d kept</item>
         <item quantity="other">%d kept</item>
@@ -65,6 +66,8 @@
     <string name="crashes_empty">No crashes so far.</string>
     <string name="crashes_clear">Clear</string>
     <string name="crashes_clear_title">Clear crash reports?</string>
+    <string name="crashes_clear_title_tv">Clear crash reports and the TV log?</string>
+    <string name="crashes_clear_failed">Couldn\'t clear the TV log</string>
     <string name="crashes_share">Share</string>
     <string name="crashes_share_failed">Couldn\'t share the report</string>
     <string name="crashes_back">Back</string>
