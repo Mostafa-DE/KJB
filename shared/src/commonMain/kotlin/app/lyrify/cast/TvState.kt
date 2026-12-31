@@ -48,7 +48,7 @@ enum class TvLeft {
     /** The connection broke and stayed away, or the TV ended it (turned off, or left paused too long). */
     LOST,
 
-    /** Somebody else put something of their own on the TV. */
+    /** Something else is on the TV, or KJB's player there was closed: which of the two it doesn't always say. */
     TAKEN,
 
     /** The phone has no address on the home network that the TV could read songs from. */

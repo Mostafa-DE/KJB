@@ -212,11 +212,15 @@ class GoogleTvTest {
     fun `Google's list closes as its screen goes out of sight`() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val google = GoogleCast(app) {}
+        val told = mutableListOf<String>()
+        google.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CastTold::class.java)) { _, call, _ -> told += call.name } as CastTold)
         google.choose(screen.get(), dark = true)
         assertEquals(true, google.choosing)
+        assertEquals(false, "onClosed" in told)
         screen.pause().stop()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(false, google.choosing)
+        assertEquals("told as closed", 1, told.count { it == "onClosed" })
     }
 
     @Test

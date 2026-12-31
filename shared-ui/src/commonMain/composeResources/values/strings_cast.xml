@@ -24,7 +24,7 @@
     <string name="cast_not_started">KJB couldn't start casting. Check that Google Play services is up to date.</string>
     <string name="cast_not_connected">KJB couldn't connect to the TV.</string>
     <string name="cast_left_lost">The connection to the TV was lost. The music is paused on your phone.</string>
-    <string name="cast_left_taken">Something else started on the TV. Your music is paused on your phone.</string>
+    <string name="cast_left_taken">The TV stopped your music or started something else. The music is paused on your phone.</string>
     <string name="cast_no_home_network">The TV can't reach your phone. Both need to be on the same Wi-Fi.</string>
     <string name="cast_left_camp">Camps play on phones only, so the music left the TV.</string>
     <string name="cast_left_camp_only">Camps play on phones only.</string>

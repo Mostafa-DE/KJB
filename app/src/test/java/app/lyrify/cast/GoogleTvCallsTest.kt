@@ -467,13 +467,43 @@ class GoogleTvCallsTest {
     }
 
     @Test
-    fun `an end is the person's when they stopped it, picked something else or gave up, and nobody's else`() {
-        val asked = setOf(CastReasonCodes.CASTING_STOPPED, CastReasonCodes.CASTING_ROUTE_CHANGED, CastReasonCodes.CAST_CANCELLED)
+    fun `an end is the person's when they picked something else or gave up, and nobody's else`() {
+        val asked = setOf(CastReasonCodes.CASTING_ROUTE_CHANGED, CastReasonCodes.CAST_CANCELLED)
         (0..11).forEach { reason ->
             tv.told.onStarting(null)
             tv.told.onEnded(1, reason)
             assertEquals("reason $reason", "ended ${reason in asked}", told.connection.lastOrNull())
         }
+    }
+
+    @Test
+    fun `an end the library calls stopped is the person's with Google's card open or closed up to 5 s before, and only then`() {
+        fun ended(stop: () -> Unit): String? {
+            connect()
+            stop()
+            tv.told.onEnded(2156, CastReasonCodes.CASTING_STOPPED)
+            tv.choosing = false
+            now += 60_000
+            return told.connection.lastOrNull()
+        }
+        fun closed(ms: Long) = ended {
+            tv.told.onClosed()
+            now += ms
+        }
+        assertEquals("nobody stopped it", "ended false", ended {})
+        assertEquals("the card is open", "ended true", ended { tv.choosing = true })
+        assertEquals("ended true", closed(0))
+        assertEquals("ended true", closed(5_000))
+        assertEquals("the card was only looked at", "ended false", closed(5_001))
+    }
+
+    @Test
+    fun `the list a TV was picked in has no Stop, so an end soon after it closed is not the person's`() {
+        tv.told.onStarting("Den")
+        tv.told.onClosed()
+        tv.told.onStarted("Den", ADDRESS)
+        tv.told.onEnded(2156, CastReasonCodes.CASTING_STOPPED)
+        assertEquals("ended false", told.connection.lastOrNull())
     }
 
     @Test

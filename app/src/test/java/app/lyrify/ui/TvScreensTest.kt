@@ -763,7 +763,7 @@ class TvScreensTest {
             TvState.On(null, TvStuck(birchUid, TvTrouble.CANT_PLAY)) to "The TV can't play “Birch Harbour”.",
             TvState.Phone(near = true, left = TvLeft.NOT_CONNECTED) to "KJB couldn't connect to the TV.",
             TvState.Phone(near = true, left = TvLeft.LOST) to "The connection to the TV was lost. The music is paused on your phone.",
-            TvState.Phone(near = true, left = TvLeft.TAKEN) to "Something else started on the TV. Your music is paused on your phone.",
+            TvState.Phone(near = true, left = TvLeft.TAKEN) to "The TV stopped your music or started something else. The music is paused on your phone.",
             TvState.Phone(near = true, left = TvLeft.CAMP) to "Camps play on phones only.",
             TvState.Phone(near = false, left = TvLeft.NO_HOME_NETWORK) to "The TV can't reach your phone. Both need to be on the same Wi-Fi.",
         )

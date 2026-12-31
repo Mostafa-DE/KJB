@@ -139,6 +139,9 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     /** From a tap on the cast sign till Google's list is open. */
     private var opening = false
     private var tappedAt = 0L
+
+    /** When Google's card for the TV connected closed last. */
+    private var closedAt: Long? = null
     private var brokeAt = 0L
 
     private var calls = 0L
@@ -510,6 +513,10 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     override fun onSeen() = timed("first TV seen")
 
+    override fun onClosed() {
+        if (connected) closedAt = clock()
+    }
+
     override fun onStarting(name: String?) {
         // Another TV, picked while on one.
         if (picked) end(asked = true)
@@ -557,10 +564,12 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     override fun onEnded(status: Int, reason: Int) {
         if (!picked) return
-        val asked = leaving || reason in BY_THE_PERSON
+        // The library says CASTING_STOPPED of a lost Wi-Fi too: only its own card has a Stop to tap.
+        val atCard = connected && (tv.choosing || closedAt?.let { clock() - it <= STOP_MS } == true)
+        val asked = leaving || reason in BY_THE_PERSON || atCard && reason == CastReasonCodes.CASTING_STOPPED
         log("cast: ended, $status, reason $reason, asked $asked")
         if (!asked && connected && reason == CastReasonCodes.RECEIVER_APP_NOT_RUNNING) {
-            // Another app took the TV over.
+            // Another app took the TV over, or KJB's player there closed.
             leaving = true
             drop()
             events?.onReport(TvReport(calls, TvDoing.IDLE, null, null, theirs = true))
@@ -635,6 +644,9 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         /** The longest a call is kept back, but for a seek, which has [START_MS], and one that a load holds up. */
         private const val WAIT_MS = 10_000L
 
+        /** An end this soon after Google's card closed is its Stop: long enough for a slow TV's answer, too short for much else to end it. */
+        private const val STOP_MS = 5_000L
+
         /** The longest place and length believed of a TV. */
         private const val DAY_MS = 86_400_000L
         private const val LOST = "lost with the connection"
@@ -662,7 +674,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         )
         private val UNCHANGED_ERRORS = setOf(MediaError.ERROR_TYPE_INVALID_REQUEST, MediaError.ERROR_TYPE_INVALID_PLAYER_STATE)
         private val SONG_FAILURES = setOf(MediaError.ERROR_TYPE_LOAD_FAILED, MediaError.ERROR_TYPE_ERROR)
-        private val BY_THE_PERSON = setOf(CastReasonCodes.CASTING_STOPPED, CastReasonCodes.CASTING_ROUTE_CHANGED, CastReasonCodes.CAST_CANCELLED)
+        private val BY_THE_PERSON = setOf(CastReasonCodes.CASTING_ROUTE_CHANGED, CastReasonCodes.CAST_CANCELLED)
     }
 }
 
@@ -722,6 +734,9 @@ internal interface CastTold {
 
     /** The first TV in Google's list. */
     fun onSeen()
+
+    /** Google's list or card is closed. */
+    fun onClosed()
     fun onStarting(name: String?)
     fun onStarted(name: String?, address: Inet4Address?)
     fun onBroken(reason: Int)
@@ -854,6 +869,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
             dialog = null
             router.removeCallback(seen)
             activity.lifecycle.removeObserver(gone)
+            told?.onClosed()
         }
         dialog = shown
         when {

@@ -91,7 +91,7 @@ interface TvEvents {
     /** The connection broke, and may come back by itself: [onConnected] or [onEnded] follows, how soon nobody promises. */
     fun onBroken()
 
-    /** No connection any more, nor an attempt at one. [asked]: by [TvPort.leave], the person's own "stop" in the cast button or another TV picked there; else it failed or broke for good. One that another app took over is told as a report with [TvReport.theirs] first. */
+    /** No connection any more, nor an attempt at one. [asked]: by [TvPort.leave], the person's own "stop" in the cast button or another TV picked there; else it failed or broke for good. One that another app took over, or whose player closed, is told as a report with [TvReport.theirs] first. */
     fun onEnded(asked: Boolean)
 
     /** Each time the TV says how it stands, and as the answer to a call. Not at even times: a TV that plays on may say nothing. */
