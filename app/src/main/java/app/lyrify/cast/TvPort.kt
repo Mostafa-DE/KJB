@@ -88,7 +88,7 @@ interface TvEvents {
      */
     fun onConnected(name: String?, address: Inet4Address?, back: Boolean)
 
-    /** The connection broke, and may come back by itself: [onConnected] or [onEnded] follows, how soon nobody promises. */
+    /** The connection broke, or ended as the phone lost its Wi-Fi, and may come back by itself: [onConnected] or [onEnded] follows, how soon nobody promises. */
     fun onBroken()
 
     /** No connection any more, nor an attempt at one. [asked]: by [TvPort.leave], the person's own "stop" in the cast button or another TV picked there; else it failed or broke for good. One that another app took over, or whose player closed, is told as a report with [TvReport.theirs] first. */

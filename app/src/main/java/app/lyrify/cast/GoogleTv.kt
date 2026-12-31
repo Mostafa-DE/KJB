@@ -57,8 +57,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * What Google's Cast library is started with: Google's own player on the TV, and no media session or notification of
  * Google's, as KJB has its own. "Stop casting" stops the TV's music too. A connection of an earlier run isn't taken
- * up; one lost to the Wi-Fi or the phone's sleep is left to Google's ReconnectionService, on by default; not yet seen
- * on a TV. The library makes this by the name in AndroidManifest.xml.
+ * up; one that breaks is left to Google's ReconnectionService, on by default, and one that ends with the phone's Wi-Fi
+ * to [GoogleTv]'s own search. The library makes this by the name in AndroidManifest.xml.
  */
 class GoogleTvOptions : OptionsProvider {
     override fun getCastOptions(appContext: Context): CastOptions = CastOptions.Builder()
@@ -132,6 +132,15 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     private var connected = false
     private var broken = false
     private var leaving = false
+
+    /** The library ended the connection by itself, KJB's music still on the TV: to who listens it is broken, and this TV is looked for once the phone is on a network again. */
+    private var missed = false
+
+    /** The phone has been off its network since the connection broke. */
+    private var away = false
+
+    /** The TV [missed] is there again and gets its new connection. */
+    private var coming = false
 
     /** Whether the music on the TV was to end with that. */
     private var stops = false
@@ -275,6 +284,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     override fun leave(stop: Boolean) {
         if (!picked || leaving) return
+        // There is no connection to end.
+        if (missed && !coming) return reset()
         leaving = true
         drop()
         stops = stop && ours
@@ -509,6 +520,10 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         if (near == this.near) return
         this.near = near
         events?.onNear(near)
+        if (!near) away = true
+        if (missed && !coming) {
+            if (near) look() else tv.search(false)
+        }
     }
 
     override fun onSeen() = timed("first TV seen")
@@ -517,7 +532,12 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         if (connected) closedAt = clock()
     }
 
-    override fun onStarting(name: String?) {
+    override fun onStarting(name: String?, same: Boolean) {
+        if (missed && same) {
+            // Found, or picked in Google's list by the person.
+            coming = true
+            return tv.search(false)
+        }
         // Another TV, picked while on one.
         if (picked) end(asked = true)
         picked = true
@@ -527,8 +547,12 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     }
 
     override fun onStarted(name: String?, address: Inet4Address?) {
-        // Left while it was still connecting; what plays there isn't KJB's.
+        // Left while it was still connecting; what plays there isn't KJB's, or nobody knows yet.
         if (leaving) return tv.leave(stop = false)
+        if (missed) {
+            missed = false
+            return onBack(name, address)
+        }
         picked = true
         connected = true
         timed("connected, ${if (address == null) "no IPv4 address" else "IPv4"}")
@@ -539,12 +563,40 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     override fun onBroken(reason: Int) {
         if (!picked) return
         log("cast: connection broke, $reason")
+        lose()
+    }
+
+    private fun lose() {
+        if (!broken) {
+            away = !near
+            brokeAt = clock()
+        }
         broken = true
-        brokeAt = clock()
         // Perhaps the TV never got what was under way.
         numbered = numbered + handed.filterValues { song -> open.any { it.number == song.call } }.keys
         drop()
         events?.onBroken()
+    }
+
+    /** The TV plays on by itself: with the phone's Wi-Fi gone it is looked for once that is back, and with it still there the connection is over. */
+    private fun miss() {
+        missed = true
+        coming = false
+        lose()
+        if (away) return look()
+        // The library may know of the network's end a moment before the phone says so.
+        tv.post(NETWORK_MS) { if (missed && !away) end(asked = false) }
+    }
+
+    private fun look() {
+        if (!missed || !away || !near || coming) return
+        log("cast: looking for the TV again")
+        tv.search(true)
+    }
+
+    override fun onFound() {
+        coming = true
+        log("cast: the TV is there again, ${clock() - brokeAt} ms after the break")
     }
 
     override fun onBack(name: String?, address: Inet4Address?) {
@@ -568,11 +620,19 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         val atCard = connected && (tv.choosing || closedAt?.let { clock() - it <= STOP_MS } == true)
         val asked = leaving || reason in BY_THE_PERSON || atCard && reason == CastReasonCodes.CASTING_STOPPED
         log("cast: ended, $status, reason $reason, asked $asked")
+        if (missed && !leaving) {
+            // The new connection didn't come about: the break goes on.
+            if (coming) tv.post(AGAIN_MS, ::look)
+            coming = false
+            return
+        }
         if (!asked && connected && reason == CastReasonCodes.RECEIVER_APP_NOT_RUNNING) {
             // Another app took the TV over, or KJB's player there closed.
             leaving = true
             drop()
             events?.onReport(TvReport(calls, TvDoing.IDLE, null, null, theirs = true))
+        } else if (!asked && connected && ours) {
+            return miss()
         }
         end(asked)
     }
@@ -587,6 +647,13 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     }
 
     private fun end(asked: Boolean) {
+        reset()
+        events?.onEnded(asked)
+    }
+
+    private fun reset() {
+        if (missed) tv.search(false)
+        missed = false
         picked = false
         connected = false
         broken = false
@@ -600,7 +667,6 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         lastUrl = null
         failedUrl = null
         plays = false
-        events?.onEnded(asked)
     }
 
     override fun onStatus() {
@@ -646,6 +712,12 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
         /** An end this soon after Google's card closed is its Stop: long enough for a slow TV's answer, too short for much else to end it. */
         private const val STOP_MS = 5_000L
+
+        /** How long after the connection's end the phone may still say that its network is gone. */
+        private const val NETWORK_MS = 2_000L
+
+        /** After a try to connect that failed, till the next one. */
+        private const val AGAIN_MS = 5_000L
 
         /** The longest place and length believed of a TV. */
         private const val DAY_MS = 86_400_000L
@@ -708,6 +780,9 @@ internal interface CastSide {
     /** Whether Google's list or card is open. */
     val choosing: Boolean
     fun choose(activity: ComponentActivity, dark: Boolean)
+
+    /** Looks for the TV connected last till it is there or this is called with false; found, it is told ([CastTold.onFound]) and connected. */
+    fun search(on: Boolean)
     fun load(songs: List<TvSong>, positionMs: Long, play: Boolean, answer: (CastAnswer) -> Unit)
     fun append(songs: List<TvSong>, answer: (CastAnswer) -> Unit)
     fun remove(ids: List<Int>, answer: (CastAnswer) -> Unit)
@@ -737,7 +812,12 @@ internal interface CastTold {
 
     /** Google's list or card is closed. */
     fun onClosed()
-    fun onStarting(name: String?)
+
+    /** The TV that [CastSide.search] was for: [onStarting] follows. */
+    fun onFound()
+
+    /** [same] is the TV connected last. */
+    fun onStarting(name: String?, same: Boolean = false)
     fun onStarted(name: String?, address: Inet4Address?)
     fun onBroken(reason: Int)
     fun onBack(name: String?, address: Inet4Address?)
@@ -764,17 +844,22 @@ internal class GoogleCast(private val context: Context, private val log: (String
     private var latest: CastSession? = null
     private var dialog: Dialog? = null
 
+    /** The TV connected last, as the router knows it: by this it is found again. */
+    internal var route: String? = null
+    private var searching: MediaRouter.Callback? = null
+
     /** Addresses by the TV's own numbers of its queue's songs. */
     private var addresses = emptyMap<Int, String>()
 
     private val sessions = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) {
             latest = session
-            told?.onStarting(session.castDevice?.friendlyName)
+            told?.onStarting(session.castDevice?.friendlyName, same = MediaRouter.getInstance(context).selectedRoute.id == route)
         }
 
         override fun onSessionStarted(session: CastSession, sessionId: String) {
             addresses = emptyMap()
+            route = MediaRouter.getInstance(context).selectedRoute.id
             attach(session)
             told?.onStarted(session.castDevice?.friendlyName, addressOf(session))
             tellVolume()
@@ -879,6 +964,29 @@ internal class GoogleCast(private val context: Context, private val log: (String
         }
         activity.lifecycle.addObserver(gone)
         shown.show()
+    }
+
+    override fun search(on: Boolean) {
+        val router = MediaRouter.getInstance(context)
+        searching?.let(router::removeCallback)
+        searching = null
+        if (!on) return
+        val look = object : MediaRouter.Callback() {
+            override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) = seen(router, route)
+            override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) = seen(router, route)
+        }
+        searching = look
+        router.addCallback(selector, look, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
+        router.routes.toList().forEach { seen(router, it) }
+    }
+
+    private fun seen(router: MediaRouter, found: MediaRouter.RouteInfo) {
+        if (searching == null || found.id != route || !found.isEnabled || !found.matchesSelector(selector)) return
+        search(false)
+        told?.onFound()
+        // Still picked from before, it would not be connected anew.
+        if (found.isSelected) router.unselect(MediaRouter.UNSELECT_REASON_DISCONNECTED)
+        found.select()
     }
 
     private fun attach(session: CastSession) {

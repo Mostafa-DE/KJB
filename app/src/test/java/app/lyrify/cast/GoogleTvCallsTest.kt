@@ -295,6 +295,26 @@ class GoogleTvCallsTest {
     }
 
     @Test
+    fun `the log says when the TV is looked for after the Wi-Fi went, and when it is there again`() {
+        connected("a")
+        logged.clear()
+        now = 1_000
+        tv.told.onEnded(2156, CastReasonCodes.CASTING_STOPPED)
+        tv.told.onNear(true)
+        now = 9_000
+        tv.found()
+        now = 9_800
+        tv.told.onStarted("Den", ADDRESS)
+        assertEquals(
+            listOf(
+                "cast: ended, 2156, reason 2, asked false", "cast: looking for the TV again",
+                "cast: the TV is there again, 8000 ms after the break", "cast: connection back after 8800 ms",
+            ),
+            logged,
+        )
+    }
+
+    @Test
     fun `clear takes all from the TV, and leaves the connection`() {
         connected("a", "b")
         val clear = port.clear()
@@ -1185,8 +1205,8 @@ class GoogleTvCallsTest {
 
     private fun song(uid: Long, url: String) = TvSong(uid, url, "audio/mpeg", "t", null, null, null, null)
 
-    /** Google's side, for the tests of what stands on it too. */
-    internal class FakeCast : CastSide {
+    /** Google's side, for the tests of what stands on it too. What is put off waits for [runPosted] and [runLate], or goes to [later]. */
+    internal class FakeCast(private val later: ((Long, () -> Unit) -> Unit)? = null) : CastSide {
         lateinit var told: CastTold
         var status: CastStatus? = null
         var items = emptyMap<Int, String?>()
@@ -1204,6 +1224,8 @@ class GoogleTvCallsTest {
         val chosen = mutableListOf<Pair<ComponentActivity, Boolean>>()
         val loaded = mutableListOf<List<TvSong>>()
         override var choosing = false
+        var searching = false
+            private set
 
         /** It has loaded something. */
         private var served = false
@@ -1287,7 +1309,19 @@ class GoogleTvCallsTest {
         }
 
         override fun post(delayMs: Long, run: () -> Unit) {
-            posted += delayMs to run
+            later?.invoke(delayMs, run) ?: posted.add(delayMs to run)
+        }
+
+        override fun search(on: Boolean) {
+            searching = on
+        }
+
+        /** The TV searched for is there and gets connected. */
+        fun found() {
+            assertEquals("searched for", true, searching)
+            searching = false
+            told.onFound()
+            told.onStarting("Den", same = true)
         }
 
         /** A call for what it has loaded: refused before it has loaded or shown anything. */

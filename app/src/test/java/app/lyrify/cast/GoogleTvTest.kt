@@ -1,16 +1,23 @@
 package app.lyrify.cast
 
 import android.content.Context
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.mediarouter.media.MediaRouteDescriptor
+import androidx.mediarouter.media.MediaRouteDiscoveryRequest
+import androidx.mediarouter.media.MediaRouteProvider
+import androidx.mediarouter.media.MediaRouteProviderDescriptor
 import androidx.mediarouter.media.MediaRouteSelector
+import androidx.mediarouter.media.MediaRouter
 import app.lyrify.R
 import app.lyrify.ui.AndroidUiGraph
 import app.lyrify.ui.ToastState
 import app.lyrify.SHARED_SOURCE_ROOTS
+import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaStatus
@@ -158,7 +165,70 @@ class GoogleTvTest {
         networks.leave(1)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf<Any?>(false, true, false), near)
-        assertEquals("a search of KJB's own", false, "CALLBACK_FLAG_" in File("src/main/java/app/lyrify/cast/GoogleTv.kt").readText())
+        val flags = Regex("CALLBACK_FLAG_\\w+").findAll(File("src/main/java/app/lyrify/cast/GoogleTv.kt").readText()).map { it.value }.toList()
+        assertEquals("the one search of KJB's own, for a TV that was missed", listOf("CALLBACK_FLAG_PERFORM_ACTIVE_SCAN"), flags)
+    }
+
+    @Test
+    fun `the TV connected last is searched for actively, found among others and picked, and the search is over then`() {
+        val router = MediaRouter.getInstance(app)
+        val home = object : MediaRouteProvider(app) {
+            var asked: MediaRouteDiscoveryRequest? = null
+            var picks = 0
+
+            override fun onDiscoveryRequestChanged(request: MediaRouteDiscoveryRequest?) {
+                asked = request
+            }
+
+            override fun onCreateRouteController(routeId: String): RouteController {
+                picks++
+                return object : RouteController() {}
+            }
+
+            fun has(vararg tvs: String) {
+                val fits = IntentFilter().apply { addCategory(CastMediaControlIntent.categoryForCast(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)) }
+                descriptor = MediaRouteProviderDescriptor.Builder().addRoutes(tvs.map { MediaRouteDescriptor.Builder(it, it).addControlFilter(fits).build() }).build()
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
+        val told = mutableListOf<String>()
+        val google = GoogleCast(app) {}
+        fun picked() = router.selectedRoute.name.takeUnless { router.selectedRoute.isDefault }
+        fun active() = home.asked?.isActiveScan == true
+        try {
+            router.addProvider(home)
+            home.has("Den", "Hall")
+            google.route = router.routes.single { it.name == "Den" }.id
+            home.has()
+            google.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CastTold::class.java)) { _, call, _ -> told += call.name } as CastTold)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("a search nobody asked for", false, active())
+
+            google.search(true)
+            home.has("Hall")
+            assertEquals(true, active())
+            assertEquals("another TV", null to false, picked() to ("onFound" in told))
+            home.has("Hall", "Den")
+            assertEquals("Den" to 1, picked() to told.count { it == "onFound" })
+            assertEquals("searched for on", false, active())
+
+            // There already, and still picked: only a new pick connects it.
+            google.search(true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Den" to 2, picked() to told.count { it == "onFound" })
+            assertEquals("picked anew", 2, home.picks)
+
+            router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+            home.has("Hall")
+            google.search(true)
+            google.search(false)
+            home.has("Hall", "Den")
+            assertEquals("found after the search was over", null to 2, picked() to told.count { it == "onFound" })
+            assertEquals(false, active())
+        } finally {
+            google.search(false)
+            router.removeProvider(home)
+        }
     }
 
     @Test

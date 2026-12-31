@@ -96,6 +96,12 @@ class TvEngine(
     /** What the TV has: the song playing first, then those after it. Empty while it has none of this queue. */
     private var given: List<Given> = emptyList()
 
+    /** What the TV had as the phone's address went: it may play on from what it has loaded, and is asked once it is back. */
+    private var left: List<Given> = emptyList()
+
+    /** That question's call, 0 when there is none: the song goes over anew from where the TV says it is. */
+    private var followCall = 0L
+
     /** Songs the TV is done with, taken back at its next word: it may still be reading them. */
     private var past: List<TvSong> = emptyList()
 
@@ -305,7 +311,7 @@ class TvEngine(
         pausedAgain = false
         when {
             phase == Phase.IDLE || phase == Phase.ENDED || loading?.isActive == true -> Unit
-            given.isEmpty() -> if (play && index >= 0) give()
+            given.isEmpty() && left.isEmpty() -> if (play && index >= 0) give()
             else -> {
                 playOwed = true
                 pay()
@@ -344,14 +350,22 @@ class TvEngine(
 
     // What the TV and its connection say
 
-    /** Songs are made ready by [songs] from now on, none while null: the addresses before are gone, so the song playing is handed over anew at its place. */
+    /** Songs are made ready by [songs] from now on, none while null: the addresses before are gone, so the song playing is handed over anew at its place, after a break at the TV's. */
     fun serve(songs: TvSongs?) = turn {
         this.songs = songs
+        if (followCall != 0L) return@turn
+        val had = given.takeWhile { it.call <= answered }
+        val played = isPlaying
         given = emptyList()
         past = emptyList()
         if (phase == Phase.LOADING || phase == Phase.PLAYING || phase == Phase.PAUSED) {
             rest()
             give()
+        }
+        // The phone's network may go a moment before the connection breaks.
+        if (had.isNotEmpty() && (lost || songs == null)) {
+            left = had
+            if (!lost) brokeAt = if (played) clock() else null
         }
     }
 
@@ -363,7 +377,7 @@ class TvEngine(
         lost = true
         behind = true
         lostAt = clock()
-        brokeAt = if (isPlaying) clock() else null
+        if (left.isEmpty()) brokeAt = if (isPlaying) clock() else null
         stopWaiting()
         val sure = given.takeWhile { it.call <= answered }.size
         if (sure < given.size || removals.any { it > answered }) anew = true
@@ -385,12 +399,18 @@ class TvEngine(
         }
         when {
             // Nothing is told of a load under way as it broke: it is made anew.
-            phase == Phase.LOST && given.isEmpty() -> give()
+            phase == Phase.LOST && given.isEmpty() && left.isEmpty() -> give()
             phase == Phase.LOST -> {
                 stand(Phase.LOADING, baseMs)
                 awayMs = brokeAt?.let { clock() - it } ?: 0
                 await()
-                port.ask()
+                val ask = port.ask()
+                if (left.isNotEmpty() || followCall != 0L) followCall = ask
+                if (left.isNotEmpty()) {
+                    given = left
+                    left = emptyList()
+                    loadCall = given.first().call
+                }
             }
             given.isEmpty() && loading?.isActive != true -> empty()
         }
@@ -430,7 +450,7 @@ class TvEngine(
         val next = at == 1 && endedItself() && uid in loaded
         log.failed(uid.takeIf { at == 0 || next }, code)
         // How it stands it says once it is back.
-        if (lost) return@turn
+        if (lost || followCall != 0L) return@turn
         when {
             // Which one it doesn't say: how it stands does.
             call == null -> {
@@ -469,6 +489,11 @@ class TvEngine(
         answered = report.answered
         heardAt = clock()
         gaveBack()
+        if (followCall != 0L) {
+            if (report.answered < followCall) return
+            // Without the phone it couldn't go on: no fault of the song.
+            if (report.doing == TvDoing.IDLE && (report.idle == null || report.idle == TvIdle.FAILED)) return turn { give() }
+        }
         if (loadRefused) {
             loadRefused = false
             // Idle, though on the same song: the round of Repeat one before this one.
@@ -500,6 +525,11 @@ class TvEngine(
         if (report.answered >= failedCall && (report.doing == TvDoing.PLAYING || report.doing == TvDoing.PAUSED)) failedAhead = true
         turn {
             when {
+                report.doing != TvDoing.IDLE && followCall != 0L -> {
+                    if (!seekOwed && report.answered >= seekCall) report.positionMs?.let { baseMs = it }
+                    if (!playOwed && report.answered >= playCall) playWhenReady = report.willPlay
+                    give()
+                }
                 report.doing != TvDoing.IDLE -> {
                     stands(report)
                     if (anew) {
@@ -638,6 +668,8 @@ class TvEngine(
         stand(Phase.LOADING, baseMs)
         _stuck.value = null
         bad = bad - item.uid
+        left = emptyList()
+        followCall = 0
         if (phoneOnly(item)) return stick(TvTrouble.PHONE_ONLY)
         cutFrom(0)
         loadCall = Long.MAX_VALUE
@@ -727,6 +759,8 @@ class TvEngine(
         stopWaiting()
         empty()
         cutFrom(0)
+        left = emptyList()
+        followCall = 0
         loadCall = Long.MAX_VALUE
         _stuck.value = null
         gaveBack()

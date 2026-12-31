@@ -231,6 +231,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
                 """call \d+ refused, unchanged (?:true|false), (?:$CODES|the TV has run out|not connected|the load failed|waited in vain|lost with the connection)""",
                 """connection broke, \d+""",
                 """connection back after \d+ ms""",
+                """looking for the TV again|the TV is there again, \d+ ms after the break""",
                 """ended, -?\d+, reason \d+, asked (?:true|false)""",
                 """the TV's error, $CODES, of (?:no song known|a song of \d+)""",
                 """no volume \([A-Za-z]{1,40}Exception\)""",

@@ -166,6 +166,7 @@ class TvLogTest {
         val lines = listOf(
             "Google's library did not start (Google Play services: 2)", "Google's library did not start (IllegalStateException)",
             "Google's library did not start (no answer in 10000 ms)", "no volume (IOException)", "ended, 2156, reason 2, asked false",
+            "looking for the TV again", "the TV is there again, 21000 ms after the break",
         )
         val log = log()
         (lines + listOf("TV picked, Wren's TV", "load 1 failed, Paper Lantern", "no volume (http://192.0.2.1/a)")).forEach { log.google("cast: $it") }
