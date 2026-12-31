@@ -214,7 +214,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
                 """(?:Google's library is ready|Google's library didn't start|list of TVs open|first TV seen|TV picked|connected, (?:no IPv4 address|IPv4)), \d+ ms after the tap""",
                 """Google's library did not start \((?:Google Play services: \d+|no answer in \d+ ms|null|[A-Za-z]{1,40}Exception)\)""",
                 """load \d+ failed, $CODES""",
-                """call \d+ refused, unchanged (?:true|false), (?:$CODES|the TV has run out|not connected)""",
+                """call \d+ refused, unchanged (?:true|false), (?:$CODES|the TV has run out|not connected|the load failed|waited in vain|lost with the connection)""",
                 """connection broke, \d+""",
                 """connection back after \d+ ms""",
                 """ended, -?\d+, reason \d+, asked (?:true|false)""",

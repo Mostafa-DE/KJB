@@ -109,8 +109,8 @@ private fun notStarted(context: Context, why: String): CastContext? {
 
 /**
  * [TvPort] over Google's Cast library ([CastSide]). A song is known on the TV by its address, new for each hand-over: what
- * the TV shows of an address from before a load is no answer to that load. [log] gets codes and times, never a name,
- * a title or an address.
+ * the TV shows of an address from before a load is no answer to that load. What follows a load waits for the load's answer,
+ * as the TV takes calls only for what it has loaded. [log] gets codes and times, never a name, a title or an address.
  */
 internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long, private val log: (String) -> Unit) : TvPort, CastTold {
     /** A call not answered yet: [song] is a load's first, [play] whether it asks for music. [heard]: the TV said how it stands since. */
@@ -119,8 +119,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     /** [WRONG]: told as such already. */
     private enum class Outcome { OPEN, DONE, WRONG, REPLACED }
 
-    /** Songs to take out by their addresses, waiting till the TV has said which numbers it gave them. */
-    private class Removal(val call: Call, val urls: Set<String>)
+    /** A call kept back: [go] sends it once it can go to the TV, and says whether it did. */
+    private class Waiting(val call: Call, val go: () -> Boolean)
 
     private class Handed(val uid: Long, val call: Long)
 
@@ -142,11 +142,24 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     private var open = emptyList<Call>()
     private val answered: Long get() = open.firstOrNull()?.let { it.number - 1 } ?: calls
     private var handed = emptyMap<String, Handed>()
-    private var removals = emptyList<Removal>()
 
-    /** Addresses the TV has given a number; the number itself is asked for as it is used. */
+    /** What came after a load not answered yet, in its order. */
+    private var held = emptyList<Waiting>()
+
+    /** Seeks to a song not begun yet, and removals till the TV has said which songs it has. */
+    private var waiting = emptyList<Waiting>()
+
+    /** Addresses the TV has given a number, or perhaps never got. */
     private var numbered = emptySet<String>()
+
+    /** Cleared, and nothing loaded since: a song of KJB's that the TV begins all the same is stopped. */
+    private var emptied = false
+    private var stopping = false
     private var last: TvReport? = null
+
+    /** The address [last] was told of, and the one last told as failed by the way the TV stood. */
+    private var lastUrl: String? = null
+    private var failedUrl: String? = null
 
     /** Whether music is wanted, by the last call for it or what the TV did since: while it loads it doesn't say. */
     private var plays = false
@@ -186,56 +199,143 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     private fun timed(what: String) = log("cast: $what, ${clock() - tappedAt} ms after the tap")
 
-    override fun load(songs: List<TvSong>, positionMs: Long, play: Boolean): Long = call(songs.first().uid, play) { call ->
-        forgetRemovals()
-        hand(songs, call)
-        tv.load(songs, positionMs, play) { answered(call, it) }
+    override fun load(songs: List<TvSong>, positionMs: Long, play: Boolean): Long {
+        overtake()
+        emptied = false
+        return call(songs.first().uid, play, waits = false) { call ->
+            hand(songs, call)
+            tv.load(songs, positionMs, play) { answered(call, it) }
+        }
     }
 
     override fun append(songs: List<TvSong>): Long = call { call ->
-        if (open.none { it.song != null } && reportOf(tv.status()).doing == TvDoing.IDLE) {
-            tv.post { answered(call, CastAnswer(CastStatusCodes.INVALID_REQUEST, code = "the TV has run out")) }
-        } else {
-            hand(songs, call)
-            tv.append(songs) { answered(call, it) }
+        when {
+            songs.isEmpty() -> ask(call)
+            open.none { it.song != null && it.outcome == Outcome.DONE } && reportOf(tv.status()).doing == TvDoing.IDLE ->
+                tv.post { answered(call, CastAnswer(CastStatusCodes.INVALID_REQUEST, code = "the TV has run out")) }
+            else -> {
+                hand(songs, call)
+                tv.append(songs) { answered(call, it) }
+            }
         }
     }
 
     override fun remove(uids: List<Long>): Long = call { call ->
-        removals = removals + Removal(call, handed.filterValues { it.uid in uids }.keys)
-        takeOut()
+        val urls = handed.filterValues { it.uid in uids }.keys
+        await(call) { takeOut(call, urls) }
     }
 
     override fun seek(uid: Long, positionMs: Long): Long = call { call ->
-        if (handed[tv.status()?.content]?.uid == uid) tv.seek(positionMs) { answered(call, it) } else ask(call)
+        await(call) {
+            val status = tv.status()
+            val url = current(status)
+            when {
+                // The load is answered, but the TV doesn't show its song yet.
+                open.any { it.song != null && it.outcome == Outcome.DONE } -> false
+                handed[url]?.uid != uid -> {
+                    ask(call)
+                    true
+                }
+                url != status?.content || status?.state == MediaStatus.PLAYER_STATE_LOADING -> false
+                else -> {
+                    tv.seek(positionMs) { answered(call, it) }
+                    true
+                }
+            }
+        }
     }
 
     override fun setPlaying(play: Boolean): Long = call(play = play) { call -> tv.setPlaying(play) { answered(call, it) } }
 
-    override fun clear(): Long = call { call ->
-        forgetRemovals()
-        if (tv.status() == null) ask(call) else tv.clear { answered(call, it) }
+    override fun clear(): Long {
+        overtake()
+        if (up) emptied = true
+        val number = call(send = ::stop)
+        // A load that is never answered holds up nothing for good.
+        tv.post(WAIT_MS) {
+            val clear = held.firstOrNull { it.call.number == number } ?: return@post
+            held = held - clear
+            clear.go()
+        }
+        return number
     }
 
-    override fun ask(): Long = call(send = ::ask)
+    override fun ask(): Long = call(waits = false, send = ::ask)
 
     override fun setVolume(volume: Float) = tv.setVolume(volume)
 
     override fun leave(stop: Boolean) {
-        if (!picked) return
+        if (!picked || leaving) return
         leaving = true
-        tv.leave(stop)
+        // On a TV not there yet nothing is KJB's.
+        tv.leave(stop && connected && !reportOf(tv.status()).theirs)
     }
 
-    private fun call(song: Long? = null, play: Boolean? = null, send: (Call) -> Unit): Long {
+    /** Whether the TV takes calls. */
+    private val up: Boolean get() = connected && !broken && !leaving
+    private val loading: Boolean get() = open.any { it.song != null && it.outcome == Outcome.OPEN }
+
+    private fun call(song: Long? = null, play: Boolean? = null, waits: Boolean = true, send: (Call) -> Unit): Long {
         val call = Call(++calls, song, play)
-        if (connected && !broken) {
-            open = open + call
-            send(call)
-        } else {
+        if (!up) {
             tv.post { events?.onRefused(call.number, unchanged = true, "not connected") }
+            return call.number
+        }
+        val late = waits && loading
+        open = open + call
+        if (late) {
+            held = held + Waiting(call) {
+                send(call)
+                true
+            }
+        } else {
+            send(call)
         }
         return call.number
+    }
+
+    /** What hasn't gone to the TV yet is overtaken by a load or a clear, which takes all the TV has. */
+    private fun overtake() {
+        (held + waiting).forEach { it.call.outcome = Outcome.REPLACED }
+        held = emptyList()
+        waiting = emptyList()
+    }
+
+    /** The load is answered: what came after it goes out in its order, or, not [loaded], is refused, but for a clear. */
+    private fun release(loaded: Boolean) {
+        // Told of a refusal, the engine may load anew: what it asks for after that waits for that load.
+        while (!loading) {
+            val next = held.firstOrNull() ?: return
+            held = held.drop(1)
+            next.call.heard = false
+            if (loaded || emptied) next.go() else wentWrong(next.call, CastAnswer(CastStatusCodes.INVALID_REQUEST, code = "the load failed"))
+        }
+    }
+
+    /** Sends [call] by [go] now, or as soon as it can go; the wait has an end, told as a refusal. */
+    private fun await(call: Call, go: () -> Boolean) {
+        if (go()) return
+        waiting = waiting + Waiting(call, go)
+        tv.post(WAIT_MS) {
+            if (waiting.none { it.call === call }) return@post
+            waiting = waiting.filterNot { it.call === call }
+            wentWrong(call, CastAnswer(CastStatusCodes.TIMEOUT, code = "waited in vain"))
+            ask(null)
+        }
+    }
+
+    private fun goOn() {
+        waiting = waiting.filterNot { next -> next.go().also { if (it) next.call.heard = false } }
+    }
+
+    /** Takes from the TV what KJB handed it, and nothing else; for [call], or because the TV began a song after a clear. */
+    private fun stop(call: Call?) {
+        if (stopping || current(tv.status()) == null) return ask(call)
+        stopping = true
+        tv.clear {
+            stopping = false
+            if (call != null) answered(call, it)
+        }
     }
 
     /** Asks the TV, for [call] or to hear it anew: its answer says how it stands, also when nothing changed. */
@@ -248,27 +348,36 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         handed = handed + songs.associate { it.url to Handed(it.uid, call.number) }
     }
 
-    /** What still waits for the TV's numbers goes with all the TV had. */
-    private fun forgetRemovals() {
-        val waiting = removals
-        removals = emptyList()
-        waiting.forEach { ask(it.call) }
-    }
-
     private fun answered(call: Call, answer: CastAnswer) {
-        if (call !in open) return
-        when {
-            answer.status == CastStatusCodes.SUCCESS -> call.outcome = Outcome.DONE
-            answer.status in REPLACED || answer.error == MediaError.ERROR_TYPE_LOAD_CANCELLED -> call.outcome = Outcome.REPLACED
-            else -> return wentWrong(call, answer)
+        if (call !in open || call.outcome != Outcome.OPEN) return
+        // Of a call lost as the connection breaks nothing is told, and that it broke comes after this.
+        if (answer.status == CastStatusCodes.DEVICE_CONNECTION_SUSPENDED && answer.code != LOST) {
+            return tv.post(WAIT_MS) { answered(call, answer.copy(code = LOST)) }
         }
-        if (settle()) report()
+        val done = answer.status == CastStatusCodes.SUCCESS
+        when {
+            done -> call.outcome = Outcome.DONE
+            answer.status in REPLACED || answer.error == MediaError.ERROR_TYPE_LOAD_CANCELLED -> {
+                call.outcome = Outcome.REPLACED
+                call.heard = false
+            }
+            else -> wentWrong(call, answer)
+        }
+        // What the TV shows may be from before the load: it is asked once more.
+        val unseen = done && call.song != null && (handed[current(tv.status())]?.call ?: 0) < call.number
+        if (unseen) call.heard = false
+        if (call.song != null) release(loaded = done)
+        if (settle()) {
+            goOn()
+            report()
+        }
+        if (unseen || call.outcome == Outcome.WRONG || call.outcome == Outcome.REPLACED && open.none { it.number > call.number && it.outcome in LIVE }) ask(null)
     }
 
     private fun wentWrong(call: Call, answer: CastAnswer) {
         call.outcome = Outcome.WRONG
         call.heard = false
-        if (call.song != null && (answer.error in SONG_FAILURES || answer.status == CastStatusCodes.MEDIA_ERROR)) {
+        if (call.song != null && (answer.error in SONG_FAILURES || answer.error == null && answer.status == CastStatusCodes.MEDIA_ERROR)) {
             log("cast: load ${call.number} failed, ${answer.code}")
             events?.onFailed(call.song, call.number, answer.code)
         } else {
@@ -282,13 +391,20 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
             }
             events?.onRefused(call.number, unchanged, answer.code)
         }
-        ask(null)
+    }
+
+    /** The address of the song the TV is on, of those KJB handed it; between two songs that is the next one. */
+    private fun current(status: CastStatus?): String? {
+        if (status == null) return null
+        val next = listOf(status.loading, status.after.takeIf { status.idle == MediaStatus.IDLE_REASON_FINISHED }).firstOrNull { it in handed }
+        val between = status.state == MediaStatus.PLAYER_STATE_IDLE || status.state == MediaStatus.PLAYER_STATE_LOADING
+        return next?.takeIf { between } ?: status.content?.takeIf { it in handed }
     }
 
     /** Lets go of the calls answered, in their order. Whether there were any. */
     private fun settle(): Boolean {
         val status = tv.status()
-        val shown = (handed[status?.content] ?: handed[status?.loading])?.call ?: 0
+        val shown = handed[current(status)]?.call ?: 0
         fun settled(call: Call) = when (call.outcome) {
             // A song of an older hand-over is still what the TV showed before; one it no longer has, or somebody else's, is news.
             Outcome.DONE -> call.heard && (call.song == null || shown == 0L || shown >= call.number)
@@ -296,42 +412,45 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
             else -> false
         }
         val done = open.withIndex().takeWhile { (at, call) ->
-            settled(call) || call.outcome == Outcome.REPLACED && open.drop(at + 1).any(::settled)
+            val later = open.drop(at + 1)
+            // Another phone's call may have taken its place: then no later one of KJB's answers for it.
+            settled(call) || call.outcome == Outcome.REPLACED && (later.any(::settled) || call.heard && later.none { it.outcome in LIVE })
         }.map { it.value }
         if (done.isEmpty()) return false
         open = open.drop(done.size)
         plays = done.lastOrNull { it.outcome == Outcome.DONE && it.play != null }?.play ?: plays
         done.lastOrNull { it.outcome == Outcome.DONE && it.song != null }?.let { load ->
             handed = handed.filterValues { it.call >= load.number }
-            last = last?.takeIf { report -> handed.values.any { it.uid == report.uid } }
+            last = last?.takeIf { lastUrl in handed }
         }
         return true
     }
 
-    /** Takes out what the TV has numbered. A song it numbered and no longer has is gone already; the one playing stays. */
-    private fun takeOut() {
-        if (removals.isEmpty()) return
+    /** Takes [urls] out once the TV has numbered them. One it no longer has is gone already, known once it has told all it has; the one it is on stays. */
+    private fun takeOut(call: Call, urls: Set<String>): Boolean {
         val there = tv.items()
-        numbered = numbered + there.keys
+        val ids = there.entries.mapNotNull { (id, url) -> url?.let { it to id } }.toMap()
+        numbered = numbered + ids.keys
         val status = tv.status()
-        val (ready, waiting) = removals.partition { removal -> status == null || removal.urls.all { it in numbered || it !in handed } }
-        removals = waiting
-        ready.forEach { removal ->
-            val ids = (removal.urls - setOfNotNull(status?.content)).mapNotNull(there::get)
-            removal.call.heard = false
-            if (ids.isEmpty()) ask(removal.call) else tv.remove(ids) { answered(removal.call, it) }
-        }
+        val all = null !in there.values
+        if (status != null && !urls.all { it in ids || it !in handed || all && it in numbered }) return false
+        val out = (urls - setOfNotNull(status?.content, current(status))).mapNotNull(ids::get)
+        if (out.isEmpty()) ask(call) else tv.remove(out) { answered(call, it) }
+        return true
     }
 
     private fun report() {
         val status = tv.status()
-        val before = last
+        // The TV may stand idle for a failed song without an error of its own, or load the next one already: told first, as the report is of what follows.
+        val broke = if (status?.idle == MediaStatus.IDLE_REASON_ERROR && status.content != failedUrl) handed[status.content] else null
+        if (broke != null) {
+            failedUrl = status?.content
+            events?.onFailed(broke.uid, broke.call, "IDLE_REASON_ERROR")
+        }
         val report = reportOf(status)
         last = report
+        if (report.uid != null) lastUrl = current(status) ?: lastUrl
         events?.onReport(report)
-        val song = handed[status?.content]
-        // The TV may stand idle for a failed song without an error of its own.
-        if (report.idle == TvIdle.FAILED && song != null && (before?.idle != TvIdle.FAILED || before.uid != song.uid)) events?.onFailed(song.uid, song.call, "IDLE_REASON_ERROR")
     }
 
     private fun reportOf(status: CastStatus?): TvReport {
@@ -343,20 +462,20 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
             MediaStatus.PLAYER_STATE_IDLE -> TvDoing.IDLE
             else -> TvDoing.LOADING
         }
-        val song = handed[status.content]
-        val next = handed[status.loading] ?: handed[status.after].takeIf { status.idle == MediaStatus.IDLE_REASON_FINISHED }
+        val url = current(status)
+        val song = handed[url]
         val wanted = open.lastOrNull { it.play != null && it.outcome != Outcome.WRONG }?.play ?: plays
         val willPlay = doing == TvDoing.PLAYING || doing == TvDoing.LOADING && wanted
         val uid = song?.uid ?: last?.uid?.takeIf { doing == TvDoing.IDLE }
         return when {
-            next != null && (doing == TvDoing.IDLE || status.state == MediaStatus.PLAYER_STATE_LOADING) -> TvReport(answered, TvDoing.LOADING, next.uid, null, willPlay = wanted)
-            song == null && next == null && (status.content ?: status.loading) != null -> TvReport(answered, doing, null, null, willPlay = willPlay, theirs = true)
+            song != null && url != status.content -> TvReport(answered, TvDoing.LOADING, song.uid, null, willPlay = wanted)
+            song == null && (status.content ?: status.loading) != null -> TvReport(answered, doing, null, null, willPlay = willPlay, theirs = true)
             else -> TvReport(
                 answered = answered,
                 doing = doing,
                 uid = uid,
                 // Idle, the TV has let go of the song and with it of the place.
-                positionMs = if (doing == TvDoing.IDLE) last?.takeIf { it.uid == uid }?.positionMs else status.positionMs,
+                positionMs = if (doing == TvDoing.IDLE) last?.takeIf { url == null || url == lastUrl }?.positionMs else status.positionMs,
                 durationMs = status.durationMs.takeIf { it > 0 },
                 idle = if (doing == TvDoing.IDLE) idleOf(status.idle) else null,
                 willPlay = willPlay,
@@ -389,8 +508,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     }
 
     override fun onStarted(name: String?, address: Inet4Address?) {
-        // Left while it was still connecting.
-        if (leaving) return tv.leave(stop = true)
+        // Left while it was still connecting; what plays there isn't KJB's.
+        if (leaving) return tv.leave(stop = false)
         picked = true
         connected = true
         timed("connected, ${if (address == null) "no IPv4 address" else "IPv4"}")
@@ -403,8 +522,9 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         log("cast: connection broke, $reason")
         broken = true
         brokeAt = clock()
-        open = emptyList()
-        removals = emptyList()
+        // Perhaps the TV never got what was under way.
+        numbered = numbered + handed.filterValues { song -> open.any { it.number == song.call } }.keys
+        drop()
         events?.onBroken()
     }
 
@@ -425,7 +545,21 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         if (!picked) return
         val asked = leaving || reason in BY_THE_PERSON
         log("cast: ended, $status, reason $reason, asked $asked")
+        if (!asked && connected && reason == CastReasonCodes.RECEIVER_APP_NOT_RUNNING) {
+            // Another app took the TV over.
+            leaving = true
+            drop()
+            events?.onReport(TvReport(calls, TvDoing.IDLE, null, null, theirs = true))
+        }
         end(asked)
+    }
+
+    /** Of the calls under way nothing more is told. */
+    private fun drop() {
+        open = emptyList()
+        held = emptyList()
+        waiting = emptyList()
+        stopping = false
     }
 
     private fun end(asked: Boolean) {
@@ -433,36 +567,38 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         connected = false
         broken = false
         leaving = false
-        open = emptyList()
+        drop()
         handed = emptyMap()
-        removals = emptyList()
         numbered = emptySet()
+        emptied = false
         last = null
         plays = false
         events?.onEnded(asked)
     }
 
     override fun onStatus() {
-        if (!connected || broken) return
+        if (!up) return
         open.forEach { it.heard = true }
         settle()
         when (tv.status()?.state) {
             MediaStatus.PLAYER_STATE_PLAYING -> plays = true
             MediaStatus.PLAYER_STATE_PAUSED -> plays = false
         }
-        takeOut()
+        goOn()
         report()
+        // A load that landed after its clear.
+        if (emptied && !stopping && held.isEmpty() && reportOf(tv.status()).let { it.uid != null && it.doing != TvDoing.IDLE }) stop(null)
     }
 
-    override fun onItems() = takeOut()
+    override fun onItems() = goOn()
 
     override fun onError(error: String?, code: String) {
-        if (error !in SONG_FAILURES) return
-        // Google's error names no song: it is the one the TV was on its way to. While one plays or is paused, it may be a later one.
+        if (error !in SONG_FAILURES || !up) return
+        // Google's error names no song: it is the one the TV stands broken at. Otherwise it may be the one before or a later one.
         val status = tv.status()
         val load = open.lastOrNull { it.song != null }
         val song = when {
-            load == null -> handed[status?.loading] ?: handed[status?.content].takeUnless { status?.state in setOf(MediaStatus.PLAYER_STATE_PLAYING, MediaStatus.PLAYER_STATE_PAUSED) }
+            load == null -> handed[status?.content].takeIf { status?.idle == MediaStatus.IDLE_REASON_ERROR }
             // The TV still shows the song before; a load not answered yet is told by its answer.
             load.outcome == Outcome.DONE && load.song != null -> Handed(load.song, load.number)
             else -> null
@@ -473,10 +609,13 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     }
 
     override fun onVolume(volume: Float?) {
-        events?.onVolume(volume)
+        if (up) events?.onVolume(volume)
     }
 
     companion object {
+        /** The longest a call is kept back, but for one that a load holds up. */
+        private const val WAIT_MS = 10_000L
+        private const val LOST = "lost with the connection"
         private var made: GoogleTv? = null
 
         /**
@@ -491,8 +630,14 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         /** A call that a later one took the place of: the later one's answer is its own. */
         private val REPLACED = setOf(CastStatusCodes.REPLACED, CastStatusCodes.CANCELED)
 
+        /** Calls whose answer, or its effect, is still to come. */
+        private val LIVE = setOf(Outcome.OPEN, Outcome.DONE)
+
         /** What says for sure that the TV did nothing; after anything else nobody knows. */
-        private val UNCHANGED = setOf(CastStatusCodes.INVALID_REQUEST, CastStatusCodes.APPLICATION_NOT_RUNNING)
+        private val UNCHANGED = setOf(
+            CastStatusCodes.INVALID_REQUEST, CastStatusCodes.APPLICATION_NOT_RUNNING,
+            CastStatusCodes.MESSAGE_TOO_LARGE, CastStatusCodes.MESSAGE_SEND_BUFFER_TOO_FULL,
+        )
         private val UNCHANGED_ERRORS = setOf(MediaError.ERROR_TYPE_INVALID_REQUEST, MediaError.ERROR_TYPE_INVALID_PLAYER_STATE)
         private val SONG_FAILURES = setOf(MediaError.ERROR_TYPE_LOAD_FAILED, MediaError.ERROR_TYPE_ERROR)
         private val BY_THE_PERSON = setOf(CastReasonCodes.CASTING_STOPPED, CastReasonCodes.CASTING_ROUTE_CHANGED, CastReasonCodes.CAST_CANCELLED)
@@ -511,7 +656,10 @@ internal data class CastStatus(
     val after: String? = null,
     val positionMs: Long = 0,
     val durationMs: Long = MediaInfo.UNKNOWN_DURATION,
-)
+) {
+    /** Never an address: a log or a test failure shows how the TV stands only. */
+    override fun toString(): String = "CastStatus($state, $idle, $positionMs)"
+}
 
 /**
  * Google's library as [GoogleTv] uses it, for the tests to stand in for. Main thread, both ways. Each call is answered once,
@@ -535,15 +683,15 @@ internal interface CastSide {
     fun ask(answer: (CastAnswer) -> Unit)
     fun status(): CastStatus?
 
-    /** The TV's own numbers of the songs it has, by their address, as far as it has told; the rest is asked for, and [CastTold.onItems] follows. */
-    fun items(): Map<String, Int>
+    /** The addresses of the songs the TV has, by its own numbers; null for one it hasn't told: that is asked for, and [CastTold.onItems] follows. */
+    fun items(): Map<Int, String?>
     fun setVolume(volume: Float)
 
     /** Its end comes later, never from inside this. */
     fun leave(stop: Boolean)
 
-    /** Runs [run] once this has returned. */
-    fun post(run: () -> Unit)
+    /** Runs [run] once this has returned, [delayMs] later. */
+    fun post(delayMs: Long = 0, run: () -> Unit)
 }
 
 internal interface CastTold {
@@ -589,6 +737,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
         }
 
         override fun onSessionStarted(session: CastSession, sessionId: String) {
+            addresses = emptyMap()
             attach(session)
             told?.onStarted(session.castDevice?.friendlyName, addressOf(session))
             tellVolume()
@@ -597,7 +746,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
         override fun onSessionStartFailed(session: CastSession, error: Int) = ended(session, error)
 
         override fun onSessionSuspended(session: CastSession, reason: Int) {
-            told?.onBroken(reason)
+            if (session === this@GoogleCast.session) told?.onBroken(reason)
         }
 
         override fun onSessionResuming(session: CastSession, sessionId: String) = Unit
@@ -619,6 +768,8 @@ internal class GoogleCast(private val context: Context, private val log: (String
             told?.onStatus()
         }
 
+        override fun onQueueStatusUpdated() = onStatusUpdated()
+
         override fun onMediaError(error: MediaError) {
             told?.onError(error.type, codeOf(error))
         }
@@ -632,6 +783,8 @@ internal class GoogleCast(private val context: Context, private val log: (String
         override fun mediaQueueChanged() {
             told?.onItems()
         }
+
+        override fun itemsUpdatedAtIndexes(indexes: IntArray) = mediaQueueChanged()
     }
 
     private val device = object : Cast.Listener() {
@@ -673,7 +826,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
                 told?.onSeen()
             }
         }
-        val gone = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_DESTROY) shown.dismiss() }
+        val gone = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) shown.dismiss() }
         shown.setOnDismissListener {
             dialog = null
             router.removeCallback(seen)
@@ -703,7 +856,6 @@ internal class GoogleCast(private val context: Context, private val log: (String
         session.remoteMediaClient?.unregisterCallback(player)
         session.remoteMediaClient?.mediaQueue?.unregisterCallback(queue)
         this.session = null
-        addresses = emptyMap()
     }
 
     private fun ended(session: CastSession, status: Int) {
@@ -745,8 +897,6 @@ internal class GoogleCast(private val context: Context, private val log: (String
         }
     }
 
-    private fun codeOf(error: MediaError) = "${error.type} ${error.reason} ${error.detailedErrorCode}"
-
     override fun status(): CastStatus? {
         val client = session?.remoteMediaClient ?: return null
         val status = client.mediaStatus ?: return null
@@ -762,11 +912,11 @@ internal class GoogleCast(private val context: Context, private val log: (String
         )
     }
 
-    override fun items(): Map<String, Int> {
+    override fun items(): Map<Int, String?> {
         val queue = session?.remoteMediaClient?.mediaQueue ?: return emptyMap()
         val ids = queue.itemIds
         ids.forEachIndexed { index, id -> if (id !in addresses) queue.getItemAtIndex(index, true)?.let(::learn) }
-        return ids.toList().mapNotNull { id -> addresses[id]?.let { it to id } }.toMap()
+        return ids.associateWith(addresses::get)
     }
 
     private fun learn(item: MediaQueueItem) {
@@ -803,10 +953,26 @@ internal class GoogleCast(private val context: Context, private val log: (String
         if (session == null && latest != null) MediaRouter.getInstance(context).unselect(MediaRouter.UNSELECT_REASON_STOPPED)
     }
 
-    override fun post(run: () -> Unit) {
-        main.post(run)
+    override fun post(delayMs: Long, run: () -> Unit) {
+        main.postDelayed(run, delayMs)
     }
 }
+
+/** What went wrong, for the log, in Google's own words alone: the TV may put any others there. */
+internal fun codeOf(error: MediaError): String =
+    listOf(error.type, error.reason).joinToString(" ") { word -> if (word == null || word in WORDS) "$word" else "OTHER_WORD" } + " ${error.detailedErrorCode}"
+
+private val WORDS = setOf(
+    MediaError.ERROR_TYPE_ERROR, MediaError.ERROR_TYPE_INVALID_PLAYER_STATE, MediaError.ERROR_TYPE_INVALID_REQUEST,
+    MediaError.ERROR_TYPE_LOAD_CANCELLED, MediaError.ERROR_TYPE_LOAD_FAILED,
+    MediaError.ERROR_REASON_APP_ERROR, MediaError.ERROR_REASON_AUTHENTICATION_EXPIRED, MediaError.ERROR_REASON_CONCURRENT_STREAM_LIMIT,
+    MediaError.ERROR_REASON_CONTENT_ALREADY_PLAYING, MediaError.ERROR_REASON_CONTENT_FILTERED, MediaError.ERROR_REASON_DUPLICATE_REQUEST_ID,
+    MediaError.ERROR_REASON_END_OF_QUEUE, MediaError.ERROR_REASON_GENERIC_LOAD_ERROR, MediaError.ERROR_REASON_INVALID_COMMAND,
+    MediaError.ERROR_REASON_INVALID_MEDIA_SESSION_ID, MediaError.ERROR_REASON_INVALID_PARAMS, MediaError.ERROR_REASON_INVALID_REQUEST,
+    MediaError.ERROR_REASON_LANGUAGE_NOT_SUPPORTED, MediaError.ERROR_REASON_NOT_AVAILABLE_IN_REGION, MediaError.ERROR_REASON_NOT_SUPPORTED,
+    MediaError.ERROR_REASON_PARENTAL_CONTROL_RESTRICTED, MediaError.ERROR_REASON_PREMIUM_ACCOUNT_REQUIRED,
+    MediaError.ERROR_REASON_SKIP_LIMIT_REACHED, MediaError.ERROR_REASON_VIDEO_DEVICE_REQUIRED,
+)
 
 /** Google's list of the TVs [selector] fits, or without one its card for the TV connected. */
 internal fun tvDialog(activity: ComponentActivity, dark: Boolean, selector: MediaRouteSelector?): Dialog {

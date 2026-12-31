@@ -11,6 +11,7 @@ import app.lyrify.R
 import app.lyrify.ui.AndroidUiGraph
 import app.lyrify.ui.ToastState
 import app.lyrify.SHARED_SOURCE_ROOTS
+import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastContext
@@ -205,6 +206,25 @@ class GoogleTvTest {
         assertEquals("answered", true, got.isCompleted)
         assertSame(made, got.getCompleted())
         assertEquals(emptyList<String>(), ShadowLog.getLogs().map { it.msg }.filter { it.startsWith("cast: ") })
+    }
+
+    @Test
+    fun `Google's list closes as its screen goes out of sight`() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val google = GoogleCast(app) {}
+        google.choose(screen.get(), dark = true)
+        assertEquals(true, google.choosing)
+        screen.pause().stop()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(false, google.choosing)
+    }
+
+    @Test
+    fun `what the TV says went wrong is told in Google's own words, and no others`() {
+        fun said(type: String?, reason: String?, code: Int?) = codeOf(MediaError.Builder().setType(type).setReason(reason).setDetailedErrorCode(code).build())
+        assertEquals("LOAD_FAILED null 104", said(MediaError.ERROR_TYPE_LOAD_FAILED, null, 104))
+        assertEquals("INVALID_REQUEST INVALID_MEDIA_SESSION_ID null", said(MediaError.ERROR_TYPE_INVALID_REQUEST, MediaError.ERROR_REASON_INVALID_MEDIA_SESSION_ID, null))
+        assertEquals("ERROR OTHER_WORD 905", said(MediaError.ERROR_TYPE_ERROR, "PAPER_LANTERN", 905))
     }
 
     @Test

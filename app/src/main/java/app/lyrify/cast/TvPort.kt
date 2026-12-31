@@ -29,7 +29,8 @@ data class TvSong(
  *   answers from inside the call: what it did is in the first [TvReport] whose [TvReport.answered] has reached its number.
  * - One that went wrong is told by [TvEvents.onFailed] or [TvEvents.onRefused], never by both; the port then asks the TV,
  *   and the report that follows says how it stands. A TV gone silent gives none: how long to wait is the engine's.
- * - Of a call overtaken by a newer one of the same kind nothing is told: the newer one's outcome counts.
+ * - Of a call overtaken by a newer one of the same kind nothing is told, nor of one that a load or a clear came after before
+ *   it had gone to the TV: the newer one's outcome counts.
  * - With no TV connected, or while the connection is broken, every call is refused, unchanged. Of the calls under way when
  *   it broke nothing is told: the first report after the return counts.
  * - The TV goes from a song to the next one handed by itself, and stands idle after the last. It never repeats or shuffles.
@@ -46,10 +47,10 @@ interface TvPort {
     /** [songs], one at least, in place of all it had: the first from [positionMs], playing or paused as [play] says. */
     fun load(songs: List<TvSong>, positionMs: Long, play: Boolean): Long
 
-    /** [songs] after the last one it has; the song playing goes on undisturbed. Refused, unchanged, by a TV that ran out already. */
+    /** [songs] after the last one it has; the song playing goes on undisturbed. Refused, unchanged, by a TV that ran out already, or when the load before it failed. */
     fun append(songs: List<TvSong>): Long
 
-    /** The songs [uids] taken out. One it has begun meanwhile stays, as the next report shows; one it doesn't have any more is no fault. */
+    /** The songs [uids] taken out. One it has begun meanwhile stays, as the next report shows; one it doesn't have any more is no fault. Refused, not unchanged, when the TV doesn't say in time which songs it has. */
     fun remove(uids: List<Long>): Long
 
     /** To [positionMs] in the song [uid]; nothing when the TV is on another one by then. */
@@ -90,7 +91,7 @@ interface TvEvents {
     /** The connection broke, and may come back by itself: [onConnected] or [onEnded] follows, how soon nobody promises. */
     fun onBroken()
 
-    /** No connection any more, nor an attempt at one. [asked]: by [TvPort.leave], the person's own "stop" in the cast button or another TV picked there; else it failed or broke for good. */
+    /** No connection any more, nor an attempt at one. [asked]: by [TvPort.leave], the person's own "stop" in the cast button or another TV picked there; else it failed or broke for good. One that another app took over is told as a report with [TvReport.theirs] first. */
     fun onEnded(asked: Boolean)
 
     /** Each time the TV says how it stands, and as the answer to a call. Not at even times: a TV that plays on may say nothing. */
@@ -99,7 +100,7 @@ interface TvEvents {
     /**
      * The TV couldn't load or play the song [uid] that the [load][TvPort.load] or [append][TvPort.append] numbered [call]
      * handed it, with its own [code] for the log. Both null for a later song when the TV doesn't say which. It may have gone
-     * on to the next song by itself, one failure may be told more than once, and one of an older load may come late.
+     * on to the next song by itself, which is reported after this; one failure may be told more than once, and one of an older load may come late.
      */
     fun onFailed(uid: Long?, call: Long?, code: String?)
 
