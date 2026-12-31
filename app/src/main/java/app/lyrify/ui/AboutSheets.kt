@@ -35,6 +35,7 @@ import app.lyrify.addon.AddonInstalls
 import app.lyrify.addon.InstallFailure
 import app.lyrify.addon.InstallState
 import app.lyrify.addon.KjbAddons
+import app.lyrify.cast.TvLog
 import app.lyrify.crash.CrashEntry
 import app.lyrify.crash.CrashLog
 import app.lyrify.update.AddonUpdate
@@ -242,16 +243,19 @@ fun crashLine(refresh: Any?): String {
     return if (count == 0) stringResource(R.string.crashes_none) else pluralStringResource(R.plurals.crashes_kept, count, count)
 }
 
-/** The crash reports sheet's two steps: the list, and one crash. */
+/** The crash reports sheet's steps: the list, one crash, and the log of a TV session. */
 private sealed interface CrashStep {
     data object List : CrashStep
 
     data class One(val entry: CrashEntry) : CrashStep
+
+    data object Tv : CrashStep
 }
 
 /**
  * Settings > About > Crash reports: the crashes kept on the phone (when, the KJB version, the exception), one crash's
- * whole report with Share (only then does it leave the phone, where the user sends it), and Clear.
+ * whole report with Share (only then does it leave the phone, where the user sends it), and Clear. Once music played on a
+ * TV, what is kept of that ([TvLog]) too, shown and shared the same way.
  */
 @Composable
 fun CrashReportsSheet(onDismiss: () -> Unit) {
@@ -262,10 +266,16 @@ fun CrashReportsSheet(onDismiss: () -> Unit) {
     var reads by remember { mutableIntStateOf(0) }
     var clearing by remember { mutableStateOf(false) }
     val entries by produceState<List<CrashEntry>?>(null, reads) { value = withContext(Dispatchers.IO) { store.list() } }
+    val tvLog = remember(context) { TvLog.of(context) }
+    val tv by produceState("", reads) { value = withContext(Dispatchers.IO) { tvLog.text() } }
     SheetFlow(step, onDismiss) { at ->
         when (at) {
-            CrashStep.List -> CrashList(entries, onOpen = { step = CrashStep.One(it) }, onClear = { clearing = true }, onDismiss = onDismiss)
-            is CrashStep.One -> CrashOne(at.entry, read = { withContext(Dispatchers.IO) { store.read(it) } }, onBack = { step = CrashStep.List }, onDismiss = onDismiss)
+            CrashStep.List -> CrashList(entries, tv.isNotEmpty(), onOpen = { step = CrashStep.One(it) }, onTv = { step = CrashStep.Tv }, onClear = { clearing = true }, onDismiss = onDismiss)
+            is CrashStep.One -> {
+                val text by produceState<String?>(null, at.entry) { value = withContext(Dispatchers.IO) { store.read(at.entry.id) } }
+                CrashOne(at.entry.headline.substringAfterLast('.'), stringResource(R.string.crashes_row, crashTime(context, at.entry.at), at.entry.app), text, CRASH_SUBJECT, onBack = { step = CrashStep.List }, onDismiss = onDismiss)
+            }
+            CrashStep.Tv -> CrashOne(stringResource(R.string.crashes_tv), stringResource(R.string.crashes_tv_line), tv, TV_LOG_SUBJECT, onBack = { step = CrashStep.List }, onDismiss = onDismiss)
         }
     }
     if (clearing) {
@@ -276,7 +286,10 @@ fun CrashReportsSheet(onDismiss: () -> Unit) {
             onConfirm = {
                 clearing = false
                 scope.launch {
-                    withContext(Dispatchers.IO) { store.clear() }
+                    withContext(Dispatchers.IO) {
+                        store.clear()
+                        tvLog.clear()
+                    }
                     reads++
                 }
             },
@@ -286,11 +299,11 @@ fun CrashReportsSheet(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun CrashList(entries: List<CrashEntry>?, onOpen: (CrashEntry) -> Unit, onClear: () -> Unit, onDismiss: () -> Unit) {
+private fun CrashList(entries: List<CrashEntry>?, tv: Boolean, onOpen: (CrashEntry) -> Unit, onTv: () -> Unit, onClear: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     LyrifySheet(
         onDismiss = onDismiss,
-        footer = if (entries.isNullOrEmpty()) {
+        footer = if (entries.isNullOrEmpty() && !tv) {
             null
         } else {
             { LyrifyButton(stringResource(R.string.crashes_clear), onClick = onClear, kind = ButtonKind.DESTRUCTIVE, modifier = Modifier.fillMaxWidth()) }
@@ -316,18 +329,30 @@ private fun CrashList(entries: List<CrashEntry>?, onOpen: (CrashEntry) -> Unit, 
                 }
             }
         }
+        if (tv) GroupedRows {
+            GroupedRow(
+                R.drawable.ic_tv,
+                stringResource(R.string.crashes_tv),
+                tile = MaterialTheme.colorScheme.surfaceContainerHighest,
+                onTile = MaterialTheme.colorScheme.onSurfaceVariant,
+                first = true,
+                supporting = { Text(stringResource(R.string.crashes_tv_line)) },
+                onClick = onTv,
+                trailing = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(20.dp)) },
+            )
+        }
     }
 }
 
+/** One crash, or the log of a TV session: its [title] and [line], its whole [text] once read, and Share with [subject]. */
 @Composable
-private fun CrashOne(entry: CrashEntry, read: suspend (String) -> String?, onBack: () -> Unit, onDismiss: () -> Unit) {
+private fun CrashOne(title: String, line: String, text: String?, subject: String, onBack: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
-    val text by produceState<String?>(null, entry) { value = read(entry.id) }
     val share = { report: String ->
-        if (shareCrashReport(context, report) != Shared.Opened) {
+        if (shareCrashReport(context, report, subject) != Shared.Opened) {
             scope.launch { toasts.show(Toast(resources.getString(R.string.crashes_share_failed), R.drawable.ic_error, Tone.ERROR)) }
         }
     }
@@ -339,8 +364,8 @@ private fun CrashOne(entry: CrashEntry, read: suspend (String) -> String?, onBac
             LyrifyButton(stringResource(R.string.crashes_back), onClick = onBack, kind = ButtonKind.GHOST, modifier = Modifier.fillMaxWidth())
         },
     ) {
-        Text(entry.headline.substringAfterLast('.'), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-        Text(stringResource(R.string.crashes_row, crashTime(context, entry.at), entry.app), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SelectionContainer {
             Text(text.orEmpty(), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
         }

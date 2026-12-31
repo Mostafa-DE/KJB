@@ -1,0 +1,236 @@
+package app.lyrify.cast
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import app.lyrify.overnight.AiRunLog
+import java.io.File
+import java.time.ZoneOffset
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** The log of a TV session: what each call writes, what never gets in, and that it stays small. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class TvLogTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private var now = 5_000L
+    private val file: File get() = File(folder.root, "cast/tv.log")
+
+    private fun log(scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined), maxBytes: Long = TvLog.MAX_BYTES) =
+        TvLog(AiRunLog(file, clock = { 0 }, zone = ZoneOffset.UTC, maxBytes = maxBytes), "KJB 1", scope) { now }
+
+    /** What is kept, without each line's time. */
+    private fun TvLog.lines(): List<String> = text().lines().filter { it.isNotEmpty() }.map { it.removePrefix("01-01 00:00:00 ") }
+
+    private fun playing(answered: Long, uid: Long, positionMs: Long, durationMs: Long? = 200_000) = TvReport(answered, TvDoing.PLAYING, uid, positionMs, durationMs)
+
+    @Test
+    fun `a session from the pick to the way back, each step once`() {
+        val log = log()
+        log.state(TvState.Phone(near = true))
+        log.state(TvState.Connecting("Wren's TV"))
+        log.state(TvState.On(null))
+        log.state(TvState.On("Wren's TV"))
+        log.state(TvState.On("Wren's TV", TvStuck(7, TvTrouble.CANT_PLAY)))
+        log.state(TvState.Lost("Wren's TV"))
+        log.state(TvState.Phone(near = false, left = TvLeft.LOST))
+        log.state(TvState.Phone(near = true, left = TvLeft.LOST))
+
+        assertEquals(
+            listOf("KJB 1", "connecting", "on the TV", "on the TV, stuck: CANT_PLAY", "connection broken", "on the phone, LOST"),
+            log.lines(),
+        )
+    }
+
+    @Test
+    fun `a load is asked and answered with its time, whatever older reports come between`() {
+        val log = log()
+        log.load(4, "audio/MP4", 30L * 1024 * 1024, 15_000, play = true)
+        now += 200
+        log.report(playing(answered = 3, uid = 6, positionMs = 90_000))
+        now += 112
+        log.report(playing(answered = 4, uid = 7, positionMs = 15_001))
+        now += 100
+        log.report(playing(answered = 5, uid = 7, positionMs = 15_101))
+
+        assertEquals(listOf("load 4: audio/mp4, under 50 MB, playing from 15000 ms", "load 4 answered after 312 ms", "PLAYING at 15001 ms"), log.lines())
+    }
+
+    @Test
+    fun `the size is a class, never the file's own`() {
+        val log = log()
+        listOf(0L, 1_048_575L, 1_048_576L, 104_857_599L, 104_857_600L).forEach { log.load(1, "audio/flac", it, 0, play = false) }
+
+        assertEquals(listOf("under 1 MB", "under 1 MB", "under 5 MB", "under 100 MB", "100 MB or more"), log.lines().map { it.removePrefix("load 1: audio/flac, ").removeSuffix(", paused from 0 ms") })
+    }
+
+    @Test
+    fun `the place is written once a minute, and at each change`() {
+        val log = log()
+        repeat(25) {
+            log.report(playing(answered = 1, uid = 7, positionMs = it * 5_000L))
+            now += 5_000
+        }
+        log.report(TvReport(1, TvDoing.PAUSED, 7, 121_000))
+
+        assertEquals(listOf("PLAYING at 0 ms", "PLAYING at 60000 ms", "PLAYING at 120000 ms", "PAUSED at 121000 ms"), log.lines())
+    }
+
+    @Test
+    fun `why a song ended, by itself or not`() {
+        val log = log()
+        log.report(playing(answered = 1, uid = 7, positionMs = 191_000))
+        log.report(playing(answered = 1, uid = 8, positionMs = 0))
+        log.report(TvReport(1, TvDoing.PLAYING, null, null, theirs = true))
+        log.report(playing(answered = 1, uid = 9, positionMs = 40, durationMs = null))
+        log.report(TvReport(1, TvDoing.IDLE, null, 0, idle = TvIdle.FINISHED))
+
+        assertEquals(
+            listOf(
+                "PLAYING at 191000 ms", "song over, last heard of at 191000 ms, near its end",
+                "PLAYING at 0 ms", "song over, last heard of at 0 ms, not near its end",
+                "PLAYING, somebody else's, place unknown",
+                "PLAYING at 40 ms", "song over, last heard of at 40 ms, its length unknown",
+                "IDLE FINISHED at 0 ms",
+            ),
+            log.lines(),
+        )
+    }
+
+    @Test
+    fun `the server's lines are told once a load each, without a file's size`() {
+        val log = log()
+        val stranger = "cast: hung up on IPv4, same network, not the phone's own address, "
+        log.server(stranger + "nothing handed out yet")
+        log.load(1, "audio/mpeg", 5, 0, play = true)
+        now += 180
+        repeat(3) {
+            log.server("cast: GET audio 206, ${131_072 + it} bytes")
+            log.server(stranger + "${200 + it} ms after the last hand-out")
+        }
+        log.server("cast: GET audio 206, 7 bytes, last")
+        log.server("cast: connection ended, SocketException")
+        log.load(2, "audio/mpeg", 5, 0, play = true)
+        log.server("cast: GET audio 206, 131072 bytes")
+
+        assertEquals(
+            listOf(
+                "server: hung up on IPv4, same network, not the phone's own address, nothing handed out yet, before any load",
+                "server: GET audio 206, 180 ms after the load",
+                "server: hung up on IPv4, same network, not the phone's own address, 200 ms after the last hand-out, 180 ms after the load",
+                "server: GET audio 206, last, 180 ms after the load",
+                "server: connection ended, SocketException, 180 ms after the load",
+                "server: GET audio 206, 0 ms after the load",
+            ),
+            log.lines().filter { "server" in it },
+        )
+    }
+
+    @Test
+    fun `each line the server writes is told in its own words`() {
+        val lines = listOf(
+            "GET application 206, last", "HEAD image 200", "404", "hung up on IPv4, another network, the phone's own address, nothing handed out yet",
+            "hung up on IPv4, unknown network, not the phone's own address, nothing handed out yet",
+            "hung up on an unknown one, networks not read, SocketException", "strangers hung up on: 3, connections beyond 8 threads: 1",
+            "the connection that stood still longest made room", "no connection taken, SocketException", "not opened, FileNotFoundException",
+            "a song not read, InterruptedIOException", "no server, BindException",
+            "the phone refused the network callback, asked again each minute", "the phone took the network callback",
+        )
+        val log = log()
+        lines.forEach { log.server("cast: $it") }
+
+        assertEquals(lines.map { "server: $it, before any load" }, log.lines().filter { "server" in it })
+    }
+
+    @Test
+    fun `a refused load waits for no answer, and a failure and the screen are told`() {
+        val log = log()
+        log.load(3, "audio/mpeg", 5, 0, play = true)
+        log.refused(3, "2100")
+        log.report(playing(answered = 2, uid = 7, positionMs = 9))
+        log.failed("LOAD_FAILED")
+        log.failed(null)
+        log.screen(on = false)
+        log.screen(on = true)
+
+        assertEquals(listOf("call 3 refused, code 2100", "PLAYING at 9 ms", "song failed, code LOAD_FAILED", "song failed, no code", "screen off", "screen on"), log.lines().drop(1))
+    }
+
+    @Test
+    fun `a whole session keeps no title, artist, file, address or TV's name, whatever a call is given`() {
+        val log = log()
+        val secrets = listOf(
+            "Paper Lantern", "Kit Calloway", "Paper Lantern.mp3", "/storage/emulated/0/Music/Paper Lantern.mp3", "192.168.1.20", "fe80::1c2d",
+            "http://192.168.1.20:4000/x7Yq", "Wren's TV", "LANTERN", "audio/mpeg; name=Paper Lantern", "GET audio 206, Paper Lantern",
+        )
+        secrets.forEachIndexed { call, secret ->
+            log.state(TvState.Phone(near = true))
+            log.state(TvState.Connecting(secret))
+            log.state(TvState.On(secret))
+            log.load(call.toLong(), secret, 5, 0, play = true)
+            log.server(secret)
+            log.server("cast: not opened, $secret")
+            log.report(playing(answered = call.toLong(), uid = call.toLong(), positionMs = 10))
+            log.state(TvState.On(secret, TvStuck(call.toLong(), TvTrouble.CANT_PLAY)))
+            log.failed(secret)
+            log.refused(call.toLong(), secret)
+            log.screen(on = false)
+            log.state(TvState.Lost(secret))
+            log.state(TvState.Phone(left = TvLeft.LOST))
+        }
+
+        val text = log.text()
+        listOf("another type", "another code", "another line", "stuck: CANT_PLAY", "connection broken", "PLAYING", "on the phone, LOST").forEach { assertTrue(it, it in text) }
+        listOf("paper", "lantern", "kit", "calloway", "mp3", "storage", "192.", "fe80", "http", "x7yq", "wren", "name=").forEach { assertFalse(it, text.contains(it, ignoreCase = true)) }
+    }
+
+    @Test
+    fun `the oldest lines go, and Clear leaves nothing`() {
+        val log = log(maxBytes = 1_000)
+        repeat(200) { log.screen(on = it % 2 == 0) }
+
+        assertTrue(file.parentFile!!.listFiles().orEmpty().sumOf { it.length() } < 1_100)
+        assertEquals("screen off", log.lines().last())
+        log.clear()
+        assertEquals("", log.text())
+        assertEquals(emptyList<File>(), file.parentFile!!.listFiles().orEmpty().toList())
+    }
+
+    @Test
+    fun `no call writes by itself, and the lines keep the calls' order`() {
+        val later = StandardTestDispatcher()
+        val log = log(CoroutineScope(later))
+        log.state(TvState.Connecting(null))
+        log.screen(on = false)
+        assertFalse(file.exists())
+
+        later.scheduler.advanceUntilIdle()
+        assertEquals(listOf("KJB 1", "connecting", "screen off"), log.lines())
+    }
+
+    @Test
+    fun `KJB has one log, in its own files`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val log = TvLog.of(context)
+        assertSame(log, TvLog.of(context))
+        log.state(TvState.Connecting(null))
+
+        val kept = File(context.filesDir, "cast/tv.log")
+        val until = System.nanoTime() + 5_000_000_000
+        while (System.nanoTime() < until && (!kept.exists() || "connecting" !in log.text())) Thread.sleep(10)
+        assertTrue(log.text(), Regex("""\d\d-\d\d \d\d:\d\d:\d\d KJB \S+ \(\d+\), Android \S+ \(SDK 35\)\n\d\d-\d\d \d\d:\d\d:\d\d connecting""").matches(log.text()))
+    }
+}

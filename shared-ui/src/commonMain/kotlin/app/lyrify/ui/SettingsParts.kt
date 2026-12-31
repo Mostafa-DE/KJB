@@ -26,11 +26,13 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -114,19 +116,19 @@ private val SectionTitleShape = RoundedCornerShape(12.dp)
 @Composable
 fun neutralTile(): Pair<Color, Color> = MaterialTheme.colorScheme.let { it.surfaceContainerHighest to it.onSurfaceVariant }
 
-/** A row that opens a sheet or a page, with its value under its title. */
+/** A row that opens a sheet or a page, with its value under its title; dimmed and fixed while [off] says why it does nothing. */
 @Composable
-fun ValueRow(item: SettingItem, value: String, first: Boolean = false, onClick: () -> Unit) {
+fun ValueRow(item: SettingItem, value: String, first: Boolean = false, off: String? = null, onClick: () -> Unit) {
     val (tile, onTile) = neutralTile()
     GroupedRow(
         item.icon,
         stringResource(item.title),
         tile = tile,
         onTile = onTile,
-        modifier = Modifier.foundMark(item),
+        modifier = if (off == null) Modifier.foundMark(item) else Modifier.foundMark(item).alpha(DISABLED_ALPHA).semantics(mergeDescendants = true) { disabled() },
         first = first,
-        supporting = { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        onClick = onClick,
+        supporting = { Text(off ?: value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        onClick = onClick.takeIf { off == null },
         trailing = { Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, modifier = Modifier.size(20.dp)) },
     )
 }

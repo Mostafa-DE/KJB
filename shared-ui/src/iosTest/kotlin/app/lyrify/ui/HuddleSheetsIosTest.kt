@@ -46,7 +46,7 @@ class HuddleSheetsIosTest {
     @Test
     fun aSelectionsBarSaysHowManyAreSelectedAndWhatACampTakes() = runComposeUiTest {
         var all = 0
-        setContent { LyrifyTheme { SelectionTopBar(12, all = false, under = false, backdrop = null, cap = 10, onLeave = {}) { all++ } } }
+        setContent { CompositionLocalProvider(LocalUiGraph provides IosUiGraph) { LyrifyTheme { SelectionTopBar(12, all = false, under = false, backdrop = null, cap = 10, onLeave = {}) { all++ } } } }
         onNodeWithText("12 selected").assertExists()
         onNodeWithText("Camp takes 10").assertExists()
         onNodeWithText("All").performClick()

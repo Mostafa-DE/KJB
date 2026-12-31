@@ -130,6 +130,8 @@ import app.lyrify.sharedui.whats_new_suggest_title
 import app.lyrify.sharedui.whats_new_together_text
 import app.lyrify.sharedui.whats_new_together_title
 import app.lyrify.sharedui.whats_new_try
+import app.lyrify.sharedui.whats_new_tv_text
+import app.lyrify.sharedui.whats_new_tv_title
 import app.lyrify.sharedui.whats_new_update_text
 import app.lyrify.sharedui.whats_new_update_title
 import app.lyrify.sharedui.whats_new_who_moved_text
@@ -169,7 +171,7 @@ data class WhatsNewCard(val title: StringResource, val text: StringResource, val
 data class Release(val versionCode: Int, val name: String, val cards: List<WhatsNewCard>)
 
 /**
- * Every release's cards, the newest first. KJB 4.7 is versionCode 27, KJB 4.6 is 26, KJB 4.5 is 25, KJB 4.4.2 is 24, KJB 4.4.1 is 23, KJB 4.4 is 22, KJB 4.3 is 21 (a 4.3 test build
+ * Every release's cards, the newest first. KJB 4.7.1 is versionCode 29, KJB 4.7 is 27, KJB 4.6 is 26, KJB 4.5 is 25, KJB 4.4.2 is 24, KJB 4.4.1 is 23, KJB 4.4 is 22, KJB 4.3 is 21 (a 4.3 test build
  * was 20), KJB 4.2 is 19 (4.1.0 is 18). Each card's art takes the app's own deep accents (Theme.kt), the mockup's hues. 4.2: Camp's coral glow to the
  * ticket's purple, a friend's blue to the ink violet, the story's teal sea, a friend's amber to coral, and a friend's
  * violet to the ink violet. 4.3: the coral glow to the ticket's pink, a friend's blue to the ticket's purple, a friend's
@@ -182,10 +184,17 @@ data class Release(val versionCode: Int, val name: String, val cards: List<Whats
  * violet to the ink violet. 4.6: a friend's pink to amber, the coral glow to the ticket's pink, a friend's blue to the
  * ticket's purple, a friend's coral to the ticket's purple, and the story's teal sea. 4.7: the coral glow to the
  * ticket's pink, a friend's blue to the ticket's purple, a friend's pink to amber, the story's teal sea, a friend's green
- * to the story's deep sea, and the medal's violet to the ink violet.
+ * to the story's deep sea, and the medal's violet to the ink violet. 4.7.1: a friend's blue to the ticket's purple.
  */
 @HiddenFromObjC
 val RELEASES: List<Release> = listOf(
+    Release(
+        29,
+        "4.7.1",
+        listOf(
+            WhatsNewCard(Res.string.whats_new_tv_title, Res.string.whats_new_tv_text, glyph(Glyph.TV), listOf(FriendColors[5], HuddleTicket[1]), TryIt.PLAYER),
+        ),
+    ),
     Release(
         27,
         "4.7",

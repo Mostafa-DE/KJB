@@ -63,6 +63,8 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.books.ChapterReader
+import app.lyrify.cast.Tv
+import app.lyrify.cast.TvState
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -110,6 +112,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -985,7 +988,11 @@ class ChromeTest {
     fun `a selection's bar says how many are selected and what a Camp takes, and All selects all`() {
         var all = 0
         compose.runOnUiThread {
-            compose.activity.setContent { LyrifyTheme { SelectionTopBar(12, all = false, under = false, backdrop = null, cap = 10, onLeave = {}) { all++ } } }
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalUiGraph provides FakeGraph()) {
+                    LyrifyTheme { SelectionTopBar(12, all = false, under = false, backdrop = null, cap = 10, onLeave = {}) { all++ } }
+                }
+            }
         }
         compose.onNodeWithText("12 selected").assertExists()
         compose.onNodeWithText("Camp takes 10").assertExists()
@@ -1311,6 +1318,13 @@ class ChromeTest {
         override fun playOn(): Boolean = error("ChromeTest plays nothing")
 
         override val outputButton: (@Composable (Modifier, Color) -> Unit)? get() = error("ChromeTest plays nothing")
+
+        override val tv: StateFlow<Tv?> = MutableStateFlow(null)
+
+        @Composable
+        override fun TvIcon(state: TvState, tint: Color) = error("ChromeTest plays nothing")
+
+        override fun pickTv(onFailed: () -> Unit) = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {

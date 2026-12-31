@@ -28,6 +28,8 @@ import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.ChapterReader
 import app.lyrify.books.Media3Chapters
+import app.lyrify.cast.Tv
+import app.lyrify.cast.TvState
 import app.lyrify.data.LedgerEntry
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
@@ -69,6 +71,7 @@ import app.lyrify.stats.TargetKind
 import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.tags.NameKind
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.YearMonth
 import kotlinx.datetime.toJavaYearMonth
@@ -271,6 +274,13 @@ class AndroidUiGraph(
     }
 
     override val outputButton: (@Composable (Modifier, Color) -> Unit)? = null
+
+    override val tv: StateFlow<Tv?> = MutableStateFlow(null)
+
+    @Composable
+    override fun TvIcon(state: TvState, tint: Color) = Unit
+
+    override fun pickTv(onFailed: () -> Unit) = Unit
 
     @Composable
     override fun rememberRecapDue(settings: Settings): State<RecapDue?> = app.lyrify.ui.rememberRecapDue(settings)
