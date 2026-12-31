@@ -179,7 +179,7 @@ class TvLogTest {
             "hung up on IPv4, unknown network, not the phone's own address, nothing handed out yet",
             "hung up on an unknown one, networks not read, SocketException", "strangers hung up on: 3, connections beyond 8 threads: 1",
             "the connection that stood still longest made room", "no connection taken, SocketException", "not opened, FileNotFoundException",
-            "a song not read, InterruptedIOException", "no server, BindException",
+            "a song not read, InterruptedIOException", "no server, BindException", "no server, the TV has the phone's own address",
             "the phone refused the network callback, asked again each minute", "the phone took the network callback",
         )
         val log = log()

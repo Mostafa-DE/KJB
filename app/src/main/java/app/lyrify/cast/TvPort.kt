@@ -53,7 +53,7 @@ interface TvPort {
     /** The songs [uids] taken out. One it has begun meanwhile stays, as the next report shows; one it doesn't have any more is no fault. Refused, not unchanged, when the TV doesn't say in time which songs it has. */
     fun remove(uids: List<Long>): Long
 
-    /** To [positionMs] in the song [uid]; nothing when the TV is on another one by then. */
+    /** To [positionMs] in the song [uid], as soon as it has begun where it still loads; nothing when the TV is on another one by then. Refused, not unchanged, when it doesn't begin in time. */
     fun seek(uid: Long, positionMs: Long): Long
 
     fun setPlaying(play: Boolean): Long

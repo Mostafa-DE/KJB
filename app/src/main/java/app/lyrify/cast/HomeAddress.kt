@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.transformLatest
 import java.io.IOException
 import java.net.Inet4Address
+import java.net.NetworkInterface
 
 /** Wi-Fi or a cable, never a VPN: one over the Wi-Fi counts as Wi-Fi too, but its address is no place a TV reaches. */
 private val AT_HOME: NetworkRequest = NetworkRequest.Builder()
@@ -76,15 +77,21 @@ private fun LinkAddress.holds(other: Inet4Address): Boolean = (address as Inet4A
  * A network that went for a moment comes back with another server, so on another port and with nothing in it: every song
  * and cover is handed out again. The phone's own hotspot is no network to Android, so casting doesn't start there.
  *
- * Who collects it takes [onlyFrom] from the TV anew for every session, never loopback nor the phone's own address, which
- * would let every app on the phone ask; collects it anew when the TV's address changes, as the TV is a stranger from then
- * on; and stops when the session ends, or a server opens on the next Wi-Fi too.
+ * None for a TV at an address of the phone itself, whichever: every app on the phone could ask then. Who collects it takes
+ * [onlyFrom] from the TV anew for every session; collects it anew when the TV's address changes, as the TV is a stranger
+ * from then on; and stops when the session ends, or a server opens on the next Wi-Fi too.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 fun songServer(phone: ConnectivityManager, onlyFrom: Inet4Address, asked: (CastRequest) -> Unit = {}, log: (String) -> Unit): Flow<SongServer?> =
     homeAddress(phone, onlyFrom, log).transformLatest { home ->
         val server = try {
-            home?.let { SongServer(it.address, onlyFrom, asked = asked, log = log) }
+            // Loopback is an address of the phone's too, but for a home that is loopback itself: a test's.
+            if (home != null && (onlyFrom == home.address || !home.address.isLoopbackAddress && (onlyFrom.isLoopbackAddress || NetworkInterface.getByInetAddress(onlyFrom) != null))) {
+                log("cast: no server, the TV has the phone's own address")
+                null
+            } else {
+                home?.let { SongServer(it.address, onlyFrom, asked = asked, log = log) }
+            }
         } catch (e: IOException) {
             log("cast: no server, ${e.javaClass.simpleName}")
             null

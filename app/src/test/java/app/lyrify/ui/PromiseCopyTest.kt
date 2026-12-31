@@ -48,7 +48,7 @@ class PromiseCopyTest {
                 "which apps you cast from, unless you [switch that " +
                 "off](https://support.google.com/chromecast/answer/6076570) in the Google Home app, the TV's settings or " +
                 "its maker's app; some, like its model, is always sent. Others on that Wi-Fi may " +
-                "control what plays; the Google Home app has a [switch that takes the controls off their " +
+                "see and control what plays; the Google Home app has a [switch that takes the controls off their " +
                 "phones](https://support.google.com/chromecast/answer/7206638). From your tap on, the library tells Google, encrypted, " +
                 "about its search for TVs and its connection to one, about your phone, and about the app and the version " +
                 "of the library in it. Google says that this holds nothing that can be traced back to you, is kept for a " +
@@ -58,12 +58,18 @@ class PromiseCopyTest {
         )
         assertEquals("No account, no ads, and no analytics but what Google's Cast library sends once you tap the cast sign. " +
             "ONNX Runtime's telemetry is switched off.", cast[1])
+        assertEquals(
+            "Crash reports stay on your phone: the last 10, without song names, paths or lyrics. Nothing is sent unless you " +
+                "share one. KJB also keeps a small log of what happened while it played on a TV, without names, which " +
+                "leaves your phone only when you share it.",
+            left.split(" - ").firstOrNull { "Crash reports" in it },
+        )
     }
 
     @Test
     fun `the privacy line says what a TV gets and what Google's Cast library tells Google`() {
         val privacy = string("setup_privacy_tv", setup)
-        for (part in listOf("each song's file as it is, with its tags", "cover", "unencrypted, over the Wi-Fi you are on", "Others on that Wi-Fi may control what plays", "a switch that takes the controls off their phones", "The TV itself may send Google usage data", "some, like its model, is always sent", "Google Home app", "Once you tap the cast sign", "Google's Cast library", "its search for TVs", "its connection to one", "your phone", "nobody can switch that off")) {
+        for (part in listOf("each song's file as it is, with its tags", "cover", "unencrypted, over the Wi-Fi you are on", "Others on that Wi-Fi may see and control what plays", "a switch that takes the controls off their phones", "The TV itself may send Google usage data", "some, like its model, is always sent", "Google Home app", "Once you tap the cast sign", "Google's Cast library", "its search for TVs", "its connection to one", "your phone", "nobody can switch that off")) {
             assertTrue("$part: $privacy", part in privacy)
         }
     }

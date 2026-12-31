@@ -33,7 +33,7 @@ private const val LOOK_MS: Long = 5_000
 private const val FAILED_MS: Long = 2 * LOOK_MS
 
 /** A song that hasn't begun on the TV after this doesn't play there. */
-private const val START_MS: Long = 20_000
+const val START_MS: Long = 20_000
 
 /** A TV that has said nothing for this long is gone. */
 const val LOST_MS: Long = 60_000

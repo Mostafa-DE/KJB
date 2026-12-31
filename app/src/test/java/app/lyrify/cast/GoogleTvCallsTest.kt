@@ -16,6 +16,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
@@ -355,6 +356,46 @@ class GoogleTvCallsTest {
     }
 
     @Test
+    fun `a removal that waited takes the song at its old address, not the same one added since`() {
+        connected("a", "b")
+        tv.items = mapOf(11 to "a")
+        port.remove(listOf(2))
+        port.append(listOf(song(2, "b2")))
+        tv.items = mapOf(11 to "a", 12 to "b", 13 to "b2")
+        tv.told.onItems()
+        assertEquals(listOf(listOf(12)), tv.removed)
+    }
+
+    @Test
+    fun `a song is not gone while the TV's list is empty after the connection came back`() {
+        connected("a", "b", "c")
+        tv.items = mapOf(11 to "a", 12 to "b", 13 to "c")
+        port.remove(listOf(3))
+        tv.told.onBroken(2016)
+        tv.told.onBack("Den", ADDRESS)
+        tv.items = emptyMap()
+        tv.sent.clear()
+        port.remove(listOf(2))
+        assertEquals("taken for gone", emptyList<String>(), tv.sent)
+        tv.items = mapOf(11 to "a", 12 to "b")
+        tv.told.onItems()
+        assertEquals(listOf(listOf(13), listOf(12)), tv.removed)
+    }
+
+    @Test
+    fun `a removal waits for a TV that doesn't say yet how it stands`() {
+        connected("a", "b")
+        tv.items = mapOf(11 to "a")
+        tv.status = null
+        tv.sent.clear()
+        port.remove(listOf(2))
+        assertEquals("taken for gone", emptyList<String>(), tv.sent)
+        tv.items = mapOf(11 to "a", 12 to "b")
+        tv.told.onItems()
+        assertEquals(listOf(listOf(12)), tv.removed)
+    }
+
+    @Test
     fun `a song that perhaps never reached the TV holds up no removal, nor does a new load`() {
         connected("a")
         tv.items = mapOf(11 to "a")
@@ -383,10 +424,10 @@ class GoogleTvCallsTest {
         tv.told.onBroken(2016)
         tv.told.onBack("Hall", null)
         port.leave(stop = true)
-        assertEquals(listOf(true), tv.left)
+        assertEquals(1, tv.left.size)
         tv.told.onEnded(0, CastReasonCodes.UNKNOWN_REASON)
         port.leave(stop = true)
-        assertEquals("left without a connection", listOf(true), tv.left)
+        assertEquals("left without a connection", 1, tv.left.size)
         assertEquals(
             listOf("connecting Den", "connected Den $ADDRESS false", "connected Hall $ADDRESS true", "broken", "connected Hall null true", "ended true"),
             told.connection,
@@ -421,6 +462,62 @@ class GoogleTvCallsTest {
         assertEquals("nothing there is KJB's", listOf(false, false), tv.left)
         tv.told.onEnded(0, 0)
         assertEquals(listOf("connecting Den", "ended true"), told.connection)
+    }
+
+    @Test
+    fun `a connection that comes back after it was given up is ended, as the leave had said`() {
+        connected("a")
+        tv.told.onBroken(2016)
+        port.leave(stop = true)
+        tv.told.onBack("Den", ADDRESS)
+        assertEquals(listOf(true, true), tv.left)
+        assertEquals("taken for a connection", "broken", told.connection.lastOrNull())
+        tv.shows(PLAYING, "somebody's")
+        tv.told.onBack("Den", ADDRESS)
+        assertEquals("somebody else's music by then", listOf(true, true, false), tv.left)
+    }
+
+    @Test
+    fun `a TV that hasn't said yet what it plays is left as it is`() {
+        connect()
+        port.leave(stop = true)
+        assertEquals(listOf(false), tv.left)
+    }
+
+    @Test
+    fun `a TV left after KJB's last song has ended is stopped, so nothing stays on it`() {
+        connected("a")
+        tv.shows(IDLE, "a", idle = MediaStatus.IDLE_REASON_FINISHED)
+        tv.status = null
+        tv.told.onStatus()
+        port.leave(stop = true)
+        assertEquals(listOf(true), tv.left)
+    }
+
+    @Test
+    fun `a TV given up while KJB's load is under way is stopped, whatever it still shows`() {
+        connect()
+        tv.shows(PLAYING, "somebody's")
+        port.load(listOf(song(1, "a")), 0, true)
+        port.clear()
+        port.leave(stop = true)
+        assertEquals(listOf(true), tv.left)
+    }
+
+    @Test
+    fun `once the TV is given up, what waited for a load neither goes out nor is told, nor is the load`() {
+        for (answer in listOf(CastAnswer(CastStatusCodes.SUCCESS), CastAnswer(CastStatusCodes.FAILED, MediaError.ERROR_TYPE_LOAD_FAILED))) {
+            connect()
+            port.load(listOf(song(1, "a")), 0, true)
+            port.append(listOf(song(2, "b")))
+            port.leave(stop = true)
+            val before = told.reports.size
+            tv.answer(answer)
+            tv.answerAll()
+            assertEquals("sent", false, "append b" in tv.sent)
+            assertEquals("told", before to emptyList<Any>(), told.reports.size to told.failed + told.refused)
+            tv.told.onEnded(0, 0)
+        }
     }
 
     @Test
@@ -465,6 +562,26 @@ class GoogleTvCallsTest {
     }
 
     @Test
+    fun `the TV's volume is told from silent to full, and as none when it is no number`() {
+        connect()
+        listOf(-1f, 1.5f, Float.POSITIVE_INFINITY, Float.NaN).forEach(tv.told::onVolume)
+        assertEquals(listOf(0f, 1f, 1f, null), told.volumes)
+    }
+
+    @Test
+    fun `a song's place and length are told up to a day, and no length that isn't one`() {
+        connected("a")
+        for ((said, told) in listOf(-5L to 0L, 86_400_000L to 86_400_000L, Long.MAX_VALUE to 86_400_000L)) {
+            tv.shows(PLAYING, "a", positionMs = said)
+            assertEquals("a place of $said", told, this.told.reports.lastOrNull()?.positionMs)
+        }
+        for ((said, told) in listOf(0L to null, 1L to 1L, 86_400_000L to 86_400_000L, 86_400_001L to null, Long.MAX_VALUE to null)) {
+            tv.shows(PLAYING, "a", durationMs = said)
+            assertEquals("a length of $said", told, this.told.reports.lastOrNull()?.durationMs)
+        }
+    }
+
+    @Test
     fun `a TV still connected when another service listens is let go of, and that one is told its end`() {
         connected("a")
         val later = Told()
@@ -478,25 +595,39 @@ class GoogleTvCallsTest {
     @Test
     fun `Google's library starts at the tap, and its list opens only once it is there, once for two taps`() = runTest {
         assertEquals("started without a tap", 0, tv.starts)
-        val tap = async { port.pick(ComponentActivity(), dark = true) }
+        val tap = async { port.pick(screen().get(), dark = true) }
         runCurrent()
         assertEquals(1 to 0, tv.starts to tv.chosen.size)
-        assertEquals("a second tap is no failure", true, port.pick(ComponentActivity(), dark = true))
+        assertEquals("a second tap is no failure", true, port.pick(screen().get(), dark = true))
         assertEquals(1 to 0, tv.starts to tv.chosen.size)
         tv.started.complete(true)
         assertEquals(true, tap.await())
         assertEquals(1, tv.chosen.size)
-        assertEquals("a tap with the list open", true, port.pick(ComponentActivity(), dark = true))
+        assertEquals("a tap with the list open", true, port.pick(screen().get(), dark = true))
         assertEquals(1 to 1, tv.starts to tv.chosen.size)
         tv.choosing = false
-        assertEquals(true, port.pick(ComponentActivity(), dark = true))
+        assertEquals(true, port.pick(screen().get(), dark = true))
         assertEquals("opened again after it closed", 2, tv.chosen.size)
+    }
+
+    @Test
+    fun `the list doesn't open over a screen that went out of sight while Google's library started`() = runTest {
+        val screen = screen()
+        val tap = async { port.pick(screen.get(), dark = true) }
+        runCurrent()
+        screen.pause().stop()
+        tv.started.complete(true)
+        assertEquals("told as a failure", true, tap.await())
+        assertEquals(0, tv.chosen.size)
+        screen.start().resume()
+        port.pick(screen.get(), dark = true)
+        assertEquals("the next tap", 1, tv.chosen.size)
     }
 
     @Test
     fun `a library that can't start is told as that, opens nothing, and the next tap tries again`() = runTest {
         tv.started.complete(false)
-        repeat(2) { assertEquals(false, port.pick(ComponentActivity(), dark = false)) }
+        repeat(2) { assertEquals(false, port.pick(screen().get(), dark = false)) }
         assertEquals(2 to 0, tv.starts to tv.chosen.size)
     }
 
@@ -504,7 +635,7 @@ class GoogleTvCallsTest {
     fun `the log has each step from the tap to the TV with its time, and no name or address`() = runTest {
         now = 5_000
         tv.started.complete(true)
-        port.pick(ComponentActivity(), dark = true)
+        port.pick(screen().get(), dark = true)
         now = 5_700
         tv.told.onSeen()
         now = 9_000
@@ -615,6 +746,17 @@ class GoogleTvCallsTest {
     }
 
     @Test
+    fun `cleared before the TV shows the load it took, it is stopped all the same`() {
+        connect()
+        port.load(listOf(song(1, "a")), 0, true)
+        port.clear()
+        tv.answer()
+        assertEquals(1, tv.cleared)
+        tv.shows(PLAYING, "a")
+        assertEquals("while the stop is under way", 1, tv.cleared)
+    }
+
+    @Test
     fun `a load after a clear plays on`() {
         connected("a")
         port.clear()
@@ -647,19 +789,33 @@ class GoogleTvCallsTest {
     fun `a seek in a song just loaded waits till the TV shows it`() {
         connected("a")
         port.load(listOf(song(2, "b")), 0, true)
-        port.seek(2, 9_000)
+        val seek = port.seek(2, 9_000)
         tv.answer()
         assertEquals("the TV still shows the song before", emptyList<Long>(), tv.sought)
         tv.shows(PLAYING, "b")
         assertEquals(listOf(9_000L), tv.sought)
+        tv.shows(PLAYING, "b", positionMs = 9_000)
+        tv.answerAll()
+        assertEquals(TvReport(seek, TvDoing.PLAYING, 2, 9_000), told.reports.lastOrNull())
     }
 
     @Test
-    fun `a seek waits no longer than ten seconds for a song that doesn't begin`() {
+    fun `a seek in a song that takes twelve seconds to begin goes out when it does`() {
+        connected("a", "b")
+        tv.shows(MediaStatus.PLAYER_STATE_LOADING, "a", loading = "b")
+        port.seek(2, 1_390_000)
+        tv.runLate(12_000)
+        assertEquals("given up", emptyList<Any>(), told.refused)
+        tv.shows(PLAYING, "b")
+        assertEquals(listOf(1_390_000L), tv.sought)
+    }
+
+    @Test
+    fun `a seek waits no longer for a song that doesn't begin than the engine does`() {
         connected("a", "b")
         tv.shows(MediaStatus.PLAYER_STATE_LOADING, "a", loading = "b")
         val seek = port.seek(2, 9_000)
-        tv.runLate()
+        tv.runLate(START_MS)
         assertEquals(listOf(Triple(seek, false, "waited in vain")), told.refused)
         tv.shows(PLAYING, "b")
         tv.answerAll()
@@ -669,11 +825,14 @@ class GoogleTvCallsTest {
 
     @Test
     fun `the song that loads isn't taken out`() {
-        connected("a", "b")
-        tv.items = mapOf(11 to "a", 12 to "b")
+        connected("a", "b", "c")
+        tv.items = mapOf(11 to "a", 12 to "b", 13 to "c")
         tv.shows(MediaStatus.PLAYER_STATE_LOADING, "a", loading = "b")
-        port.remove(listOf(2))
-        assertEquals(emptyList<Any>(), tv.removed)
+        val out = port.remove(listOf(2, 3))
+        assertEquals("the one after it alone", listOf(listOf(13)), tv.removed)
+        tv.shows(MediaStatus.PLAYER_STATE_LOADING, "a", loading = "b")
+        tv.answerAll()
+        assertEquals(TvReport(out, TvDoing.LOADING, 2, null, willPlay = true), told.reports.lastOrNull())
     }
 
     @Test
@@ -734,6 +893,17 @@ class GoogleTvCallsTest {
     }
 
     @Test
+    fun `how the TV stood before a call was cancelled is no answer to it`() {
+        connected("a")
+        val pause = port.setPlaying(false)
+        tv.shows(PLAYING, "a")
+        tv.answer(CastAnswer(CastStatusCodes.CANCELED))
+        assertEquals("before the TV was asked again", pause - 1, told.reports.lastOrNull()?.answered)
+        tv.shows(PAUSED, "a")
+        assertEquals(TvReport(pause, TvDoing.PAUSED, 1, 0), told.reports.lastOrNull())
+    }
+
+    @Test
     fun `a song that breaks while the next one loads is the one told, and the TV goes on to the next`() {
         connected("a", "b")
         tv.shows(IDLE, "a", idle = MediaStatus.IDLE_REASON_ERROR, loading = "b")
@@ -756,6 +926,16 @@ class GoogleTvCallsTest {
         assertEquals(1, tv.cleared)
         assertEquals("told as newer than the clear", clear - 1, told.reports.lastOrNull()?.answered)
         assertEquals(before + 1, told.reports.size)
+    }
+
+    @Test
+    fun `a song that breaks on the next connection is told anew`() {
+        repeat(2) {
+            connected("a")
+            tv.shows(IDLE, "a", idle = MediaStatus.IDLE_REASON_ERROR)
+            tv.told.onEnded(0, 0)
+        }
+        assertEquals(2, told.failed.size)
     }
 
     @Test
@@ -851,7 +1031,9 @@ class GoogleTvCallsTest {
         val before = told.reports.size
         tv.shows(PAUSED, "a")
         tv.told.onVolume(0.5f)
+        tv.told.onDevice("Hall", ADDRESS)
         assertEquals(before to emptyList<Float?>(), told.reports.size to told.volumes)
+        assertEquals("connected Den $ADDRESS false", told.connection.lastOrNull())
     }
 
     @Test
@@ -879,6 +1061,9 @@ class GoogleTvCallsTest {
         val stands = CastStatus(PLAYING, content = "http://192.0.2.1/a", loading = "http://192.0.2.1/b", after = "http://192.0.2.1/c").toString()
         assertEquals(stands, false, "192.0.2.1" in stands)
     }
+
+    /** A screen in sight. */
+    private fun screen() = Robolectric.buildActivity(ComponentActivity::class.java).setup()
 
     private fun connect() {
         tv.told.onStarting("Den")
@@ -942,7 +1127,7 @@ class GoogleTvCallsTest {
         fun runPosted() = runDue { it == 0L }
 
         /** What was put off, its time come. */
-        fun runLate() = runDue { it > 0 }
+        fun runLate(ms: Long = Long.MAX_VALUE) = runDue { it in 1..ms }
 
         private fun runDue(due: (Long) -> Boolean) = posted.filter { due(it.first) }.also { posted -= it.toSet() }.forEach { it.second() }
 

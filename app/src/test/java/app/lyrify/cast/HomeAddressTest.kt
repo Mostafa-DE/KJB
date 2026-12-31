@@ -49,6 +49,7 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.net.URI
 import java.util.concurrent.LinkedBlockingQueue
@@ -169,19 +170,32 @@ class HomeAddressTest {
     }
 
     @Test
+    fun `a TV at an address of the phone itself gets no server`() {
+        val another = NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().firstOrNull { !it.isLoopbackAddress }
+        for ((home, tv) in listOfNotNull("127.0.0.1" to address("127.0.0.1"), "192.0.2.1" to address("127.0.0.9"), another?.let { "192.0.2.1" to it })) {
+            networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), home)
+            val servers = LinkedBlockingQueue<List<SongServer?>>()
+            val job = scope.launch { songServer(phone, tv, log = logged::add).collect { servers += listOf(it) } }
+            assertEquals("cast: no server, the TV has the phone's own address", logged.poll(WAIT_S, TimeUnit.SECONDS))
+            runBlocking { job.cancelAndJoin() }
+            assertEquals("a server", emptyList<SongServer>(), servers.flatten().filterNotNull())
+        }
+    }
+
+    @Test
     fun `the server closes when its address or network changes, its network goes or nobody wants it`() {
-        networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.1")
+        networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.4")
         val servers = LinkedBlockingQueue<List<SongServer?>>()
         val job = scope.launch { songServer(phone, address("127.0.0.1"), log = logged::add).collect { servers += listOf(it) } }
         fun next(): SongServer? = servers.poll(WAIT_S, TimeUnit.SECONDS).also { assertNotNull("nothing told", it) }?.first()
         assertNull("none at first", next())
         val first = next()
-        assertTrue("a server on the Wi-Fi", answers("127.0.0.1", first))
-        assertEquals("and only for the TV", false, answers("127.0.0.1", first, from = "127.0.0.9"))
+        assertTrue("a server on the Wi-Fi", answers("127.0.0.4", first))
+        assertEquals("and only for the TV", false, answers("127.0.0.4", first, from = "127.0.0.9"))
         networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.2")
         val second = next()
         assertTrue("another on its new address", answers("127.0.0.2", second))
-        assertEquals("the first is closed", false, answers("127.0.0.1", first))
+        assertEquals("the first is closed", false, answers("127.0.0.4", first))
         networks.join(2, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.2")
         networks.leave(1)
         val other = next()

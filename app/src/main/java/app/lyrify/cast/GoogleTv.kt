@@ -71,12 +71,12 @@ class GoogleTvOptions : OptionsProvider {
     override fun getAdditionalSessionProviders(appContext: Context): List<SessionProvider>? = null
 }
 
-private const val START_MS = 10_000L
+private const val LIBRARY_MS = 10_000L
 
 /**
  * Google's Cast library, started by this call and by nothing else of KJB's; after a crash while a TV played, Android may
  * start it again for its ReconnectionService. Null, and a line in the log, on a phone without Google Play services, where
- * it is never started, and where it can't start or takes longer than [START_MS], though the
+ * it is never started, and where it can't start or takes longer than [LIBRARY_MS], though the
  * library then goes on starting. Main thread, as all of the library is: a call off it throws.
  */
 suspend fun googleCast(
@@ -91,7 +91,7 @@ suspend fun googleCast(
     } catch (e: IllegalStateException) {
         return notStarted(context, e.javaClass.simpleName)
     }
-    val started = withTimeoutOrNull(START_MS) { starting.done() } ?: return notStarted(context, "no answer in $START_MS ms")
+    val started = withTimeoutOrNull(LIBRARY_MS) { starting.done() } ?: return notStarted(context, "no answer in $LIBRARY_MS ms")
     return if (started.isSuccessful) started.result else notStarted(context, "${started.exception?.javaClass?.simpleName}")
 }
 
@@ -132,6 +132,9 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     private var connected = false
     private var broken = false
     private var leaving = false
+
+    /** Whether the music on the TV was to end with that. */
+    private var stops = false
 
     /** From a tap on the cast sign till Google's list is open. */
     private var opening = false
@@ -187,7 +190,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         try {
             val ready = tv.start()
             timed(if (ready) "Google's library is ready" else "Google's library didn't start")
-            if (ready && !activity.isFinishing && !activity.isDestroyed) {
+            if (ready && !activity.isFinishing && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 tv.choose(activity, dark)
                 timed("list of TVs open")
             }
@@ -222,11 +225,11 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     override fun remove(uids: List<Long>): Long = call { call ->
         val urls = handed.filterValues { it.uid in uids }.keys
-        await(call) { takeOut(call, urls) }
+        await(call, WAIT_MS) { takeOut(call, urls) }
     }
 
     override fun seek(uid: Long, positionMs: Long): Long = call { call ->
-        await(call) {
+        await(call, START_MS) {
             val status = tv.status()
             val url = current(status)
             when {
@@ -267,8 +270,10 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     override fun leave(stop: Boolean) {
         if (!picked || leaving) return
         leaving = true
-        // On a TV not there yet nothing is KJB's.
-        tv.leave(stop && connected && !reportOf(tv.status()).theirs)
+        // KJB's: a load under way, whatever the TV still shows, and a TV that got songs of KJB's and shows nobody else's.
+        stops = stop && (open.any { it.song != null && it.outcome in LIVE } || handed.isNotEmpty() && !reportOf(tv.status()).theirs)
+        drop()
+        tv.leave(stops)
     }
 
     /** Whether the TV takes calls. */
@@ -313,10 +318,10 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     }
 
     /** Sends [call] by [go] now, or as soon as it can go; the wait has an end, told as a refusal. */
-    private fun await(call: Call, go: () -> Boolean) {
+    private fun await(call: Call, ms: Long, go: () -> Boolean) {
         if (go()) return
         waiting = waiting + Waiting(call, go)
-        tv.post(WAIT_MS) {
+        tv.post(ms) {
             if (waiting.none { it.call === call }) return@post
             waiting = waiting.filterNot { it.call === call }
             wentWrong(call, CastAnswer(CastStatusCodes.TIMEOUT, code = "waited in vain"))
@@ -330,7 +335,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     /** Takes from the TV what KJB handed it, and nothing else; for [call], or because the TV began a song after a clear. */
     private fun stop(call: Call?) {
-        if (stopping || current(tv.status()) == null) return ask(call)
+        val taken = open.any { it.song != null && it.outcome == Outcome.DONE }
+        if (stopping || current(tv.status()) == null && !taken) return ask(call)
         stopping = true
         tv.clear {
             stopping = false
@@ -432,8 +438,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         val ids = there.entries.mapNotNull { (id, url) -> url?.let { it to id } }.toMap()
         numbered = numbered + ids.keys
         val status = tv.status()
-        val all = null !in there.values
-        if (status != null && !urls.all { it in ids || it !in handed || all && it in numbered }) return false
+        val all = there.isNotEmpty() && null !in there.values
+        if (!urls.all { it in ids || it !in handed || all && it in numbered }) return false
         val out = (urls - setOfNotNull(status?.content, current(status))).mapNotNull(ids::get)
         if (out.isEmpty()) ask(call) else tv.remove(out) { answered(call, it) }
         return true
@@ -475,8 +481,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
                 doing = doing,
                 uid = uid,
                 // Idle, the TV has let go of the song and with it of the place.
-                positionMs = if (doing == TvDoing.IDLE) last?.takeIf { url == null || url == lastUrl }?.positionMs else status.positionMs,
-                durationMs = status.durationMs.takeIf { it > 0 },
+                positionMs = if (doing == TvDoing.IDLE) last?.takeIf { url == null || url == lastUrl }?.positionMs else status.positionMs.coerceIn(0, DAY_MS),
+                durationMs = status.durationMs.takeIf { it in 1..DAY_MS },
                 idle = if (doing == TvDoing.IDLE) idleOf(status.idle) else null,
                 willPlay = willPlay,
             )
@@ -531,6 +537,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     override fun onBack(name: String?, address: Inet4Address?) {
         // Of an earlier run of KJB.
         if (!picked) return tv.leave(stop = false)
+        // Given up while it was gone.
+        if (leaving) return tv.leave(stops && !reportOf(tv.status()).theirs)
         log("cast: connection back after ${clock() - brokeAt} ms")
         broken = false
         events?.onConnected(name, address, back = true)
@@ -538,7 +546,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     }
 
     override fun onDevice(name: String?, address: Inet4Address?) {
-        if (connected && !broken) events?.onConnected(name, address, back = true)
+        if (up) events?.onConnected(name, address, back = true)
     }
 
     override fun onEnded(status: Int, reason: Int) {
@@ -572,6 +580,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         numbered = emptySet()
         emptied = false
         last = null
+        lastUrl = null
+        failedUrl = null
         plays = false
         events?.onEnded(asked)
     }
@@ -609,12 +619,15 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     }
 
     override fun onVolume(volume: Float?) {
-        if (up) events?.onVolume(volume)
+        if (up) events?.onVolume(volume?.takeUnless(Float::isNaN)?.coerceIn(0f, 1f))
     }
 
     companion object {
-        /** The longest a call is kept back, but for one that a load holds up. */
+        /** The longest a call is kept back, but for a seek, which has [START_MS], and one that a load holds up. */
         private const val WAIT_MS = 10_000L
+
+        /** The longest place and length believed of a TV. */
+        private const val DAY_MS = 86_400_000L
         private const val LOST = "lost with the connection"
         private var made: GoogleTv? = null
 
@@ -778,6 +791,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
     private val queue = object : MediaQueue.Callback() {
         override fun itemsReloaded() {
             addresses = emptyMap()
+            mediaQueueChanged()
         }
 
         override fun mediaQueueChanged() {

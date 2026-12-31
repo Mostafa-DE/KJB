@@ -218,7 +218,7 @@ class PlaybackServiceTest {
         TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
         val google = GoogleTvCallsTest.FakeCast()
         googleTv(GoogleTv(google, SystemClock::elapsedRealtime, TvLog.of(app)::google))
-        Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java)).join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.1")
+        Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java)).join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.2")
         // Listed where their files are: KJB opens them itself to hand them out.
         val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell")).map { it.copy(ref = SongRef(File(folder.root, "${it.title}.wav").path)) }
         queued(*songs.toTypedArray())

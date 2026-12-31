@@ -177,8 +177,8 @@ gets covers from the Cover Art Archive and archive.org.
   from your phone, unencrypted, over the Wi-Fi you are on. The player on the TV is a web page of Google's, so the TV
   goes online for it. The TV itself may send Google usage data, such as which apps you cast from, unless you [switch
   that off](https://support.google.com/chromecast/answer/6076570) in the Google Home app, the TV's settings or its
-  maker's app; some, like its model, is always sent. Others on that Wi-Fi may control what plays; the Google Home app
-  has a [switch that takes the controls off their phones](https://support.google.com/chromecast/answer/7206638). From
+  maker's app; some, like its model, is always sent. Others on that Wi-Fi may see and control what plays; the Google Home
+  app has a [switch that takes the controls off their phones](https://support.google.com/chromecast/answer/7206638). From
   your tap on, the library tells Google, encrypted, about its search for TVs and its connection to one, about your
   phone, and about the app and the version of the library in it. Google says that this holds nothing that can be
   traced back to you, is kept for a short time, and is used to see how the library is used and to improve it. Neither
@@ -198,7 +198,8 @@ gets covers from the Cover Art Archive and archive.org.
 - Search YouTube in Downloads sends the words you search for to YouTube, through the Downloads add-on. KJB then gets
   each result's picture from YouTube.
 - Crash reports stay on your phone: the last 10, without song names, paths or lyrics. Nothing is sent unless you share
-  one.
+  one. KJB also keeps a small log of what happened while it played on a TV, without names, which leaves your phone only
+  when you share it.
 - No account, no ads, and no analytics but what Google's Cast library sends once you tap the cast sign. ONNX
   Runtime's telemetry is switched off.
 - Backups hold no songs, no `.lrc` files, no Bluetooth addresses and no sound analysis (after a restore it runs again,

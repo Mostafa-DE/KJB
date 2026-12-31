@@ -214,6 +214,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
                 """the connection that stood still longest made room""",
                 """the phone (?:refused the network callback, asked again each minute|took the network callback)""",
                 """(?:hung up on an unknown one, networks not read|no connection taken|connection ended|not opened|a song not read|no server), [A-Za-z]{1,40}(?:Exception|Error)""",
+                """no server, the TV has the phone's own address""",
             ).joinToString("|"),
         )
         private const val CODE_MAX = 80
