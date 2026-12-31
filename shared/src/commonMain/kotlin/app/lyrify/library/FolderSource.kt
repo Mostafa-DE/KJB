@@ -459,7 +459,10 @@ class FolderSource(
         fun notPlayable(path: String): Boolean = path.startsWith(DOCUMENTS) && !plays(path.substringAfterLast('.', ""))
 
         /** Whether [read] lists a file with this [ending], without its dot. */
-        fun plays(ending: String): Boolean = ending.lowercase() in PLAYABLE
+        fun plays(ending: String): Boolean = mimeTypeOf(ending) != null
+
+        /** The MIME type of a song file with this [ending], without its dot; null for one [read] doesn't list. */
+        fun mimeTypeOf(ending: String): String? = PLAYABLE[ending.lowercase()]
 
         /** What [keepOrigin] keeps with the `.lrc` KJB writes beside [song]: it fits as long as the bytes and the song's name do. */
         internal fun lyricsMark(song: Path, lrc: ByteArray): String = Buffer().writeUtf8(song.name).write(lrc).sha256().hex()
