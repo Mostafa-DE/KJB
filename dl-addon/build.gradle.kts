@@ -102,6 +102,8 @@ androidComponents {
 // As :app: test classes spread over a quarter of the cores.
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
+    // NoCastTest reads it: a library added for one build type alone runs it again.
+    inputs.file("build.gradle.kts").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("buildFile")
 }
 
 dependencies {

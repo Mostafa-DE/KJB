@@ -450,8 +450,8 @@
             android:exported="false" />
 
         <!-- cast: playing on a TV through Google's Cast library (cast/GoogleTv.kt), which makes KJB's options by the name
-             given here. It starts on KJB's first call, never with KJB and never without Google Play services: it brings no
-             ContentProvider and no startup initializer. -->
+             given here. KJB starts it on its first call, never as KJB starts and never without Google Play services: it
+             brings no ContentProvider and no startup initializer. After a crash while a TV plays, Android may start it again. -->
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="app.lyrify.cast.GoogleTvOptions" />

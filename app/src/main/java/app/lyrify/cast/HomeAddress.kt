@@ -32,9 +32,9 @@ data class Home(val network: Network, val address: Inet4Address)
 
 /**
  * Where the TV at [onlyFrom] reaches the phone: its own address on its Wi-Fi or cable network, of several the one whose
- * subnet the TV is on, and each change of it. Null at first and while there is none.
+ * subnet the TV is on, and each change of it. Null at first and while there is none. With no TV yet ([onlyFrom] null) any.
  */
-fun homeAddress(phone: ConnectivityManager, onlyFrom: Inet4Address, log: (String) -> Unit): Flow<Home?> = callbackFlow {
+fun homeAddress(phone: ConnectivityManager, onlyFrom: Inet4Address?, log: (String) -> Unit): Flow<Home?> = callbackFlow {
     val callback = object : ConnectivityManager.NetworkCallback() {
         private var links: Map<Network, List<LinkAddress>> = emptyMap()
 
@@ -45,7 +45,7 @@ fun homeAddress(phone: ConnectivityManager, onlyFrom: Inet4Address, log: (String
         private fun tell(now: Map<Network, List<LinkAddress>>) {
             links = now
             val own = now.flatMap { (network, all) -> all.filter { it.address is Inet4Address }.map { network to it } }
-            val best = own.firstOrNull { (_, link) -> link.holds(onlyFrom) } ?: own.firstOrNull()
+            val best = own.firstOrNull { (_, link) -> onlyFrom != null && link.holds(onlyFrom) } ?: own.firstOrNull()
             trySend(best?.let { (network, link) -> Home(network, link.address as Inet4Address) })
         }
     }

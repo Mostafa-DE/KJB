@@ -45,14 +45,16 @@ class PromiseCopyTest {
                 "you tap the cast sign, not before. The TV gets each song's file as it is, with its tags, and its cover, " +
                 "title, artist and album from your phone, unencrypted, over the Wi-Fi you are on. The player on the TV is " +
                 "a web page of Google's, so the TV goes online for it. The TV itself may send Google usage data, such as " +
-                "which apps you cast from, unless you switch that off [in its own " +
-                "settings](https://support.google.com/chromecast/answer/6076570). While a TV plays, other Android devices " +
-                "on the same network get a notification that lets them control it too; each can switch that off in its " +
-                "own settings. From your tap on, the library tells Google, encrypted, about its search for TVs and its " +
-                "connection to one, about your phone, and about the app and the version of the library in it. Google says " +
-                "that this holds nothing that can be traced back to you, is kept for a short time, and is used to see how " +
-                "the library is used and to improve it. Neither you nor KJB can switch it off or delete it. Like any " +
-                "server your phone talks to, Google also sees its internet address.",
+                "which apps you cast from, unless you [switch that " +
+                "off](https://support.google.com/chromecast/answer/6076570) in the Google Home app, the TV's settings or " +
+                "its maker's app; some, like its model, is always sent. While a TV plays, other Android devices on the " +
+                "same Wi-Fi can get a notification that lets them control it too. You can switch that off for the TV, " +
+                "with [Let others control your cast media](https://support.google.com/chromecast/answer/7206638) in the " +
+                "Google Home app, or they can on each device. From your tap on, the library tells Google, encrypted, " +
+                "about its search for TVs and its connection to one, about your phone, and about the app and the version " +
+                "of the library in it. Google says that this holds nothing that can be traced back to you, is kept for a " +
+                "short time, and is used to see how the library is used and to improve it. Neither you nor KJB can switch " +
+                "it off or delete it. Like any server your phone talks to, Google also sees its internet address.",
             cast[0],
         )
         assertEquals("No account, no ads, and no analytics but what Google's Cast library sends once you tap the cast sign. " +

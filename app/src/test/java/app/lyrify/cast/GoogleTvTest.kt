@@ -2,8 +2,15 @@ package app.lyrify.cast
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.mediarouter.media.MediaRouteSelector
+import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
+import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.common.ConnectionResult
@@ -16,17 +23,21 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.io.IOException
+import java.lang.reflect.Proxy
 import java.util.concurrent.TimeUnit
 
 /**
@@ -49,7 +60,8 @@ class GoogleTvTest {
         assertEquals("a media session of Google's", false, options.castMediaOptions?.mediaSessionEnabled)
         assertEquals("a notification of Google's", null, options.castMediaOptions?.notificationOptions)
         assertEquals("a connection of an earlier run taken up", false, options.resumeSavedSession)
-        assertEquals("a connection lost to the Wi-Fi brought back", true, options.enableReconnectionService)
+        assertEquals("Stop casting stops the TV's music", true, options.stopReceiverApplicationWhenEndingSession)
+        assertEquals("a connection lost is left to Google's ReconnectionService", true, options.enableReconnectionService)
     }
 
     @Test
@@ -114,6 +126,71 @@ class GoogleTvTest {
     }
 
     @Test
+    fun `on a phone without Google Play services there is no TV to cast to`() = assertEquals(null, GoogleTv.of(app) {})
+
+    @Test
+    @Config(shadows = [HomeAddressTest.Networks::class])
+    fun `a TV can be picked while the phone is on Wi-Fi, without a search for one`() {
+        val near = mutableListOf<Any?>()
+        val told = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CastTold::class.java)) { _, _, with -> near += with.single() } as CastTold
+        val networks = Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java))
+        GoogleCast(app) {}.listen(told)
+        networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
+        shadowOf(Looper.getMainLooper()).idle()
+        networks.leave(1)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf<Any?>(false, true, false), near)
+        assertEquals("a search of KJB's own", false, "CALLBACK_FLAG_" in File("src/main/java/app/lyrify/cast/GoogleTv.kt").readText())
+    }
+
+    @Test
+    fun `songs go to the TV with their address, type and words, as one queue that ends with its last`() {
+        val songs = listOf(
+            TvSong(1, "http://192.0.2.1:9/a", "audio/flac", "One", "Wren", "Songs", "http://192.0.2.1:9/c", 1_000),
+            TvSong(2, "http://192.0.2.1:9/b", "audio/mpeg", "Two", null, null, null, null),
+        )
+        val load = loadOf(songs, 42_000, play = false)
+        assertEquals(listOf(42_000L, false, 0), listOf(load.currentTime, load.autoplay, load.queueData?.startIndex))
+        assertEquals(listOf(42_000L, MediaStatus.REPEAT_MODE_REPEAT_OFF), listOf(load.queueData?.startTime, load.queueData?.repeatMode))
+        val media = load.queueData?.items.orEmpty().map { it.media }
+        assertEquals(songs.map { it.url to it.type }, media.map { it?.contentId to it?.contentType })
+        assertEquals(
+            listOf(listOf("One", "Wren", "Songs", "http://192.0.2.1:9/c"), listOf("Two", null, null, null)),
+            media.map { it?.metadata }.map { shown ->
+                listOf(MediaMetadata.KEY_TITLE, MediaMetadata.KEY_ARTIST, MediaMetadata.KEY_ALBUM_TITLE).map { shown?.getString(it) } + shown?.images?.firstOrNull()?.url?.toString()
+            },
+        )
+        assertEquals("each plays by itself once it is its turn", listOf(true, true), load.queueData?.items?.map { it.autoplay })
+    }
+
+    @Test
+    fun `Google's list of TVs and its card open over KJB's own theme, light and dark`() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setTheme(R.style.Theme_Lyrify_Main)
+        val selector = MediaRouteSelector.Builder().addControlCategory("a category").build()
+        for (dark in listOf(true, false)) {
+            for (fits in listOf(selector, null)) {
+                // Made, never shown: only a dialog shown looks for TVs.
+                assertEquals("dark $dark, ${if (fits == null) "card" else "list"}", null, runCatching { tvDialog(activity, dark, fits).create() }.exceptionOrNull())
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    @Config(shadows = [Play::class], instrumentedPackages = ["com.google.android.gms.common", "com.google.android.gms.cast.framework"])
+    fun `a library that starts is given to who asked, and the log says nothing of a failure`() {
+        Play.services = ConnectionResult.SUCCESS
+        ShadowLog.clear()
+        val made = Shadow.newInstanceOf(CastContext::class.java)
+        val got = CoroutineScope(Dispatchers.Main.immediate).async { googleCast(app) { Tasks.forResult(made) } }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("answered", true, got.isCompleted)
+        assertSame(made, got.getCompleted())
+        assertEquals(emptyList<String>(), ShadowLog.getLogs().map { it.msg }.filter { it.startsWith("cast: ") })
+    }
+
+    @Test
     fun `one file of KJB's names Google's library`() {
         val naming = (listOf("src/main/java", "src/debug/java") + SHARED_SOURCE_ROOTS).flatMap { root ->
             File(root).walkTopDown().filter { it.extension == "kt" && "com.google.android.gms.cast" in it.readText() }.map { it.name }
@@ -122,11 +199,11 @@ class GoogleTvTest {
     }
 
     @Test
-    fun `Google's library is started from no place yet, and never as KJB starts`() {
+    fun `Google's library is started from one place, GoogleTv's, and never as KJB starts`() {
         val calls = (listOf("src/main/java", "src/debug/java") + SHARED_SOURCE_ROOTS).flatMap { root ->
-            File(root).walkTopDown().filter { it.extension == "kt" }.flatMap { file -> Regex("(?<!fun )\\bgoogleCast\\(").findAll(file.readText()).map { file.name } }
+            File(root).walkTopDown().filter { it.extension == "kt" }.flatMap { file -> Regex("(?<!fun )(?<!\\[)\\bgoogleCast\\b").findAll(file.readText()).map { file.name } }
         }
-        assertEquals(emptyList<String>(), calls)
+        assertEquals(listOf("GoogleTv.kt"), calls)
         assertEquals("KJB's own start names casting", false, "app.lyrify.cast" in File("src/main/java/app/lyrify/Lyrify.kt").readText())
     }
 

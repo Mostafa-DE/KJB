@@ -123,6 +123,16 @@ class HomeAddressTest {
     }
 
     @Test
+    fun `with no TV yet, any address at home is told`() {
+        networks.join(1, listOf(NetworkCapabilities.TRANSPORT_CELLULAR), "10.0.0.7")
+        networks.join(2, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.7.20")
+        val told = heard(tv = null)
+        assertEquals("none", told.next())
+        assertEquals("192.168.7.20 on 2", told.next())
+        assertNull(told.more())
+    }
+
+    @Test
     fun `it says when the address changes and when the network has gone, each once`() {
         networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
         val told = heard()
@@ -202,11 +212,11 @@ class HomeAddressTest {
     }
 
     /** What [homeAddress] tells for a TV at 192.168.1.50: an address and its network's number, "none" for null. */
-    private fun places(): Flow<String> = homeAddress(phone, address("192.168.1.50"), logged::add)
+    private fun places(tv: Inet4Address? = address("192.168.1.50")): Flow<String> = homeAddress(phone, tv, logged::add)
         .map { home -> home?.let { "${it.address.hostAddress} on ${it.network}" } ?: "none" }
         .catch { emit("thrown ${it.javaClass.simpleName}") }
 
-    private fun heard(): LinkedBlockingQueue<String> = LinkedBlockingQueue<String>().also { told -> scope.launch { places().collect { told += it } } }
+    private fun heard(tv: Inet4Address? = address("192.168.1.50")): LinkedBlockingQueue<String> = LinkedBlockingQueue<String>().also { told -> scope.launch { places(tv).collect { told += it } } }
 
     private fun LinkedBlockingQueue<String>.next(): String? = poll(WAIT_S, TimeUnit.SECONDS)
 
