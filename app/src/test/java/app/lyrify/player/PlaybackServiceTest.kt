@@ -505,9 +505,11 @@ class PlaybackServiceTest {
         waitFor("the second song") { tv.aloud && tv.uid == core.book.value.current!!.items[1].uid && player.isPlaying }
         checkNotNull(TvGraph.tv.value).leave()
         waitFor("the queue on the phone") { phone.loaded.size == 2 }
+        player.play()
+        waitFor("the phone") { phone.isPlaying }
         pass(500)
         assertEquals(1, player.currentMediaItemIndex)
-        assertEquals(1f, phone.playbackParameters.speed)
+        assertEquals("as it is heard", 1f, phone.playbackParameters.speed)
     }
 
     @Test

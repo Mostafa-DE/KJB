@@ -19,9 +19,11 @@ import app.lyrify.cast.TvLog
 import app.lyrify.cast.TvState
 import app.lyrify.crash.CrashLog
 import app.lyrify.crash.CrashReport
+import app.lyrify.overnight.AiRunLog
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -42,6 +44,7 @@ class CrashReportsSheetTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val log get() = TvLog.of(compose.activity)
+    private val kept = TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }
     private val store get() = CrashLog.store(compose.activity)
 
     /** KJB's one log is the process's: each test has its own, and leaves none to the next. */
@@ -49,7 +52,7 @@ class CrashReportsSheetTest {
     @After
     fun clear() {
         runBlocking { log.clear() }
-        TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
+        kept.set(null, null)
         store.clear()
     }
 
@@ -118,6 +121,8 @@ class CrashReportsSheetTest {
 
     @Test(timeout = 60_000)
     fun `Clear clears the log of a TV session too when the sheet is closed meanwhile`() {
+        val writer = CoroutineScope(Dispatchers.IO.limitedParallelism(1))
+        kept.set(null, TvLog(AiRunLog(File(compose.activity.filesDir, "cast/tv.log"), { 0 }), "KJB 1", writer) { 0 })
         var open by mutableStateOf(true)
         store.write(CrashReport(1_000, "4.7", "16", "Made up", mainThread = true, trace = "java.lang.IllegalStateException: made up"))
         log.state(TvState.Connecting("Living Room"))
@@ -133,7 +138,7 @@ class CrashReportsSheetTest {
         waitFor("Clear", count = 2)
         // The log's own writer is held, so Clear takes the crashes and waits there.
         val held = CountDownLatch(1)
-        (TvLog::class.java.getDeclaredField("scope").apply { isAccessible = true }.get(log) as CoroutineScope).launch { held.await() }
+        writer.launch { held.await() }
         try {
             compose.onAllNodesWithText("Clear")[1].performClick()
             compose.waitUntil("the crashes are cleared", 10_000) { compose.waitForIdle(); store.list().isEmpty() }

@@ -463,6 +463,11 @@ class TvScreensTest {
             loaded.value!!.let { it.item.song.path to it.playing }
         }
         assertEquals("where Next went, Play asked for", listOf(part.path to false, part.path to false, podcast.path to false, mix.path to true, gone.path to true), went)
+        noMore(5)
+        state(TvState.On("Living Room", TvStuck(loaded.value!!.item.uid, TvTrouble.NO_FILE)))
+        said(6)
+        noMore(6)
+        assertEquals("“Rook Point.mp3” isn't on your phone, so the TV can't play it.", says.last())
     }
 
     @Test(timeout = TIMEOUT_MS)

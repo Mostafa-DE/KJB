@@ -287,7 +287,7 @@ class TvEngine(
         }
     }
 
-    override fun jump(index: Int, positionMs: Long) {
+    override fun jump(index: Int, positionMs: Long) = turn {
         if (phase == Phase.STUCK && index != this.index && index in queue.indices) playWhenReady = goesOn
         seek(index, positionMs)
     }
@@ -390,8 +390,7 @@ class TvEngine(
                 stand(Phase.LOADING, baseMs)
                 awayMs = brokeAt?.let { clock() - it } ?: 0
                 await()
-                // Its word on a failure told meanwhile too.
-                failedCall = minOf(failedCall, port.ask())
+                port.ask()
             }
             given.isEmpty() && loading?.isActive != true -> empty()
         }
@@ -418,7 +417,8 @@ class TvEngine(
             // Alone, or a TV that takes no changes would get the song playing anew without end.
             ahead().firstOrNull()?.let { bad = bad + it.uid }
         }
-        // Songs to come that may not be there: handed over again at the next change, and never twice.
+        // Songs to come that may not be there: handed over again at the next change, and never twice. Till then the song playing
+        // is the last there: at its end the next one is loaded, after a short silence.
         val at = given.indexOfFirst { it.call == call }
         if (at > 0) dropFrom(at)
     }
@@ -429,12 +429,14 @@ class TvEngine(
         // The TV went on to that song before it said so.
         val next = at == 1 && endedItself()
         log.failed(uid.takeIf { at == 0 || next }, code)
+        // How it stands it says once it is back.
+        if (lost) return@turn
         when {
             // Which one it doesn't say: how it stands does.
             call == null -> {
                 failedAt = clock()
                 failedAhead = false
-                failedCall = if (lost) Long.MAX_VALUE else port.ask()
+                failedCall = port.ask()
             }
             at == 0 -> stick(refusal())
             next -> {
@@ -684,7 +686,7 @@ class TvEngine(
         .take(most)
         .toList()
 
-    /** The songs the TV has from [at] on taken from it again; [fill] hands over what is to be there. */
+    /** The songs the TV has from [at] on taken from it again; only [fill] hands over what is to be there. */
     private fun dropFrom(at: Int) {
         filling?.cancel()
         removals = removals + port.remove(given.drop(at).map { it.item.uid })
