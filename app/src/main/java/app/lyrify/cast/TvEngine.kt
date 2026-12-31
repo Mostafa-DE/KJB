@@ -426,8 +426,8 @@ class TvEngine(
     /** The TV couldn't play the song [uid] that [call] handed it; one of a load that is gone by now is no news. */
     fun failed(uid: Long?, call: Long?, code: String?) = turn {
         val at = given.indexOfFirst { it.call == call && it.item.uid == uid }
-        // The TV went on to that song before it said so.
-        val next = at == 1 && endedItself()
+        // The TV went on to that song before it said so. One no longer in the queue is no news: how the TV stands is told next.
+        val next = at == 1 && endedItself() && uid in loaded
         log.failed(uid.takeIf { at == 0 || next }, code)
         // How it stands it says once it is back.
         if (lost) return@turn
@@ -474,18 +474,24 @@ class TvEngine(
             // Idle, though on the same song: the round of Repeat one before this one.
             if (report.doing == TvDoing.IDLE || report.uid != given.first().item.uid) return turn { stick(TvTrouble.NO_ANSWER) }
         }
-        val at = when {
+        val on = when {
             report.uid != null -> given.indexOfFirst { it.item.uid == report.uid }
             report.idle == TvIdle.FINISHED -> given.indexOfLast { it.call <= report.answered }
             else -> 0
         }
-        // One picked with a remote that failed is loaded once more, and is then the one that is stuck.
-        val picked = report.doing != TvDoing.IDLE || report.idle == TvIdle.FAILED && report.uid in loaded
-        if (at < 0 && picked || given.take(at + 1).any { it.item.uid !in loaded }) return elsewhere(report)
+        val at = when {
+            on >= 0 && given.take(on + 1).all { it.item.uid in loaded } -> on
+            // Stopped, or idle without a word why, on a song KJB doesn't have there any more: nothing starts for it.
+            report.doing == TvDoing.IDLE && (report.idle == null || report.idle == TvIdle.STOPPED) -> 0
+            // One picked with a remote that failed is loaded once more, and is then the one that is stuck.
+            else -> return elsewhere(report)
+        }
         // Left before its end, just after one failed: the TV couldn't play it and went past it. A next song after one that had played on is the remote's.
         val passed = failedAt?.let { clock() - it <= FAILED_MS } == true && (at > 1 || at == 1 && !failedAhead && !endedItself())
         // Songs that passed while the phone heard nothing: each is told of on its own.
         for ((hop, next) in given.drop(1).take(if (passed) at - 1 else at).withIndex()) {
+            // Taken out by whoever heard of the one before.
+            if (next.item.uid !in loaded) return elsewhere(report)
             turn { goOn(natural = hop > 0 || endedItself(), if (hop == at - 1) report.positionMs ?: 0 else 0) }
             // Whoever heard of it went to another song: what the TV says is of the one before.
             if (given.firstOrNull() !== next) return
@@ -549,12 +555,13 @@ class TvEngine(
     /**
      * The TV is on a song KJB doesn't have there any more: one of the queue picked with a remote, or one taken out as it
      * began. One that failed before its turn and was passed now comes first: tried once more, it's the one that is stuck.
+     * One that ended there unheard by the phone plays from its start.
      */
     private fun elsewhere(report: TvReport) = turn {
         val next = nextIndexFor(index, queue.size, repeat)
         val after = nextIndexFor(loaded.indexOf(given.last().item.uid), queue.size, repeat)
         val at = after?.takeIf { loaded[it] in bad } ?: loaded.indexOf(report.uid).takeIf { it >= 0 } ?: next ?: index
-        start(at, if (loaded[at] == report.uid) report.positionMs ?: 0 else 0, natural = at == next && endedItself())
+        start(at, if (loaded[at] == report.uid && report.idle != TvIdle.FINISHED) report.positionMs ?: 0 else 0, natural = at == next && endedItself())
     }
 
     private fun finished() {
