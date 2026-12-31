@@ -142,9 +142,9 @@ class TvScreensTest {
     /** Tells the last tap on the sign that nothing started. */
     private var failed: () -> Unit = {}
 
-    /** [first] and [second] in a queue, playing the one [at] there. */
-    private fun playing(at: Int = 0, first: Song = lantern, kind: SourceKind = SourceKind.SONGS, second: Song = birch): PlayerUi? {
-        val book = QueueBook().play(listOf(first.ref, second.ref), at, QueueSource(kind, "songs", ""), now = 1).book
+    /** [first], [second] and what comes [after] them in a queue, playing the one [at] there. */
+    private fun playing(at: Int = 0, first: Song = lantern, kind: SourceKind = SourceKind.SONGS, second: Song = birch, after: List<Song> = emptyList()): PlayerUi? {
+        val book = QueueBook().play((listOf(first, second) + after).map { it.ref }, at, QueueSource(kind, "songs", ""), now = 1).book
         return playerUi(book, Repeat.OFF, place = null, Transport(), Library.of(listOf(first, second), Settings()), now = 0)
     }
 
@@ -201,8 +201,8 @@ class TvScreensTest {
                         override fun detach() = Unit
 
                         // As the engine does with a stuck song: on to the next, paused still.
-                        override fun next() {
-                            loaded.value = playing(at = 1)
+                        override fun next() = loaded.update { ui ->
+                            ui?.run { playerUi(book.place(queue.index + 1, 0), repeat, place = null, Transport(), library, now = 0) }
                         }
 
                         override fun play() = loaded.update { it?.copy(playing = true) }
@@ -360,6 +360,11 @@ class TvScreensTest {
                 state(state)
                 assertEquals("$state", listOf(picture), pictures().map { shadowOf(it.drawable).createdFromResId })
                 assertTrue("$state, in the bar's colour", pictures().all { it.imageTintList != null })
+                val drawn = pictures().single()
+                assertEquals("$state, as large as Google drew it", drawn.drawable.run { intrinsicWidth to intrinsicHeight }, drawn.width to drawn.height)
+                val at = IntArray(2).also(drawn::getLocationInWindow)
+                val button = compose.onNode(hasClickAction()).fetchSemanticsNode().boundsInWindow.center
+                assertEquals("$state, in the middle of its button", button.x to button.y, at[0] + drawn.width / 2f to at[1] + drawn.height / 2f)
             }
             // No Google Play services here, so there is no TV to pick.
             kept.set(null, null)
@@ -439,22 +444,25 @@ class TvScreensTest {
         val part = song("Audiobooks/Rook/Part 2.mp3")
         val podcast = song("Music/Made up/Birch Harbour.mp3", isPodcast = true)
         val mix = song("Audiobooks/Rook/Tide Bell.mp3").copy(isAudiobook = true)
-        val asked = listOf(
+        val gone = song("Music/Made up/Rook Point.mp3")
+        val went = listOf(
             part to Library.of(listOf(lantern, part), Settings()),
             // Its place alone says what it is.
             part to Library.of(listOf(lantern), Settings()),
             podcast to Library.of(listOf(lantern, podcast), Settings(library = LibrarySettings(hiddenSongs = listOf(podcast.ref)))),
             // Marked Not a book, it is a song.
             mix to Library.of(listOf(lantern, mix), Settings(), BookMarks(notSongs = setOf(mix.path))),
+            // One the library doesn't know is asked for: the phone looks for its file then, and says once that there is none.
+            gone to Library.of(listOf(lantern), Settings()),
         ).mapIndexed { at, (next, library) ->
-            loaded.value = playing(second = next)!!.copy(library = library)
+            loaded.value = playing(second = next, after = listOf(long))!!.copy(library = library)
             state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY, tries = at + 1)))
             said(at + 1)
             compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
-            until({ "the next one: ${loaded.value}" }) { loaded.value!!.item.uid == birchUid }
-            loaded.value!!.playing
+            until({ "gone on: ${loaded.value}" }) { loaded.value!!.item.uid != uid }
+            loaded.value!!.let { it.item.song.path to it.playing }
         }
-        assertEquals("Play asked for", listOf(false, false, false, true), asked)
+        assertEquals("where Next went, Play asked for", listOf(part.path to false, part.path to false, podcast.path to false, mix.path to true, gone.path to true), went)
     }
 
     @Test(timeout = TIMEOUT_MS)

@@ -12,7 +12,7 @@ import android.provider.Settings as SystemSettings
 import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import androidx.mediarouter.R as MediaRouterR
@@ -295,7 +296,7 @@ class AndroidUiGraph(
     @Composable
     override fun TvIcon(state: TvState, tint: Color) {
         val reduced = LocalReducedMotion.current
-        AndroidView(::ImageView, Modifier.fillMaxSize()) { view ->
+        AndroidView(::ImageView, Modifier.size(24.dp)) { view ->
             // Google's own, for its sign may look no other way; the connecting one moves by itself once started.
             view.setImageResource(
                 when (state) {

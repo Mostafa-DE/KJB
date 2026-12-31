@@ -390,7 +390,8 @@ class TvEngine(
                 stand(Phase.LOADING, baseMs)
                 awayMs = brokeAt?.let { clock() - it } ?: 0
                 await()
-                port.ask()
+                // Its word on a failure told meanwhile too.
+                failedCall = minOf(failedCall, port.ask())
             }
             given.isEmpty() && loading?.isActive != true -> empty()
         }
@@ -479,7 +480,6 @@ class TvEngine(
         // One picked with a remote that failed is loaded once more, and is then the one that is stuck.
         val picked = report.doing != TvDoing.IDLE || report.idle == TvIdle.FAILED && report.uid in loaded
         if (at < 0 && picked || given.take(at + 1).any { it.item.uid !in loaded }) return elsewhere(report)
-        if (at == 0 && report.answered >= failedCall && (report.doing == TvDoing.PLAYING || report.doing == TvDoing.PAUSED)) failedAhead = true
         // Left before its end, just after one failed: the TV couldn't play it and went past it. A next song after one that had played on is the remote's.
         val passed = failedAt?.let { clock() - it <= FAILED_MS } == true && (at > 1 || at == 1 && !failedAhead && !endedItself())
         // Songs that passed while the phone heard nothing: each is told of on its own.
@@ -489,6 +489,7 @@ class TvEngine(
             if (given.firstOrNull() !== next) return
         }
         if (passed) return turn { stick(TvTrouble.CANT_PLAY) }
+        if (report.answered >= failedCall && (report.doing == TvDoing.PLAYING || report.doing == TvDoing.PAUSED)) failedAhead = true
         turn {
             when {
                 report.doing != TvDoing.IDLE -> {
@@ -528,6 +529,8 @@ class TvEngine(
     private fun goOn(natural: Boolean, positionMs: Long) {
         past = past + given.first().song
         given = given.drop(1)
+        // What the TV said of the song before says nothing of this one.
+        failedAhead = false
         changing = true
         seekOwed = false
         index = loaded.indexOf(given.first().item.uid)
@@ -681,7 +684,7 @@ class TvEngine(
         .take(most)
         .toList()
 
-    /** The songs the TV has from [at] on taken from it again, and none more handed over till the next change. */
+    /** The songs the TV has from [at] on taken from it again; [fill] hands over what is to be there. */
     private fun dropFrom(at: Int) {
         filling?.cancel()
         removals = removals + port.remove(given.drop(at).map { it.item.uid })

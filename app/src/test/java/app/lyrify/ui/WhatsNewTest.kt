@@ -395,7 +395,9 @@ class WhatsNewTest {
         casting = false
         assertEquals(null, runCatching { restoration.emulateSavedInstanceStateRestore(); calm() }.exceptionOrNull())
         compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 6, 6)).assertExists()
-        compose.onNodeWithText("Small things, tuned up").assertExists()
+        // TalkBack reaches that card, and none beside it.
+        val reached = listOf("Every friend, any phone", "Chapters that read right", "Small things, tuned up").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf("Small things, tuned up"), reached)
         compose.onNodeWithText(sharedWords("tour_done")).performClick()
         calm()
         compose.onAllNodesWithContentDescription(sharedWords("whats_new_skip")).assertCountEquals(0)

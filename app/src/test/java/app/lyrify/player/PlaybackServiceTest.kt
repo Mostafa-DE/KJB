@@ -442,8 +442,8 @@ class PlaybackServiceTest {
         val tv = onTv(*songs)
         val sleep = PlayerGraph.extras(app).sleep
         sleep.value = sleepAfter(1)
-        waitFor("the timer") { sleep.value == null }
-        pass(3_000)
+        waitFor("the second song, paused") { sleep.value == null && tv.doing == TvDoing.PAUSED && tv.uid == core.book.value.current!!.items[1].uid }
+        pass(1_000)
         assertEquals(listOf(songs[0].path), finished().map { it.second })
         assertFalse("the TV plays on", tv.aloud || player.playWhenReady)
         assertEquals(1, player.currentMediaItemIndex)

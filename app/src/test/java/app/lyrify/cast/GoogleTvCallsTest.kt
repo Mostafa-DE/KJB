@@ -1117,6 +1117,7 @@ class GoogleTvCallsTest {
 
         /** Answers the oldest call waiting, or the one [at] that place. */
         fun answer(answer: CastAnswer = CastAnswer(CastStatusCodes.SUCCESS), at: Int = 0) {
+            assertEquals("a call waits for this answer", true, at in waiting.indices)
             served = served || loaded.isNotEmpty() && answer.status == CastStatusCodes.SUCCESS
             waiting.removeAt(at)(answer)
         }

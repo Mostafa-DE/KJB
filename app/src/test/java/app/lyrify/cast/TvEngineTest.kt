@@ -348,8 +348,7 @@ class TvEngineTest {
         rig.run(2_000)
         assertEquals("load [1] 0 true", rig.asked().first())
         assertEquals("said anew", TvStuck(1, TvTrouble.CANT_PLAY, tries = 2), rig.engine.stuck.value)
-        rig.engine.setPlayWhenReady(true)
-        rig.engine.seek(1, 0)
+        rig.engine.jump(1, 0)
         rig.run(2_000)
         assertNull(rig.engine.stuck.value)
         assertTrue(rig.engine.isPlaying)
@@ -969,6 +968,22 @@ class TvEngineTest {
     }
 
     @Test
+    fun `a song that failed without a name is said when it is passed at its turn, not when it had begun to play`() = runTest {
+        for ((doing, stuck) in listOf(TvDoing.LOADING to TvStuck(2, TvTrouble.CANT_PLAY), TvDoing.PLAYING to null)) {
+            val rig = Rig(this)
+            rig.play(positionMs = 193_000)
+            rig.told()
+            rig.tv.events.onFailed(null, null, "one of them")
+            // Asked, the TV says that the song before plays on.
+            rig.run(1_000)
+            rig.tv.say(TvReport(rig.tv.answered, doing, 2, 0))
+            rig.tv.say(TvReport(rig.tv.answered, TvDoing.PLAYING, 3, 500))
+            assertEquals("$doing", stuck, rig.engine.stuck.value)
+            assertEquals("$doing", listOfNotNull("start 2 natural", "start 3".takeIf { stuck == null }), rig.told())
+        }
+    }
+
+    @Test
     fun `a failure without a name is not forgotten while the connection is broken`() = runTest {
         val rig = Rig(this)
         rig.play(positionMs = 193_000)
@@ -982,6 +997,23 @@ class TvEngineTest {
         rig.tv.say(TvReport(rig.tv.answered, TvDoing.PLAYING, 3, 5_000))
         assertEquals(TvStuck(2, TvTrouble.CANT_PLAY), rig.engine.stuck.value)
         assertEquals(listOf("start 2 natural"), rig.told())
+    }
+
+    @Test
+    fun `a failure without a name told while the connection is broken is asked after once it is back`() = runTest {
+        val rig = Rig(this)
+        rig.play(positionMs = 60_000)
+        rig.told()
+        rig.tv.cut = true
+        rig.engine.broken()
+        rig.tv.events.onFailed(null, null, "one of them")
+        rig.tv.cut = false
+        rig.engine.connected(back = true)
+        // The song playing went on, so Next on the remote is no failure.
+        rig.run(1_000)
+        rig.tv.say(TvReport(rig.tv.answered, TvDoing.PLAYING, 2, 500))
+        assertNull(rig.engine.stuck.value)
+        assertEquals(listOf("start 2"), rig.told())
     }
 
     @Test
