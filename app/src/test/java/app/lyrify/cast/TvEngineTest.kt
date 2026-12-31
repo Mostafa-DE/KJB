@@ -337,6 +337,24 @@ class TvEngineTest {
     }
 
     @Test
+    fun `Next off a stuck song plays on, unless the music was paused before it or since`() = runTest {
+        for (paused in listOf("never", "before", "since")) {
+            val rig = Rig(this)
+            rig.tv.cantPlay = setOf(2)
+            rig.play()
+            if (paused == "before") rig.engine.setPlayWhenReady(false)
+            rig.engine.seek(1, 0)
+            rig.run(1_000)
+            assertEquals(TvStuck(2, TvTrouble.CANT_PLAY), rig.engine.stuck.value)
+            if (paused == "since") rig.engine.setPlayWhenReady(false)
+            rig.engine.seek(2, 0)
+            rig.run(1_000)
+            assertEquals(3L, rig.tv.uid)
+            assertEquals("paused $paused", paused == "never", rig.tv.aloud && rig.engine.isPlaying)
+        }
+    }
+
+    @Test
     fun `a song the TV never asked the phone for can't be reached`() = runTest {
         val rig = Rig(this)
         rig.tv.cantPlay = setOf(1)

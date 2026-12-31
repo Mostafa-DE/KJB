@@ -140,6 +140,9 @@ class TvEngine(
     /** How often the song playing got stuck since it was picked or last played. */
     private var tries = 0
 
+    /** The song playing was to play as it got stuck: the pause since is not the person's, so another song picked plays. */
+    private var goesOn = false
+
     /** The song playing that can't go on, and why. */
     val stuck: StateFlow<TvStuck?> = _stuck.asStateFlow()
 
@@ -228,7 +231,10 @@ class TvEngine(
 
     override fun seek(index: Int, positionMs: Long) = turn {
         if (index !in queue.indices) return@turn
-        if (index != this.index) return@turn start(index, positionMs)
+        if (index != this.index) {
+            if (phase == Phase.STUCK) playWhenReady = goesOn
+            return@turn start(index, positionMs)
+        }
         val from = this.positionMs
         baseMs = positionMs
         since = clock()
@@ -244,6 +250,7 @@ class TvEngine(
     }
 
     override fun setPlayWhenReady(play: Boolean) = turn {
+        goesOn = false
         if (play == playWhenReady) return@turn
         rest()
         playWhenReady = play
@@ -591,6 +598,7 @@ class TvEngine(
     private fun stick(why: TvTrouble) {
         val at = positionMs
         quiet()
+        goesOn = playWhenReady
         playWhenReady = false
         stand(Phase.STUCK, at)
         _stuck.value = TvStuck(loaded[index], why, ++tries)

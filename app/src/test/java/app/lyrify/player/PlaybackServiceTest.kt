@@ -276,6 +276,28 @@ class PlaybackServiceTest {
     }
 
     @Test
+    fun `Next in the session off a song the TV can't play plays the one after it, but not where the music was paused`() {
+        val tv = onTv(silence("Paper Lantern"), silence("Tide Bell"), silence("Wind Chime"), silence("Night Ferry"), silence("Salt Road"))
+        val uids = core.book.value.current!!.items.map { it.uid }
+        tv.cantPlay = setOf(uids[1], uids[3])
+        fun stuck() = (TvGraph.tv.value?.state?.value as? TvState.On)?.stuck?.uid
+        player.seekToNext()
+        waitFor("the second song to be stuck") { stuck() == uids[1] }
+        assertFalse(player.playWhenReady)
+        player.seekToNext()
+        waitFor("the third song") { tv.aloud && tv.uid == uids[2] && player.isPlaying }
+
+        player.pause()
+        passUntil { tv.doing == TvDoing.PAUSED }
+        player.seekToNext()
+        waitFor("the fourth song to be stuck") { stuck() == uids[3] }
+        player.seekToNext()
+        waitFor("the fifth song") { tv.doing == TvDoing.PAUSED && tv.uid == uids[4] }
+        pass(2_000)
+        assertFalse(tv.aloud || player.playWhenReady)
+    }
+
+    @Test
     fun `songs the TV plays to their end are finished plays, heard all along, none of them on the phone's own output`() {
         val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"), silence("Wind Chime"))
         val tv = onTv(*songs)
