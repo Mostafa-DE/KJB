@@ -74,6 +74,11 @@ class TvCasting(
                 // Played on the phone since: what counts is how it stands there.
                 if (_state.value.onPhone && engine.playWhenReady) follows = false
             }
+
+            // The music that waited plays again. A Camp that took it off the TV plays here itself.
+            override fun onPlayingChanged(playing: Boolean) = _state.value.let {
+                if (playing && it is TvState.Phone && (it.left != TvLeft.CAMP || !live.value)) _state.value = it.copy(left = null)
+            }
         })
         scope.launch {
             tv.stuck.collect { stuck -> _state.value.let { if (it is TvState.On) _state.value = it.copy(stuck = stuck) } }

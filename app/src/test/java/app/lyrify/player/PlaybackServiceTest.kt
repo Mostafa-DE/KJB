@@ -18,6 +18,7 @@ import app.lyrify.cast.FakeTvSongs
 import app.lyrify.audio.OutputKind
 import app.lyrify.cast.TvDoing
 import app.lyrify.cast.TvGraph
+import app.lyrify.cast.TvLeft
 import app.lyrify.cast.TvParts
 import app.lyrify.cast.TvReport
 import app.lyrify.cast.TvState
@@ -170,10 +171,14 @@ class PlaybackServiceTest {
         passUntil { player.currentPosition > 2_000 }
         told.clear()
         assertNotNull("the service takes no TV", TvGraph.tv.value)
+        connect(tv)
+        return tv
+    }
+
+    private fun connect(tv: FakeTv) {
         tv.events.onConnecting("Rook's TV")
         tv.events.onConnected("Rook's TV", InetAddress.getByAddress(byteArrayOf(10, 0, 0, 7)) as Inet4Address, back = false)
         passUntil { tv.aloud && player.isPlaying }
-        return tv
     }
 
     @Test
@@ -209,6 +214,32 @@ class PlaybackServiceTest {
         player.play()
         passUntil { service.get().playbackEngine.isPlaying && player.currentPosition > place }
         assertEquals("the second song is one play", 1, told.count { it is PlayEvent.Started })
+    }
+
+    @Test
+    fun `why the TV was left is told till the phone plays again or another one is picked`() {
+        val tv = onTv(silence("Paper Lantern"))
+        fun left() = (TvGraph.tv.value?.state?.value as? TvState.Phone)?.left
+        // As the app, the notification, a headset, the widget and a car ask, and straight at the phone's player as a Camp does.
+        for ((who, play) in listOf<Pair<String, () -> Unit>>("the session" to { player.play() }, "the player" to { service.get().playbackEngine.setPlayWhenReady(true) })) {
+            tv.events.onEnded(asked = false)
+            tv.fresh()
+            pass(2_000)
+            assertEquals(who, TvLeft.LOST, left())
+            play()
+            waitFor("the phone to play by $who") { service.get().playbackEngine.isPlaying }
+            assertNull("the phone plays again by $who", left())
+            connect(tv)
+        }
+        tv.events.onEnded(asked = false)
+        tv.events.onConnecting("Kit's TV")
+        assertNull(left())
+        // One that never got the music: the phone played on, so its playing is no news.
+        player.play()
+        waitFor("the phone") { service.get().playbackEngine.isPlaying }
+        tv.events.onEnded(asked = false)
+        pass(2_000)
+        assertEquals(TvLeft.NOT_CONNECTED, left())
     }
 
     @Test

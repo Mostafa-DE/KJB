@@ -353,6 +353,14 @@ class TvCastingTest {
         val place = tv.engine.positionMs
         tv.live.value = true
         tv.assertBack(place..place, TvLeft.CAMP)
+        tv.engine.setPlayWhenReady(true)
+        tv.run(1_000)
+        assertEquals("the Camp's own music is no news of it", TvState.Phone(left = TvLeft.CAMP), tv.state)
+        tv.engine.setPlayWhenReady(false)
+        tv.live.value = false
+        tv.engine.setPlayWhenReady(true)
+        tv.run(1_000)
+        assertEquals(TvState.Phone(), tv.state)
     }
 
     @Test
