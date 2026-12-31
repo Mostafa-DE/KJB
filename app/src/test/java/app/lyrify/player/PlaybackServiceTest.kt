@@ -1,10 +1,15 @@
 package app.lyrify.player
 
+import android.companion.CompanionDeviceManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
@@ -13,6 +18,7 @@ import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
+import app.lyrify.Lyrify
 import app.lyrify.cast.FakeTv
 import app.lyrify.cast.FakeTvSongs
 import app.lyrify.audio.OutputKind
@@ -30,12 +36,14 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
+import app.lyrify.settings.ConnectDevice
 import app.lyrify.settings.Settings
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayEvents
 import app.lyrify.stats.StartedBy
 import app.lyrify.tags.TagsGraph
+import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,8 +70,11 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.AssociationInfoBuilder
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowAudioTrack
 import org.robolectric.shadows.ShadowPowerManager
+import org.robolectric.shadows.ShadowWifiManager
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.Inet4Address
@@ -75,7 +86,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** What the play counter and Remember my place are told by the real service, session and players, over made-up songs. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], shadows = [PlaybackServiceTest.Storage::class, PlaybackServiceTest.Track::class, PlaybackServiceTest.Power::class], instrumentedPackages = ["androidx.media3.datasource"])
+@Config(sdk = [35], shadows = [PlaybackServiceTest.Storage::class, PlaybackServiceTest.Track::class, PlaybackServiceTest.Power::class, PlaybackServiceTest.Wifi::class], instrumentedPackages = ["androidx.media3.datasource"])
 class PlaybackServiceTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -331,7 +342,8 @@ class PlaybackServiceTest {
         assertEquals(listOf(songs[0].path), finished().map { it.second })
         assertFalse("the TV plays on", tv.aloud || player.playWhenReady)
         assertEquals(1, player.currentMediaItemIndex)
-        assertTrue("${tv.positionMs}", tv.positionMs in 0L..1_000L)
+        assertEquals(0L to 0L, player.currentPosition to tv.positionMs)
+        assertEquals("nothing of it was heard", "load [${core.book.value.current!!.items[1].uid}] 0 false", tv.calls.last { it.startsWith("load") })
     }
 
     @Test
@@ -355,6 +367,100 @@ class PlaybackServiceTest {
         assertFalse(tv.aloud)
         player.play()
         waitFor("the TV again") { tv.aloud && player.isPlaying }
+    }
+
+    @Test
+    fun `back from the TV a song plays at the speed its sheet shows, not at that of the song before`() {
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"))
+        onTv(*songs)
+        val phone = service.get().playbackEngine
+        val extras = PlayerGraph.extras(app)
+        waitFor("song state") { extras.readable }
+        extras.change { it.copy(speeds = mapOf(songs[0].path to Speed(1.5f))) }
+        waitFor("the first song's speed") { phone.playbackParameters.speed == 1.5f }
+        assertEquals("the TV plays it as it is", 1f, player.playbackParameters.speed)
+        player.seekToNext()
+        pass(2_000)
+        checkNotNull(TvGraph.tv.value).leave()
+        pass(500)
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(1f, phone.playbackParameters.speed)
+    }
+
+    @Test
+    fun `Stop on a TV lets the phone sleep`() {
+        onTv(silence("Paper Lantern"))
+        assertTrue(Power.locks.getValue("KJB:tv").isHeld && Wifi.locks.getValue("KJB:tv").isHeld)
+        player.stop()
+        pass(100)
+        assertEquals("the phone's wake, its Wi-Fi", false to false, Power.locks.getValue("KJB:tv").isHeld to Wifi.locks.getValue("KJB:tv").isHeld)
+    }
+
+    @Test
+    fun `the Wi-Fi is let go of in time when nothing more is said`() {
+        val awake = stayAwake(app, "KJB:test", 5_000)
+        val wifi = Wifi.locks.getValue("KJB:test")
+        repeat(2) {
+            awake(true)
+            pass(4_000)
+            assertTrue(wifi.isHeld)
+        }
+        pass(2_000)
+        assertFalse(wifi.isHeld)
+    }
+
+    @Test
+    fun `the last song before End of song, and one that repeats a part, are alone on the TV`() {
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"), silence("Wind Chime"))
+        val tv = onTv(*songs)
+        val extras = PlayerGraph.extras(app)
+        waitFor("the songs to come") { tv.has.size == 3 }
+        fun has(songs: Int) = passUntil { tv.has.size == songs }.let { tv.has.size }
+        extras.sleep.value = sleepAfter(1)
+        assertEquals("End of song", 1, has(1))
+        extras.sleep.value = sleepAfter(2)
+        assertEquals("two songs", 2, has(2))
+        extras.sleep.value = null
+        assertEquals("no timer", 3, has(3))
+        extras.change { it.copy(part = AbPart(songs[0].path, 1_000, 15_000)) }
+        assertEquals("a part", 1, has(1))
+        extras.change { it.copy(part = null) }
+        assertEquals("no part", 3, has(3))
+    }
+
+    @Test
+    fun `earbuds that connect never start the music on a TV, nor on the phone while one is being connected`() {
+        val tv = onTv(silence("Paper Lantern"))
+        player.pause()
+        waitFor("the pause") { tv.doing == TvDoing.PAUSED }
+        // The phone's own name is what Robolectric gives an output.
+        val buds = AssociationInfoBuilder.newBuilder().setId(7).setPackageName(app.packageName).setDisplayName(Build.MODEL).build()
+        shadowOf(app.getSystemService(CompanionDeviceManager::class.java)).addAssociation(buds)
+        shadowOf(app.getSystemService(AudioManager::class.java)).setAudioDevicesForAttributes(
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+            ImmutableList.of(AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP).build()),
+        )
+        var picked = false
+        scope.launch { picked = Lyrify.settings(app).update { it.copy(playback = it.playback.withConnectDevice(ConnectDevice(7, "Kit's buds"))) } }
+        waitFor("the settings") { picked }
+        val connects = Robolectric.buildService(ConnectService::class.java).create()
+        /** The Plays sent as the earbuds connect. */
+        fun plays(): Int {
+            connects.get().onDeviceAppeared(buds)
+            pass(2_000)
+            return generateSequence { shadowOf(RuntimeEnvironment.getApplication()).nextStartedService }.count { it.action == Intent.ACTION_MEDIA_BUTTON }
+        }
+        try {
+            assertEquals("on the TV", 0, plays())
+            checkNotNull(TvGraph.tv.value).leave()
+            pass(500)
+            assertEquals("on the phone", 1, plays())
+            tv.events.onConnecting("Kit's TV")
+            assertEquals("while one is being connected", 0, plays())
+        } finally {
+            connects.destroy()
+            StartWhenConnected.sent = null
+        }
     }
 
     @Test
@@ -402,6 +508,7 @@ class PlaybackServiceTest {
         player.setDeviceVolume(0, 0)
         player.decreaseDeviceVolume(0)
         assertEquals(listOf(0.55f, 0.6f, 0.55f, 0f, 0f).map { "volume $it" }, tv.calls.filter { it.startsWith("volume") })
+        assertNull("a car's or a watch's mute", runCatching { player.setDeviceMuted(true, 0) }.exceptionOrNull())
         tv.events.onVolume(null)
         pass(100)
         assertFalse(player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS))
@@ -543,6 +650,17 @@ class PlaybackServiceTest {
 
         companion object {
             val locks = ConcurrentHashMap<String, PowerManager.WakeLock>()
+        }
+    }
+
+    /** The phone's Wi-Fi locks by their names, as [Power] has the others. */
+    @Implements(WifiManager::class)
+    class Wifi : ShadowWifiManager() {
+        @Implementation
+        override fun createWifiLock(lockType: Int, tag: String): WifiManager.WifiLock = super.createWifiLock(lockType, tag).also { locks[tag] = it }
+
+        companion object {
+            val locks = ConcurrentHashMap<String, WifiManager.WifiLock>()
         }
     }
 

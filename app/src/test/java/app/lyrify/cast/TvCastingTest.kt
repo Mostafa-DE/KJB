@@ -1,6 +1,7 @@
 package app.lyrify.cast
 
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import app.lyrify.audio.FadeRig
 import app.lyrify.audio.FakeSlot
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -52,7 +54,7 @@ class TvCastingTest {
                 tv.onFetch = fetched
                 songs
             },
-            phone, { MediaItem.Builder().setMediaId("${it.uid}").build() }, { it.uid in phoneOnly }, ::keep, ::sync, live, { awake = it }, scope, { test.currentTime }, tvLog { test.currentTime },
+            phone, { MediaItem.Builder().setMediaId("${it.uid}").build() }, { it.uid in phoneOnly }, ::keep, ::sync, live, flowOf(5), { awake = it }, scope, { test.currentTime }, tvLog { test.currentTime },
         )
         val engine get() = casting.engine
         val state get() = casting.state.value
@@ -179,7 +181,11 @@ class TvCastingTest {
             rig.run(10_000)
             val place = rig.engine.positionMs
             rig.tv.events.onEnded(asked)
+            rig.tv.fresh()
             rig.assertBack(place..place, left)
+            rig.engine.setPlayWhenReady(true)
+            rig.run(1_000)
+            assertTrue(rig.phone.isPlaying)
         }
     }
 
@@ -209,7 +215,7 @@ class TvCastingTest {
         assertTrue(late.phone.isPlaying)
         late.run(2_000)
         assertEquals(TvState.Phone(left = TvLeft.NO_HOME_NETWORK), late.state)
-        assertEquals("leave true", late.tv.calls.last())
+        assertEquals("KJB played nothing there", "leave false", late.tv.calls.last())
         assertTrue(late.phone.isPlaying)
         assertEquals(emptyList<String>(), late.heard)
     }
@@ -340,13 +346,50 @@ class TvCastingTest {
     }
 
     @Test
+    fun `what KJB played on a TV the last time gives it no say over the music there now`() = runTest {
+        val rig = Rig(this).playing()
+        rig.connect()
+        rig.casting.leave()
+        rig.run(1_000)
+        rig.tv.calls.clear()
+        rig.live.value = true
+        rig.connect()
+        assertEquals(listOf("leave false"), rig.tv.calls)
+    }
+
+    @Test
+    fun `a connection broken before the music went over leaves it on the phone, till the TV is back or for a minute`() = runTest {
+        for (back in listOf(true, false)) {
+            val rig = Rig(this).playing()
+            rig.songs.value = null
+            rig.connect()
+            rig.tv.cut = true
+            rig.tv.events.onBroken()
+            rig.songs.value = rig.server
+            rig.run(30_000)
+            assertEquals(TvState.Connecting(TV), rig.state)
+            assertTrue("the phone plays on", rig.phone.isPlaying)
+            if (back) {
+                rig.tv.cut = false
+                rig.connect(back = true)
+                assertEquals(TvState.On(TV), rig.state)
+                assertTrue(rig.tv.aloud)
+            } else {
+                rig.run(31_000)
+                assertEquals(TvState.Phone(left = TvLeft.NOT_CONNECTED), rig.state)
+                assertTrue(rig.phone.isPlaying)
+            }
+        }
+    }
+
+    @Test
     fun `a Camp and a TV exclude each other`() = runTest {
         val camp = Rig(this).playing()
         camp.live.value = true
         camp.connect()
         assertEquals(TvState.Phone(left = TvLeft.CAMP), camp.state)
         assertTrue("the Camp plays on", camp.phone.isPlaying)
-        assertEquals(listOf("leave true"), camp.tv.calls)
+        assertEquals("KJB played nothing there", listOf("leave false"), camp.tv.calls)
 
         val tv = Rig(this).playing()
         tv.connect()
@@ -400,7 +443,12 @@ class TvCastingTest {
         rig.engine.setRepeat(Repeat.OFF)
         rig.run(1_000)
         assertEquals(5, rig.tv.has.size)
-        assertEquals(Repeat.OFF, rig.phone.repeat)
+        rig.engine.setRepeat(Repeat.ALL)
+        rig.run(1_000)
+        assertEquals("the first song after the last", 6, rig.tv.has.size)
+        assertEquals(Repeat.ALL, rig.phone.repeat)
+        rig.engine.setPlaybackParameters(PlaybackParameters(1.5f))
+        assertEquals(1.5f to 1f, rig.phone.playbackParameters.speed to rig.engine.playbackParameters.speed)
         rig.engine.volume = 0.3f
         assertEquals(0.3f, rig.phone.volume)
     }
@@ -434,10 +482,9 @@ class TvCastingTest {
         assertEquals(TvState.Phone(near = true), rig.state)
         rig.connect()
         rig.tv.events.onNear(false)
-        rig.tv.events.onNear(true)
         assertEquals(TvState.On(TV), rig.state)
         rig.casting.leave()
-        assertEquals(TvState.Phone(near = true), rig.state)
+        assertEquals("as it was told on the TV", TvState.Phone(), rig.state)
     }
 
     private companion object {

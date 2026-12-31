@@ -33,6 +33,8 @@ import app.lyrify.R
 import app.lyrify.audio.OutputDevice
 import app.lyrify.audio.OutputKind
 import app.lyrify.audio.outputKey
+import app.lyrify.cast.TvGraph
+import app.lyrify.cast.TvState
 import app.lyrify.logFailures
 import app.lyrify.settings.ConnectDevice
 import app.lyrify.settings.PlaybackSettings
@@ -61,6 +63,8 @@ data class ConnectMoment(
     val hasQueue: Boolean,
     /** KJB's own player plays, or means to. */
     val kjbPlaying: Boolean,
+    /** KJB's music is on a TV, or going there: a Play would start it in that room. */
+    val onTv: Boolean,
     /** Another app's music plays. */
     val otherPlaying: Boolean,
     /** A call rings or is on. */
@@ -69,9 +73,9 @@ data class ConnectMoment(
     val deviceIsOutput: Boolean,
 )
 
-/** Whether KJB resumes the last queue: only into the device, with nothing playing and no call. Otherwise it stays quiet. */
+/** Whether KJB resumes the last queue: only into the device, with nothing playing, no TV and no call. Otherwise it stays quiet. */
 fun startsOnConnect(moment: ConnectMoment): Boolean =
-    moment.hasQueue && !moment.kjbPlaying && !moment.otherPlaying && !moment.inCall && moment.deviceIsOutput
+    moment.hasQueue && !moment.kjbPlaying && !moment.onTv && !moment.otherPlaying && !moment.inCall && moment.deviceIsOutput
 
 /** Whether the phone's audio [mode] (AudioManager.getMode) means a call: any mode but the normal one, ringing too. */
 fun inCall(mode: Int): Boolean = mode != AudioManager.MODE_NORMAL
@@ -468,7 +472,7 @@ class ConnectService : CompanionDeviceService() {
         override fun moment(device: DeviceMatch, hasQueue: Boolean): ConnectMoment {
             val audio = audio
             val kjb = StartWhenConnected.kjbPlaying
-            return ConnectMoment(hasQueue, kjbPlaying = kjb, otherPlaying = !kjb && audio.isMusicActive, inCall = inCall(audio.mode), deviceIsOutput = playsOnDevice(audio.musicRoutes(), device))
+            return ConnectMoment(hasQueue, kjbPlaying = kjb, onTv = TvGraph.tv.value.let { it != null && it.state.value !is TvState.Phone }, otherPlaying = !kjb && audio.isMusicActive, inCall = inCall(audio.mode), deviceIsOutput = playsOnDevice(audio.musicRoutes(), device))
         }
 
         override suspend fun hasQueue(): Boolean {

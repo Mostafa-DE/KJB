@@ -102,6 +102,9 @@ class TvEngine(
     /** Songs the TV couldn't take before their turn: none is handed over past one, and at its turn it is tried again. */
     private var bad: Set<Long> = emptySet()
 
+    /** How many songs to come may be handed over. */
+    private var most = AHEAD
+
     /** Songs to come whose details changed: handed over anew. */
     private var stale: Set<Long> = emptySet()
 
@@ -126,9 +129,11 @@ class TvEngine(
     /** The last load on this connection, 0 before the first: what is on the TV before it is not in its way. */
     private var handed = 0L
 
-    /** What the TV has is somebody else's, not KJB's to stop. */
-    var theirs: Boolean = false
-        private set
+    /** What the TV has is somebody else's. */
+    private var theirs = false
+
+    /** What the TV plays is KJB's to stop: handed over on this connection, and not somebody else's by now. */
+    val ours: Boolean get() = handed > 0 && !theirs
 
     /** The last load, and the last call that said whether to play: what the TV said before them says nothing of either. */
     private var loadCall = Long.MAX_VALUE
@@ -315,6 +320,12 @@ class TvEngine(
 
     override fun setRepeat(repeat: Repeat) = turn {
         this.repeat = repeat
+        fill()
+    }
+
+    /** No more than [songs] after the one playing are on the TV from now on: the music doesn't go past them by itself. */
+    fun handAhead(songs: Int) = turn {
+        most = songs.coerceAtMost(AHEAD)
         fill()
     }
 
@@ -640,7 +651,7 @@ class TvEngine(
         .takeWhile { it != index }
         .map { queue[it] }
         .takeWhile { it.uid !in bad && !phoneOnly(it) }
-        .take(AHEAD)
+        .take(most)
         .toList()
 
     /** The songs the TV has from [at] on taken from it again, and none more handed over till the next change. */

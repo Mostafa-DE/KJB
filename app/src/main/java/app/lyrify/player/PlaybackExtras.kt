@@ -34,8 +34,8 @@ class EngineExtras(private val engine: PlaybackEngine) : ExtrasPort, PlayerPort 
     override fun setPlayWhenReady(play: Boolean) = engine.setPlayWhenReady(play)
 
     override fun setSpeed(speed: Float, pitch: Float) {
-        val parameters = PlaybackParameters(speed, pitch)
-        if (engine.playbackParameters != parameters) engine.setPlaybackParameters(parameters)
+        // Also where it seems to play so already: on a TV that is the TV's own speed, and the phone's player keeps this one.
+        engine.setPlaybackParameters(PlaybackParameters(speed, pitch))
     }
 
     override var volume: Float

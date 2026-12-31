@@ -1011,13 +1011,13 @@ class TvEngineTest {
         val rig = Rig(this)
         rig.engine.connected(back = false)
         rig.tv.taken()
-        assertTrue(rig.engine.theirs)
+        assertFalse(rig.engine.ours)
         assertEquals(emptyList<TvLeft>(), rig.gone)
         rig.play()
-        assertFalse(rig.engine.theirs)
+        assertTrue(rig.engine.ours)
         assertTrue(rig.engine.isPlaying && rig.tv.aloud)
         rig.tv.taken()
-        assertTrue(rig.engine.theirs)
+        assertFalse(rig.engine.ours)
         assertEquals(listOf(TvLeft.TAKEN), rig.gone)
     }
 

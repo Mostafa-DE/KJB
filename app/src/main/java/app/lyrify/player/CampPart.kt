@@ -179,13 +179,18 @@ internal fun stayAwake(context: Context, name: String, ms: Long): (Boolean) -> U
     val cpu = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, name).apply { setReferenceCounted(false) }
     @Suppress("DEPRECATION")
     var wifi = runCatching { context.getSystemService(WifiManager::class.java)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, name)?.apply { setReferenceCounted(false) } }.getOrNull()
+    val main = Handler(Looper.getMainLooper())
+    val letGo = Runnable { wifi?.takeIf { it.isHeld }?.release() }
     return { on ->
+        main.removeCallbacks(letGo)
         if (on) {
+            // Before the wake lock's own end, as the phone may sleep from then on.
+            main.postDelayed(letGo, ms)
             cpu.acquire(ms)
             runCatching { wifi?.acquire() }.onFailure { wifi = null }
         } else {
             if (cpu.isHeld) cpu.release()
-            wifi?.takeIf { it.isHeld }?.release()
+            letGo.run()
         }
     }
 }

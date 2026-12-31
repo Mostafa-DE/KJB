@@ -365,6 +365,9 @@ class LyrifyPlayer(
 
     override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> = handleSetDeviceVolume((tvSteps() ?: 0) - 1, flags)
 
+    /** Nothing: the volume it had before would be lost. Media3 throws where this is missing. */
+    override fun handleSetDeviceMuted(muted: Boolean, flags: Int): ListenableFuture<*> = Futures.immediateVoidFuture()
+
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         engine.setPlayWhenReady(playWhenReady)
         return Futures.immediateVoidFuture()
