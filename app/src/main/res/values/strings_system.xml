@@ -68,5 +68,7 @@
     <string name="crashes_share">Share</string>
     <string name="crashes_share_failed">Couldn\'t share the report</string>
     <string name="crashes_back">Back</string>
+    <string name="crashes_tv">Playing on a TV</string>
+    <string name="crashes_tv_line">What happened while music played on a TV. No song names, no TV name.</string>
     <string name="crashes_row">%1$s · KJB %2$s</string>
 </resources>

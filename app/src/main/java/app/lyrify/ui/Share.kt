@@ -95,10 +95,11 @@ fun lyricsFileShare(uri: String, title: String): ShareRequest = ShareRequest(Int
 /** A recap's picture as a share: ACTION_SEND of the PNG at [uri] (a copy in KJB's cache, [shareCopy]), [title] as the subject. */
 fun recapImageShare(uri: String, title: String): ShareRequest = ShareRequest(Intent.ACTION_SEND, PNG_TYPE, listOf(uri), subject = title)
 
-/** A crash report as a share (Settings > About > Crash reports): ACTION_SEND text/plain with its text, KJB's subject. */
-fun crashReportShare(text: String): ShareRequest = ShareRequest(Intent.ACTION_SEND, TEXT_TYPE, subject = CRASH_SUBJECT, text = text)
+/** A crash report as a share (Settings > About > Crash reports), or the log of a TV session: ACTION_SEND text/plain with its text and [subject]. */
+fun crashReportShare(text: String, subject: String = CRASH_SUBJECT): ShareRequest = ShareRequest(Intent.ACTION_SEND, TEXT_TYPE, subject = subject, text = text)
 
-private const val CRASH_SUBJECT: String = "KJB crash report"
+const val CRASH_SUBJECT: String = "KJB crash report"
+const val TV_LOG_SUBJECT: String = "KJB on a TV"
 
 /** The type KJB gives a file its FileProvider serves, by the file's [name]: [LRC_TYPE] for a `.lrc`, [PNG_TYPE] for a recap's picture. */
 internal fun shareType(name: String): String? = when {
@@ -201,8 +202,8 @@ suspend fun shareLyricsFile(context: Context, song: Song, title: String): Shared
     return launchShare(1) { context.startActivity(shareSheet(lyricsFileShare(uri.toString(), title), context.packageName)) }
 }
 
-/** Share on one crash: its report as text ([crashReportShare]); it leaves the phone only where the user sends it. */
-fun shareCrashReport(context: Context, text: String): Shared = launchShare(1) { context.startActivity(shareSheet(crashReportShare(text), context.packageName)) }
+/** Share on one crash or the log of a TV session: its text ([crashReportShare]); it leaves the phone only where the user sends it. */
+fun shareCrashReport(context: Context, text: String, subject: String): Shared = launchShare(1) { context.startActivity(shareSheet(crashReportShare(text, subject), context.packageName)) }
 
 /** Starts the share sheet of [songs] songs ([start]): how it went. */
 internal inline fun launchShare(songs: Int, start: () -> Unit): Shared = try {
