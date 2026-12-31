@@ -19,6 +19,7 @@ import app.lyrify.audio.OutputKind
 import app.lyrify.cast.TvDoing
 import app.lyrify.cast.TvGraph
 import app.lyrify.cast.TvLeft
+import app.lyrify.cast.TvLog
 import app.lyrify.cast.TvParts
 import app.lyrify.cast.TvReport
 import app.lyrify.cast.TvState
@@ -240,6 +241,38 @@ class PlaybackServiceTest {
         tv.events.onEnded(asked = false)
         pass(2_000)
         assertEquals(TvLeft.NOT_CONNECTED, left())
+    }
+
+    @Test
+    fun `what happens on a TV is kept in its log, the phone's screen too, and no song's name`() {
+        // One made for this test's own files.
+        TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
+        val tv = onTv(silence("Paper Lantern"))
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        pass(3_000)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        pass(100)
+        tv.events.onFailed(null, null, "2100")
+        tv.events.onRefused(1, unchanged = false, "7")
+        // How it stands, asked after a failure it named no song for.
+        pass(200)
+        tv.events.onBroken()
+        checkNotNull(TvGraph.tv.value).leave()
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        pass(100)
+        val log = TvLog.of(app)
+        passUntil { log.text().endsWith(" on the phone") }
+        assertTrue(log.text(), log.text().endsWith(" on the phone"))
+        val lines = log.text().lines().map { it.drop("01-01 00:00:00 ".length) }
+        val steps = listOf("KJB ", "connecting", "on the TV", "load ", "load ", "PLAYING", "screen off", "screen on", "song failed, code 2100", "call 1 refused, code 7", "last word from the TV", "connection broken", "on the phone")
+        var at = 0
+        for (step in steps) {
+            val found = lines.drop(at).indexOfFirst { it.startsWith(step) }
+            assertTrue("no \"$step\" from line $at on: $lines", found >= 0)
+            at += found + 1
+        }
+        assertEquals("nothing of the screen once it is over", 2, lines.count { it.startsWith("screen") })
+        assertTrue("$lines", lines.none { line -> listOf("Paper", "Rook", ".wav", "http").any { it in line } })
     }
 
     @Test

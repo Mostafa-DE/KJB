@@ -1,10 +1,13 @@
 package app.lyrify.cast
 
+import app.lyrify.overnight.AiRunLog
 import app.lyrify.player.Projected
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * A TV behind the port, on virtual time: it takes each call [answerMs] after it was made and says how it stands, needs
@@ -188,6 +191,9 @@ class FakeTv(private val scope: CoroutineScope, private val clock: () -> Long, p
         }
     }
 }
+
+/** A log of a file of its own, each line written at once. */
+fun tvLog(clock: () -> Long): TvLog = TvLog(AiRunLog(File.createTempFile("cast", ".log").apply { deleteOnExit() }, clock), "KJB 1", CoroutineScope(Dispatchers.Unconfined), clock)
 
 /** Addresses for the songs: [live] ones not taken back yet, none for a song [missing] from the phone. */
 class FakeTvSongs(private val readMs: Long = 50) : TvSongs {

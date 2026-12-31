@@ -56,6 +56,26 @@ class TvLogTest {
     }
 
     @Test
+    fun `leaving the TV says when it last spoke and last asked for a song, in this session alone`() {
+        val log = log()
+        repeat(2) { round ->
+            log.state(TvState.Connecting(null))
+            log.state(TvState.On(null))
+            if (round == 0) log.server("cast: GET audio 206, 7 bytes")
+            now += 3_000
+            log.report(playing(answered = 1, uid = 7, positionMs = 3_000))
+            now += 4_000
+            log.state(TvState.Lost(null))
+            log.state(TvState.Phone(left = TvLeft.LOST))
+        }
+
+        assertEquals(
+            listOf("last word from the TV 4000 ms ago, last asked for a song 7000 ms ago", "last word from the TV 4000 ms ago, last asked for a song never"),
+            log.lines().filter { it.startsWith("last") },
+        )
+    }
+
+    @Test
     fun `a load is asked and answered with its time, whatever older reports come between`() {
         val log = log()
         log.load(4, "audio/MP4", 30L * 1024 * 1024, 15_000, play = true)

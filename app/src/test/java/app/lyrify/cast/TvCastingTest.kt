@@ -52,7 +52,7 @@ class TvCastingTest {
                 tv.onFetch = fetched
                 songs
             },
-            phone, { MediaItem.Builder().setMediaId("${it.uid}").build() }, { it.uid in phoneOnly }, ::keep, ::sync, live, { awake = it }, scope, { test.currentTime }, {},
+            phone, { MediaItem.Builder().setMediaId("${it.uid}").build() }, { it.uid in phoneOnly }, ::keep, ::sync, live, { awake = it }, scope, { test.currentTime }, tvLog { test.currentTime },
         )
         val engine get() = casting.engine
         val state get() = casting.state.value
