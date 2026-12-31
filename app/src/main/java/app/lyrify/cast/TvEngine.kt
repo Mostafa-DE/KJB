@@ -483,7 +483,7 @@ class TvEngine(
             on >= 0 && given.take(on + 1).all { it.item.uid in loaded } -> on
             // Stopped, or idle without a word why, on a song KJB doesn't have there any more: nothing starts for it.
             report.doing == TvDoing.IDLE && (report.idle == null || report.idle == TvIdle.STOPPED) -> 0
-            // One picked with a remote that failed is loaded once more, and is then the one that is stuck.
+            // Picked with a remote, or come up unheard, whether it plays, ended or failed. One that failed is loaded once more, and is then the one that is stuck.
             else -> return elsewhere(report)
         }
         // Left before its end, just after one failed: the TV couldn't play it and went past it. A next song after one that had played on is the remote's.
@@ -555,12 +555,14 @@ class TvEngine(
     /**
      * The TV is on a song KJB doesn't have there any more: one of the queue picked with a remote, or one taken out as it
      * began. One that failed before its turn and was passed now comes first: tried once more, it's the one that is stuck.
-     * One that ended there unheard by the phone plays from its start.
+     * One that ended there unheard by the phone plays from its start. With nothing left to go on with, the queue ends as the
+     * song playing did; one left before its end, or on Repeat one, plays again.
      */
     private fun elsewhere(report: TvReport) = turn {
         val next = nextIndexFor(index, queue.size, repeat)
         val after = nextIndexFor(loaded.indexOf(given.last().item.uid), queue.size, repeat)
-        val at = after?.takeIf { loaded[it] in bad } ?: loaded.indexOf(report.uid).takeIf { it >= 0 } ?: next ?: index
+        val at = after?.takeIf { loaded[it] in bad } ?: loaded.indexOf(report.uid).takeIf { it >= 0 } ?: next
+            ?: if (repeat == Repeat.OFF && endedItself()) return@turn ended(lengthMs ?: positionMs) else index
         start(at, if (loaded[at] == report.uid && report.idle != TvIdle.FINISHED) report.positionMs ?: 0 else 0, natural = at == next && endedItself())
     }
 
