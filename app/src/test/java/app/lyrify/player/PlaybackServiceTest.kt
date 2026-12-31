@@ -244,7 +244,9 @@ class PlaybackServiceTest {
     @Test
     fun `the volume keys are the TV's while the music is there, and the phone's own again after`() {
         val tv = onTv(silence("Paper Lantern"))
-        assertFalse("not before it says how loud it is", player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS))
+        // A TV that doesn't say how loud it is, or whose volume is fixed: the keys do nothing, on the phone neither.
+        assertEquals(DeviceInfo.PLAYBACK_TYPE_REMOTE, player.deviceInfo.playbackType)
+        assertFalse(player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS))
         tv.events.onVolume(0.5f)
         pass(100)
         assertEquals(DeviceInfo.PLAYBACK_TYPE_REMOTE to 10, player.deviceInfo.playbackType to player.deviceVolume)
@@ -254,6 +256,9 @@ class PlaybackServiceTest {
         player.setDeviceVolume(0, 0)
         player.decreaseDeviceVolume(0)
         assertEquals(listOf(0.55f, 0.6f, 0.55f, 0f, 0f).map { "volume $it" }, tv.calls.filter { it.startsWith("volume") })
+        tv.events.onVolume(null)
+        pass(100)
+        assertFalse(player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS))
         checkNotNull(TvGraph.tv.value).leave()
         pass(100)
         assertEquals(DeviceInfo.PLAYBACK_TYPE_LOCAL, player.deviceInfo.playbackType)
@@ -266,6 +271,7 @@ class PlaybackServiceTest {
         passUntil { player.currentPosition > 6_000 }
         service.destroy()
         assertEquals("leave true", tv.calls.last { it.startsWith("leave") })
+        assertNull("the port may outlive it", tv.listener)
         assertNull(TvGraph.tv.value)
         assertTrue("${core.book.value.current?.positionMs}", core.book.value.current!!.positionMs in 6_000L..7_000L)
         // Started again, it stands paused on the phone.

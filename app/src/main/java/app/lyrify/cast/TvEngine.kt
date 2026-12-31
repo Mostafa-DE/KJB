@@ -99,6 +99,16 @@ class TvEngine(
     /** Songs the TV couldn't take before their turn: none is handed over past one, and at its turn it is tried again. */
     private var bad: Set<Long> = emptySet()
 
+    /** The TV may have songs of KJB's: it is emptied before it is left with none. */
+    private var holding = false
+
+    /** The last load on this connection, 0 before the first: what is on the TV before it is not in its way. */
+    private var handed = 0L
+
+    /** What the TV has is somebody else's, not KJB's to stop. */
+    var theirs: Boolean = false
+        private set
+
     /** The last load, and the last call that said whether to play: what the TV said before them says nothing of either. */
     private var loadCall = Long.MAX_VALUE
     private var playCall = 0L
@@ -107,6 +117,9 @@ class TvEngine(
     /** Asked since the load and before the TV answered it, or while the connection was broken: made once it takes calls. */
     private var playOwed = false
     private var seekOwed = false
+
+    /** The last load was refused, or its answer lost: the TV's next word says whether it took it. */
+    private var loadRefused = false
 
     /** The newest call the TV has answered. */
     private var answered = 0L
@@ -256,8 +269,9 @@ class TvEngine(
     }
 
     override fun release() {
-        quiet()
+        stopWaiting()
         listeners.clear()
+        cutFrom(0)
         gaveBack()
     }
 
@@ -279,22 +293,37 @@ class TvEngine(
         }
     }
 
-    /** The connection broke: the place stands where the TV was last heard of, as nobody knows how long it goes on. */
+    /**
+     * The connection broke: the place stands where the song should be by now, as nobody knows how long it goes on. What the
+     * TV hadn't answered is asked again once it is back.
+     */
     fun broken() = turn {
         lost = true
         stopWaiting()
-        if (phase == Phase.LOADING || phase == Phase.PLAYING || phase == Phase.PAUSED) stand(Phase.LOST, baseMs)
+        if (answered < seekCall) seekOwed = true
+        if (answered < playCall) playOwed = true
+        if (phase == Phase.LOADING || phase == Phase.PLAYING || phase == Phase.PAUSED) stand(Phase.LOST, positionMs)
     }
 
-    /** The connection that broke is back: the TV says how it stands. */
-    fun back() = turn {
+    /** The TV takes calls: a new connection, or the one from before ([back]), where it says how it stands. */
+    fun connected(back: Boolean) = turn {
         lost = false
-        if (phase != Phase.LOST) return@turn
-        if (given.isEmpty()) return@turn give()
-        stand(Phase.LOADING, baseMs)
-        await()
-        fill()
-        port.ask()
+        if (!back) {
+            holding = false
+            handed = 0
+            theirs = false
+        }
+        when {
+            // Nothing is told of a load under way as it broke: it is made anew.
+            phase == Phase.LOST && (given.isEmpty() || answered < loadCall) -> give()
+            phase == Phase.LOST -> {
+                stand(Phase.LOADING, baseMs)
+                await()
+                fill()
+                port.ask()
+            }
+            given.isEmpty() && loading?.isActive != true -> empty()
+        }
     }
 
     /** The TV asked the phone for a song. */
@@ -302,25 +331,23 @@ class TvEngine(
         fetched = true
     }
 
-    fun refused(call: Long, code: String?) = turn {
-        log("cast: the TV refused call $call, $code")
-        when {
-            lost || given.isEmpty() -> Unit
-            call == loadCall -> stick(TvTrouble.CANT_PLAY)
-            // A song to come that didn't get there: handed over again at the next change.
-            given.any { it.call == call } -> cutFrom(given.indexOfFirst { it.call == call })
-            // It stands as before: its next word says how.
-            call == playCall || call == seekCall -> {
-                if (call == playCall) playCall = 0 else seekCall = 0
-                port.ask()
-            }
-        }
+    /** The call numbered [call] did nothing, or nobody knows ([unchanged] false): the TV's next word says how it stands. */
+    fun refused(call: Long, unchanged: Boolean, code: String?) = turn {
+        log("cast: the TV refused call $call, ${if (unchanged) "unchanged" else "or its answer was lost"}, $code")
+        if (lost) return@turn
+        if (call == loadCall) loadRefused = true
+        // Songs to come that may not be there: handed over again at the next change, and never twice.
+        val at = given.indexOfFirst { it.call == call }
+        if (at > 0) dropFrom(at)
     }
 
-    fun failed(uid: Long?, code: String?) = turn {
-        log("cast: the TV failed a song, $code")
-        val at = given.indexOfFirst { it.item.uid == uid }
+    /** The TV couldn't play the song [uid] that [call] handed it; one of a load that is gone by now is no news. */
+    fun failed(uid: Long?, call: Long?, code: String?) = turn {
+        val at = given.indexOfFirst { it.call == call && it.item.uid == uid }
+        log("cast: the TV failed a song of call $call, $code")
         when {
+            // Which one it doesn't say: how it stands does.
+            call == null -> if (!lost) port.ask()
             at == 0 -> stick(refusal())
             // It went on to that song before it said so.
             at == 1 && endedItself() -> {
@@ -329,48 +356,56 @@ class TvEngine(
             }
             at > 0 -> {
                 bad = bad + given[at].item.uid
-                port.remove(given.drop(at).map { it.item.uid })
-                cutFrom(at)
+                dropFrom(at)
             }
         }
     }
 
     fun report(report: TvReport) {
-        if (lost || report.answered < loadCall) return
-        answered = report.answered
-        heardAt = clock()
-        gaveBack()
-        if (report.idle == TvIdle.TAKEN) {
-            // Whatever plays there now is somebody else's: not even a pause is asked any more.
+        if (lost) return
+        if (report.answered >= handed) theirs = report.theirs
+        if (theirs && handed > 0) {
+            // Not even a pause is asked any more.
             turn {
                 rest()
                 cutFrom(0)
+                holding = false
+                handed = 0
                 loadCall = Long.MAX_VALUE
             }
             return gone(TvLeft.TAKEN)
         }
-        val known = given.filter { it.call <= report.answered }
-        val at = when {
-            report.idle == TvIdle.FINISHED -> known.lastIndex
-            report.uid == null -> 0
-            else -> given.indexOfFirst { it.item.uid == report.uid }
+        if (report.answered < loadCall) return
+        answered = report.answered
+        heardAt = clock()
+        gaveBack()
+        if (loadRefused) {
+            loadRefused = false
+            if (report.uid != given.first().item.uid) return turn { stick(TvTrouble.NO_ANSWER) }
         }
-        if (at < 0) return elsewhere(report)
+        val at = when {
+            report.uid != null -> given.indexOfFirst { it.item.uid == report.uid }
+            report.idle == TvIdle.FINISHED -> given.indexOfLast { it.call <= report.answered }
+            else -> 0
+        }
+        if (at < 0 && report.doing != TvDoing.IDLE) return elsewhere(report)
         // Songs that passed while the phone heard nothing: each is told of on its own.
-        for (hop in 1..at) turn { goOn(natural = hop > 1 || endedItself(), if (hop == at && report.doing != TvDoing.IDLE) report.positionMs else 0) }
+        for (hop in 1..at) turn { goOn(natural = hop > 1 || endedItself(), if (hop == at) report.positionMs ?: 0 else 0) }
         turn {
-            when (report.idle.takeIf { report.doing == TvDoing.IDLE }) {
-                TvIdle.FINISHED -> finished()
+            when {
+                report.doing != TvDoing.IDLE -> stands(report)
+                report.idle == TvIdle.FINISHED -> finished()
                 // The song to come that it couldn't take, its turn come: tried once more, then it's the one that is stuck.
-                TvIdle.FAILED -> if (bad.isNotEmpty() && endedItself()) finished() else stick(refusal())
-                TvIdle.STOPPED -> {
+                report.idle == TvIdle.FAILED -> if (bad.isNotEmpty() && endedItself()) finished() else stick(refusal())
+                // Stopped there, or it has nothing any more and doesn't say why; while a song loads that may still be the one before.
+                report.idle == TvIdle.STOPPED || report.uid == null && (phase == Phase.PLAYING || phase == Phase.PAUSED) -> {
                     rest()
                     cutFrom(0)
+                    holding = false
                     quiet()
                     playWhenReady = false
                     stand(Phase.PAUSED, baseMs)
                 }
-                else -> if (report.doing != TvDoing.IDLE) stands(report)
             }
         }
     }
@@ -397,12 +432,13 @@ class TvEngine(
     private fun elsewhere(report: TvReport) = turn {
         val next = nextIndexFor(index, queue.size, repeat)
         val at = loaded.indexOf(report.uid).takeIf { it >= 0 } ?: next ?: index
-        start(at, if (loaded[at] == report.uid) report.positionMs else 0, natural = at == next && endedItself())
+        start(at, if (loaded[at] == report.uid) report.positionMs ?: 0 else 0, natural = at == next && endedItself())
     }
 
     private fun finished() {
-        // It stands idle: there is nothing to pause there.
+        // It ran out: there is nothing to clear there.
         cutFrom(0)
+        holding = false
         lengthMs?.let { baseMs = it }
         val next = nextIndexFor(index, queue.size, repeat)
         when {
@@ -425,12 +461,10 @@ class TvEngine(
         } else {
             val should = positionMs
             val settled = phase == Phase.PLAYING || phase == Phase.PAUSED
-            if (report.answered >= seekCall) {
-                baseMs = report.positionMs
-                since = clock()
-                if (settled && abs(report.positionMs - should) > MOVED_MS) tell { it.onSeeked(should, report.positionMs) }
-            }
-            if (report.answered >= playCall && report.doing != TvDoing.LOADING) playWhenReady = report.doing == TvDoing.PLAYING
+            val said = report.positionMs?.takeIf { report.answered >= seekCall }
+            stand(phase, said ?: should)
+            if (settled && said != null && abs(said - should) > MOVED_MS) tell { it.onSeeked(should, said) }
+            if (report.answered >= playCall) playWhenReady = report.willPlay
         }
         report.durationMs?.let { lengthMs = it }
         val now = when (report.doing) {
@@ -472,14 +506,18 @@ class TvEngine(
         await()
         val songs = songs ?: return
         loading = scope.launch {
-            // No file to give yet: it may still arrive, else the wait for the start ends it.
-            val song = songs.ready(item) ?: return@launch
+            // No file to give yet: it may still arrive, else the wait for the start ends it. The song before doesn't play on meanwhile.
+            val song = songs.ready(item) ?: return@launch empty()
             fetched = false
             playOwed = false
             seekOwed = false
             loadCall = port.load(listOf(song), baseMs, playWhenReady)
             playCall = loadCall
             seekCall = loadCall
+            handed = loadCall
+            holding = true
+            theirs = false
+            loadRefused = false
             given = listOf(Given(item, song, loadCall))
             log("cast: load $loadCall, ${song.type}, ${sizeClass(item)}, at ${baseMs / 1000} s, ${if (playWhenReady) "playing" else "paused"}")
             fill()
@@ -489,7 +527,7 @@ class TvEngine(
     /** What was asked while the TV couldn't be: now that it can. */
     private fun pay() {
         if (lost || answered < loadCall) return
-        if (seekOwed) seekCall = port.seek(baseMs)
+        if (seekOwed) seekCall = port.seek(loaded[index], baseMs)
         if (playOwed) playCall = port.setPlaying(playWhenReady)
         seekOwed = false
         playOwed = false
@@ -502,10 +540,7 @@ class TvEngine(
         if (songs == null || given.isEmpty()) return
         val wanted = ahead()
         val kept = given.drop(1).zip(wanted).takeWhile { (has, want) -> has.item.uid == want.uid && has.item.song.path == want.song.path && want.uid !in again }.size
-        if (given.size > 1 + kept) {
-            port.remove(given.drop(1 + kept).map { it.item.uid })
-            cutFrom(1 + kept)
-        }
+        if (given.size > 1 + kept) dropFrom(1 + kept)
         filling = scope.launch {
             for (item in wanted.drop(kept)) {
                 val song = songs.ready(item) ?: break
@@ -522,15 +557,30 @@ class TvEngine(
         .take(AHEAD)
         .toList()
 
+    /** The songs the TV has from [at] on taken from it again, and none more handed over till the next change. */
+    private fun dropFrom(at: Int) {
+        filling?.cancel()
+        port.remove(given.drop(at).map { it.item.uid })
+        cutFrom(at)
+    }
+
     private fun cutFrom(at: Int) {
         past = past + given.drop(at).map { it.song }
         given = given.take(at)
     }
 
+    /** The TV has nothing of KJB's any more; while the connection is broken, that waits till it is back. */
+    private fun empty() {
+        if (holding && !lost) {
+            port.clear()
+            holding = false
+        }
+    }
+
     /** The TV stops where it is, and what it had is taken back. */
     private fun quiet() {
         stopWaiting()
-        if (given.isNotEmpty() && !lost) port.setPlaying(false)
+        empty()
         cutFrom(0)
         loadCall = Long.MAX_VALUE
         _stuck.value = null

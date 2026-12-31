@@ -215,13 +215,11 @@ class TvCastingTest {
     }
 
     @Test
-    fun `a broken connection keeps the phone silent for a minute, then it stands paused at the TV's last word`() = runTest {
+    fun `a broken connection keeps the phone silent for a minute, then it stands paused where the song was as it broke`() = runTest {
         val rig = Rig(this).playing()
         rig.connect()
         rig.run(20_000)
-        rig.tv.say()
         val last = rig.engine.positionMs
-        rig.run(3_000)
         rig.tv.cut = true
         rig.tv.events.onBroken()
         assertEquals(TvState.Lost(TV), rig.state)
@@ -271,10 +269,74 @@ class TvCastingTest {
         rig.run(10_000)
         val place = rig.engine.positionMs
         rig.tv.calls.clear()
-        rig.tv.remote(TvDoing.IDLE, 0, TvIdle.TAKEN)
+        rig.tv.taken()
         rig.run(1_000)
         assertEquals("no pause, no stop: it is theirs", listOf("leave false"), rig.tv.calls)
         rig.assertBack(place..place, TvLeft.TAKEN)
+    }
+
+    @Test
+    fun `another TV picked while on one takes the music on, the phone silent, but not one picked much later`() = runTest {
+        for ((later, plays) in listOf(1_000L to true, 11_000L to false)) {
+            val rig = Rig(this).playing()
+            rig.connect()
+            rig.run(10_000)
+            val place = rig.engine.positionMs
+            rig.tv.events.onEnded(asked = true)
+            rig.tv.fresh()
+            assertEquals(TvState.Phone(), rig.state)
+            rig.run(later)
+            rig.tv.events.onConnecting("Kit's TV")
+            // Longer than the wait for another one: it is picked, it only takes its time.
+            rig.run(12_000)
+            rig.tv.events.onConnected("Kit's TV", HOME, back = false)
+            rig.run(1_000)
+            assertEquals(TvState.On("Kit's TV"), rig.state)
+            assertEquals(2L, rig.tv.uid)
+            assertEquals(plays, rig.tv.aloud)
+            assertTrue("${rig.tv.positionMs}", rig.tv.positionMs in place..place + 1_000)
+            assertEquals("the phone was started", emptyList<String>(), rig.phone.calls.filter { it == "play true" })
+        }
+    }
+
+    @Test
+    fun `played and paused on the phone in between, another TV picked stands paused`() = runTest {
+        val rig = Rig(this).playing()
+        rig.connect()
+        rig.tv.events.onEnded(asked = true)
+        rig.tv.fresh()
+        rig.engine.setPlayWhenReady(true)
+        rig.run(2_000)
+        rig.engine.setPlayWhenReady(false)
+        rig.connect()
+        assertEquals(TvState.On(TV), rig.state)
+        assertFalse(rig.tv.aloud || rig.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a TV that ends the connection while the music is paused there leaves it paused at its place on the phone`() = runTest {
+        val rig = Rig(this).playing()
+        rig.connect()
+        rig.engine.setPlayWhenReady(false)
+        rig.run(1_000)
+        val place = rig.engine.positionMs
+        rig.run(600_000)
+        assertEquals("it may stand there as long as the TV lets it", TvState.On(TV), rig.state)
+        rig.tv.calls.clear()
+        rig.tv.events.onEnded(asked = false)
+        assertEquals("nothing is asked of a TV that is gone", emptyList<String>(), rig.tv.calls)
+        rig.assertBack(place..place, TvLeft.LOST)
+    }
+
+    @Test
+    fun `somebody else's music on a TV picked and let go of before KJB's got there plays on`() = runTest {
+        val rig = Rig(this).playing()
+        rig.songs.value = null
+        rig.connect()
+        rig.tv.taken()
+        rig.casting.leave()
+        assertEquals(listOf("leave false"), rig.tv.calls)
+        assertTrue(rig.phone.isPlaying)
     }
 
     @Test
@@ -311,7 +373,7 @@ class TvCastingTest {
     @Test
     fun `a stuck song shows in the state and goes with Next`() = runTest {
         val rig = Rig(this).playing()
-        rig.tv.refuses = setOf(2)
+        rig.tv.cantPlay = setOf(2)
         rig.connect()
         assertEquals(TvState.On(TV, TvStuck(2, TvTrouble.CANT_PLAY)), rig.state)
         rig.engine.seek(2, 0)

@@ -30,8 +30,8 @@ class SwitchEngine(private val phone: PlaybackEngine, private val tv: PlaybackEn
         tv.addListener(Heard(tv))
     }
 
-    /** The music to the TV, playing if it played. */
-    fun toTv() = switch(tv, play = phone.playWhenReady)
+    /** The music to the TV, playing if it played, or in any case with [play]. */
+    fun toTv(play: Boolean) = switch(tv, play || phone.playWhenReady)
 
     /** The music back to the phone, paused. */
     fun toPhone() = switch(phone, play = false)

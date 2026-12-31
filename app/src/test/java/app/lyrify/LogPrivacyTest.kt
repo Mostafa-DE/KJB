@@ -1,5 +1,6 @@
 package app.lyrify
 
+import app.lyrify.cast.TvSong
 import app.lyrify.cast.TvState
 import app.lyrify.cast.TvStuck
 import app.lyrify.cast.TvTrouble
@@ -115,7 +116,9 @@ class LogPrivacyTest {
     }
 
     @Test
-    fun `a TV's name is in no state's own text`() {
+    fun `a TV's name, a song's address and what the TV shows are in no text of their own`() {
+        val song = TvSong(7, "http://10.0.0.7/a", "audio/mpeg", "Paper Lantern", "Wren", "Tide Bell", "http://10.0.0.7/b", 200_000)
+        assertEquals("TvSong(7, audio/mpeg)", "$song")
         val states = listOf(TvState.Connecting("Rook's TV"), TvState.On("Rook's TV", TvStuck(7, TvTrouble.CANT_PLAY)), TvState.Lost("Rook's TV"))
         assertEquals(listOf("Connecting", "On(TvStuck(uid=7, why=CANT_PLAY, tries=1))", "Lost"), states.map { "$it" })
     }

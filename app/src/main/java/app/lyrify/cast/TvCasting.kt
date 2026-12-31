@@ -17,6 +17,9 @@ import java.net.Inet4Address
 /** How long the phone may take to find its address on the TV's network. */
 private const val SERVE_MS: Long = 10_000
 
+/** Another TV picked within this time after one was left takes the music on as it played there. */
+private const val FOLLOW_MS: Long = 10_000
+
 /** The phone stays awake this long from the TV's last news at most: longer than it waits for a lost one. */
 const val AWAKE_MS: Long = 2 * LOST_MS
 
@@ -41,18 +44,21 @@ class TvCasting(
     clock: () -> Long,
     private val log: (String) -> Unit,
 ) : Tv, TvEvents {
-    private val tv = TvEngine(parts.port, itemOf, phoneOnly, scope, clock, log, ::fallBack)
+    private val tv = TvEngine(parts.port, itemOf, phoneOnly, scope, clock, log) { back(it) }
     private val switch = SwitchEngine(phone, tv, keep, sync)
     private val _state = MutableStateFlow<TvState>(TvState.Phone())
     private val _volume = MutableStateFlow<Float?>(null)
 
-    /** The TV's own volume, 0 to 1; null while none is connected or it hasn't said. */
+    /** The TV's own volume, 0 to 1; null while none is connected, it hasn't said, or its volume is fixed. */
     val volume: StateFlow<Float?> = _volume.asStateFlow()
     private var near = false
     private var address: Inet4Address? = null
     private var serving: Job? = null
 
-    /** The wait for the phone's address, or for a broken connection. */
+    /** The music played on the TV just left, for another one picked at once. */
+    private var follows = false
+
+    /** The wait for the phone's address, for a broken connection, or for another TV. */
     private var waiting: Job? = null
 
     /** The player the music goes through. */
@@ -63,19 +69,24 @@ class TvCasting(
     init {
         parts.port.listen(this)
         switch.addListener(object : EngineListener {
-            override fun onChanged() = awake(!_state.value.onPhone && engine.playWhenReady)
+            override fun onChanged() {
+                awake(!_state.value.onPhone && engine.playWhenReady)
+                // Played on the phone since: what counts is how it stands there.
+                if (_state.value.onPhone && engine.playWhenReady) follows = false
+            }
         })
         scope.launch {
             tv.stuck.collect { stuck -> _state.value.let { if (it is TvState.On) _state.value = it.copy(stuck = stuck) } }
         }
-        scope.launch { live.collect { if (it) fallBack(TvLeft.CAMP) } }
+        scope.launch { live.collect { if (it) back(TvLeft.CAMP) } }
     }
 
-    override fun leave() = back(left = null, stop = true)
+    override fun leave() = back(left = null)
 
     /** The service ends: the TV stops with it. */
     fun stop() {
-        if (_state.value !is TvState.Phone) parts.port.leave(stop = true)
+        if (_state.value !is TvState.Phone) parts.port.leave(stop = !tv.theirs)
+        parts.port.listen(null)
         serving?.cancel()
         waiting?.cancel()
         awake(false)
@@ -93,11 +104,11 @@ class TvCasting(
     override fun onConnected(name: String?, address: Inet4Address?, back: Boolean) {
         if (live.value) {
             _state.value = TvState.Connecting(name)
-            return fallBack(TvLeft.CAMP)
+            return back(TvLeft.CAMP)
         }
         if (address == null) {
             if (_state.value is TvState.Phone) _state.value = TvState.Connecting(name)
-            return fallBack(TvLeft.NO_HOME_NETWORK)
+            return back(TvLeft.NO_HOME_NETWORK)
         }
         val was = _state.value
         val same = address == this.address
@@ -107,7 +118,7 @@ class TvCasting(
             else -> TvState.Connecting(name)
         }
         if (was is TvState.Lost) waiting?.cancel()
-        tv.back()
+        tv.connected(back)
         if (!same || serving == null) serve(address)
     }
 
@@ -120,17 +131,27 @@ class TvCasting(
     }
 
     override fun onEnded(asked: Boolean) {
-        val left = if (_state.value is TvState.Connecting) TvLeft.NOT_CONNECTED else TvLeft.LOST
-        back(left.takeUnless { asked }, stop = null)
+        val was = _state.value
+        if (was is TvState.Phone) return
+        val played = asked && was is TvState.On && engine.playWhenReady
+        // Nothing is asked of a TV that isn't there.
+        tv.broken()
+        back((if (was is TvState.Connecting) TvLeft.NOT_CONNECTED else TvLeft.LOST).takeUnless { asked }, connected = false)
+        if (!played) return
+        follows = true
+        waiting = scope.launch {
+            delay(FOLLOW_MS)
+            if (_state.value is TvState.Phone) follows = false
+        }
     }
 
     override fun onReport(report: TvReport) = tv.report(report)
 
-    override fun onFailed(uid: Long?, code: String?) = tv.failed(uid, code)
+    override fun onFailed(uid: Long?, call: Long?, code: String?) = tv.failed(uid, call, code)
 
-    override fun onRefused(call: Long, code: String?) = tv.refused(call, code)
+    override fun onRefused(call: Long, unchanged: Boolean, code: String?) = tv.refused(call, unchanged, code)
 
-    override fun onVolume(volume: Float) {
+    override fun onVolume(volume: Float?) {
         _volume.value = volume
     }
 
@@ -153,7 +174,8 @@ class TvCasting(
                     log("cast: to the TV")
                     // Before the music moves: a song that can't play there says so at once.
                     _state.value = TvState.On(connecting.name)
-                    switch.toTv()
+                    switch.toTv(play = follows)
+                    follows = false
                 }
                 if (_state.value !is TvState.Lost) waiting?.cancel()
             }
@@ -164,14 +186,12 @@ class TvCasting(
         waiting?.cancel()
         waiting = scope.launch {
             delay(ms)
-            fallBack(then)
+            back(then)
         }
     }
 
-    private fun fallBack(why: TvLeft) = back(why, stop = why != TvLeft.TAKEN)
-
-    /** The music back on the phone, paused; [stop] is whether the TV's music ends with the connection, null where that is gone already. */
-    private fun back(left: TvLeft?, stop: Boolean?) {
+    /** The music back on the phone, paused, and the TV let go of while [connected]: its music ends too, unless it is somebody else's. */
+    private fun back(left: TvLeft?, connected: Boolean = true) {
         if (_state.value is TvState.Phone) return
         log("cast: back on the phone, ${left ?: "asked"}")
         switch.toPhone()
@@ -182,6 +202,7 @@ class TvCasting(
         serving = null
         waiting?.cancel()
         tv.serve(null)
-        stop?.let(parts.port::leave)
+        follows = false
+        if (connected) parts.port.leave(stop = !tv.theirs)
     }
 }

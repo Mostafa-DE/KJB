@@ -13,6 +13,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import app.lyrify.books.inBook
+import app.lyrify.cast.TvCasting
 import app.lyrify.huddle.CampAction
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -212,9 +213,8 @@ class LyrifyPlayer(
     private val campEdit: (ahead: List<Int>) -> Boolean = { false },
     /** The Camp live now ([CampPart.liveCamp]), whose queue the session offers no Shuffle or Repeat on. */
     private val liveCamp: () -> String? = { null },
-    /** The volume of the TV the music is on, 0 to 1, which the volume keys then change ([setTvVolume]); null on the phone, whose own they change. */
-    private val tvVolume: () -> Float? = { null },
-    private val setTvVolume: (Float) -> Unit = {},
+    /** The TV the music is on, whose volume the keys then change, or nothing's where it is fixed; null on the phone, whose own they change. */
+    private val tv: () -> TvCasting? = { null },
     /** The host's own move waiting for its start in a live Camp ([CampPart.waiting]). */
     private val campWaiting: () -> HostMove? = { null },
 ) : SimpleBasePlayer(looper) {
@@ -314,7 +314,7 @@ class LyrifyPlayer(
             .setSeekBackIncrementMs(skips.backMs)
             .setSeekForwardIncrementMs(skips.forwardMs)
             .setMaxSeekToPreviousPositionMs(MAX_SEEK_TO_PREVIOUS_MS)
-        tvSteps()?.let { state.setDeviceInfo(TV).setDeviceVolume(it) }
+        if (tv() != null) state.setDeviceInfo(TV).setDeviceVolume(tvSteps() ?: 0)
         if (items.isEmpty() || view.index < 0) return state.setPlaybackState(Player.STATE_IDLE).build()
         // The engine's songs as they were (the same list: GaplessEngine keeps it until they change), the same of them shown
         // ([fromOf]) and the same lengths are the timeline as it was, handed again: nothing to build, and Media3's compare
@@ -354,10 +354,10 @@ class LyrifyPlayer(
             .also { built -> kept = KeptTimeline(items, from, decodedAt, built.timeline) }
     }
 
-    private fun tvSteps(): Int? = tvVolume()?.let { (it * TV.maxVolume).roundToInt() }
+    private fun tvSteps(): Int? = tv()?.volume?.value?.let { (it * TV.maxVolume).roundToInt() }
 
     override fun handleSetDeviceVolume(deviceVolume: Int, flags: Int): ListenableFuture<*> {
-        setTvVolume(deviceVolume.coerceIn(0, TV.maxVolume) / TV.maxVolume.toFloat())
+        tv()?.setVolume(deviceVolume.coerceIn(0, TV.maxVolume) / TV.maxVolume.toFloat())
         return Futures.immediateVoidFuture()
     }
 
@@ -482,7 +482,7 @@ class LyrifyPlayer(
 
     override fun handleReplaceMediaItems(fromIndex: Int, toIndex: Int, mediaItems: List<MediaItem>): ListenableFuture<*> = Futures.immediateVoidFuture()
 
-    private fun commands(view: SessionView): Player.Commands = Player.Commands.Builder().apply { (sessionCommands(view) + if (tvVolume() != null) TV_VOLUME else emptyList()).forEach(::add) }.build()
+    private fun commands(view: SessionView): Player.Commands = Player.Commands.Builder().apply { (sessionCommands(view) + if (tvSteps() != null) TV_VOLUME else emptyList()).forEach(::add) }.build()
 
     private fun repeatMode(repeat: Repeat): Int = when (repeat) {
         Repeat.OFF -> Player.REPEAT_MODE_OFF

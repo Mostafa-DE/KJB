@@ -262,8 +262,8 @@ class PlaybackService : MediaLibraryService() {
                     scope.launch { ahead.sortedDescending().forEach { at -> rows.getOrNull(at)?.let { (entry) -> camp.remove(entry.id, now = at == 0) } } }
                 }
             }
-        }, liveCamp = { CampPart.liveCamp.value }, tvVolume = { casting?.volume?.value }, setTvVolume = { casting?.setVolume(it) }) { CampPart.waiting.value }
-        casting?.let { tv -> scope.launch { tv.volume.collect { player.changed() } } }
+        }, liveCamp = { CampPart.liveCamp.value }, tv = { casting?.takeUnless { it.state.value.onPhone } }) { CampPart.waiting.value }
+        casting?.let { tv -> scope.launch { combine(tv.state, tv.volume) { _, _ -> }.collect { player.changed() } } }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
         thumbnails = ThumbnailLoader(this)

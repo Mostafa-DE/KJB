@@ -28,8 +28,8 @@ sealed interface TvState {
     }
 
     /**
-     * The connection to the TV broke and may come back by itself: the phone stays silent, its place standing where the TV
-     * was last heard of. [On] again once it is back, else [Phone] with [TvLeft.LOST] after a bounded wait.
+     * The connection to the TV broke and may come back by itself: the phone stays silent, its place standing where the song
+     * should have been as it broke. [On] again once it is back, else [Phone] with [TvLeft.LOST] after a bounded wait.
      */
     data class Lost(val name: String?) : TvState {
         override fun toString(): String = "Lost"
@@ -70,7 +70,7 @@ enum class TvTrouble {
     /** The TV never asked the phone for the song: something between the two keeps them apart (a guest network, a VPN). */
     CANT_REACH,
 
-    /** The TV has said nothing of the song for longer than KJB waits. */
+    /** The TV has said nothing of the song for longer than KJB waits, or didn't take it. */
     NO_ANSWER,
 
     /**
