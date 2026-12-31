@@ -624,7 +624,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         log("cast: ended, $status, reason $reason, asked $asked")
         if (missed && !leaving) {
             // Picked again by hand with the phone's Wi-Fi there all along: nothing is searched for, so nothing is left to wait for.
-            if (coming && !away) return end(asked = false)
+            if (coming && !away) return end(asked)
             // The new connection didn't come about: the break goes on.
             if (coming) tv.post(AGAIN_MS, ::look)
             coming = false
@@ -873,6 +873,8 @@ internal class GoogleCast(private val context: Context, private val log: (String
         }
 
         override fun onSessionStarted(session: CastSession, sessionId: String) {
+            // Of a TV given up, another pick made since.
+            if (latest != null && session !== latest) return
             addresses = emptyMap()
             route = MediaRouter.getInstance(context).selectedRoute.id
             attach(session)

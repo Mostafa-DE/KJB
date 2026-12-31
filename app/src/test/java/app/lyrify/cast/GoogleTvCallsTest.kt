@@ -1350,8 +1350,8 @@ class GoogleTvCallsTest {
         /** Its end comes later, unless another TV was picked by then. */
         override fun leave(stop: Boolean) {
             left += stop
+            val of = picks
             post {
-                val of = picks
                 post(50) { if (picks == of) told.onEnded(CastStatusCodes.CANCELED, CastReasonCodes.CAST_CANCELLED) }
             }
         }

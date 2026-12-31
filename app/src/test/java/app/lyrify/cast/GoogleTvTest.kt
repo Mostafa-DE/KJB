@@ -43,6 +43,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -210,8 +211,12 @@ class GoogleTvTest {
         @Implementation
         fun getRemoteMediaClient(): RemoteMediaClient? = null
 
+        var heard = false
+
         @Implementation
-        fun addCastListener(listener: Cast.Listener) = Unit
+        fun addCastListener(listener: Cast.Listener) {
+            heard = true
+        }
 
         @Implementation
         fun removeCastListener(listener: Cast.Listener) = Unit
@@ -257,6 +262,14 @@ class GoogleTvTest {
             google.search(true)
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("Den", router.selectedRoute.name)
+            google.session()
+            assertEquals("KJB's own pick", "onStarting true, true", told.last { it.startsWith("onStarting") })
+            google.session()
+            assertEquals("the person's", "onStarting true, false", told.last { it.startsWith("onStarting") })
+
+            router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+            google.search(true)
+            shadowOf(Looper.getMainLooper()).idle()
             told.clear()
             google.leave(stop = false)
             shadowOf(Looper.getMainLooper()).idle()
@@ -268,6 +281,49 @@ class GoogleTvTest {
             pick("Den")
             google.session()
             assertEquals("the person's own pick after it, not KJB's", listOf("false"), told.filter { it.startsWith("onStarting") }.map { it.substringAfter(", ") })
+        } finally {
+            google.search(false)
+            router.removeProvider(home)
+        }
+    }
+
+    @Test
+    @Config(shadows = [NoSession::class], instrumentedPackages = ["com.google.android.gms.cast.framework"])
+    fun `a connection given up that comes about only after the person's next pick is dropped, and theirs is told`() {
+        val router = MediaRouter.getInstance(app)
+        val home = Home(app)
+        val told = mutableListOf<String>()
+        val google = GoogleCast(app) {}
+        fun pick(tv: String) = router.routes.single { it.name == tv }.select()
+        try {
+            router.addProvider(home)
+            home.has("Den", "Hall")
+            google.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CastTold::class.java)) { _, call, with -> told += call.name + with.orEmpty().drop(1).joinToString(prefix = " ") } as CastTold)
+            pick("Den")
+            google.session()
+            router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+            google.search(true)
+            google.leave(stop = false)
+            shadowOf(Looper.getMainLooper()).idle()
+            val late = Shadow.newInstanceOf(CastSession::class.java)
+            val theirs = Shadow.newInstanceOf(CastSession::class.java)
+            google.sessions.onSessionStarting(late)
+            pick("Hall")
+            google.sessions.onSessionStarting(theirs)
+            told.clear()
+
+            google.sessions.onSessionStarted(late, "")
+            assertEquals("told of the one given up", emptyList<String>(), told)
+            assertFalse("attached", Shadow.extract<NoSession>(late).heard)
+            google.sessions.onSessionStartFailed(late, CastStatusCodes.CANCELED)
+            assertEquals("its failure", emptyList<String>(), told)
+
+            // Hall was never connected: Den is still the TV connected last.
+            pick("Den")
+            google.sessions.onSessionStarting(theirs)
+            assertEquals("onStarting true, false", told.single())
+            google.sessions.onSessionStarted(theirs, "")
+            assertTrue("theirs", Shadow.extract<NoSession>(theirs).heard && told.count { it.startsWith("onStarted") } == 1)
         } finally {
             google.search(false)
             router.removeProvider(home)

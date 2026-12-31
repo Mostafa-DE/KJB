@@ -9,6 +9,7 @@ import app.lyrify.player.EngineListener
 import app.lyrify.player.PlaybackEngine
 import app.lyrify.player.Projected
 import app.lyrify.player.parkAtEnd
+import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastReasonCodes
 import kotlinx.coroutines.CoroutineScope
@@ -557,6 +558,13 @@ class TvBreakTest {
         rig.ended(status = 7, reason = CastReasonCodes.NETWORK_ERROR)
         assertEquals(TvState.Phone(near = true, left = TvLeft.LOST) to false, rig.state to rig.tv.searching)
         rig.assertPaused(place)
+
+        val called = Rig(this)
+        called.ended(status = 2154)
+        called.run(500)
+        called.tv.told.onStarting("Den", same = true)
+        called.ended(status = CastStatusCodes.CANCELED, reason = CastReasonCodes.CAST_CANCELLED)
+        assertEquals("called off by the person", TvState.Phone(near = true, left = null), called.state)
     }
 
     @Test
