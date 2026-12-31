@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
@@ -238,6 +239,25 @@ class PlaybackServiceTest {
         assertEquals(listOf(songs[0].path to PlayEnd.UNKNOWN, songs[1].path to PlayEnd.FINISHED), told.filterIsInstance<PlayEvent.Ended>().map { it.song.path to it.how })
         assertEquals(listOf(songs[1].path, songs[2].path), told.filterIsInstance<PlayEvent.Started>().map { it.song.path })
         assertEquals(uids[2], core.book.value.current?.current?.uid)
+    }
+
+    @Test
+    fun `the volume keys are the TV's while the music is there, and the phone's own again after`() {
+        val tv = onTv(silence("Paper Lantern"))
+        assertFalse("not before it says how loud it is", player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS))
+        tv.events.onVolume(0.5f)
+        pass(100)
+        assertEquals(DeviceInfo.PLAYBACK_TYPE_REMOTE to 10, player.deviceInfo.playbackType to player.deviceVolume)
+        player.increaseDeviceVolume(0)
+        player.increaseDeviceVolume(0)
+        player.decreaseDeviceVolume(0)
+        player.setDeviceVolume(0, 0)
+        player.decreaseDeviceVolume(0)
+        assertEquals(listOf(0.55f, 0.6f, 0.55f, 0f, 0f).map { "volume $it" }, tv.calls.filter { it.startsWith("volume") })
+        checkNotNull(TvGraph.tv.value).leave()
+        pass(100)
+        assertEquals(DeviceInfo.PLAYBACK_TYPE_LOCAL, player.deviceInfo.playbackType)
+        assertFalse(player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS))
     }
 
     @Test

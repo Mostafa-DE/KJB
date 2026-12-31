@@ -44,6 +44,10 @@ class TvCasting(
     private val tv = TvEngine(parts.port, itemOf, phoneOnly, scope, clock, log, ::fallBack)
     private val switch = SwitchEngine(phone, tv, keep, sync)
     private val _state = MutableStateFlow<TvState>(TvState.Phone())
+    private val _volume = MutableStateFlow<Float?>(null)
+
+    /** The TV's own volume, 0 to 1; null while none is connected or it hasn't said. */
+    val volume: StateFlow<Float?> = _volume.asStateFlow()
     private var near = false
     private var address: Inet4Address? = null
     private var serving: Job? = null
@@ -126,7 +130,15 @@ class TvCasting(
 
     override fun onRefused(call: Long, code: String?) = tv.refused(call, code)
 
-    override fun onVolume(volume: Float) = Unit
+    override fun onVolume(volume: Float) {
+        _volume.value = volume
+    }
+
+    /** The volume keys while the TV has the music. */
+    fun setVolume(volume: Float) {
+        _volume.value = volume
+        parts.port.setVolume(volume)
+    }
 
     /** The songs handed out to the TV at [address]; the first time, the music goes over once they can be. */
     private fun serve(address: Inet4Address) {
@@ -165,6 +177,7 @@ class TvCasting(
         switch.toPhone()
         // Before the port is asked: what it tells of the end is no news then.
         _state.value = TvState.Phone(near, left)
+        _volume.value = null
         serving?.cancel()
         serving = null
         waiting?.cancel()
