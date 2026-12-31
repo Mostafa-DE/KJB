@@ -124,6 +124,9 @@ class TvEngine(
 
     private val _stuck = MutableStateFlow<TvStuck?>(null)
 
+    /** How often the song playing got stuck since it was picked or last played. */
+    private var tries = 0
+
     /** The song playing that can't go on, and why. */
     val stuck: StateFlow<TvStuck?> = _stuck.asStateFlow()
 
@@ -380,6 +383,7 @@ class TvEngine(
         past = past + given.first().song
         given = given.drop(1)
         index = loaded.indexOf(given.first().item.uid)
+        tries = 0
         lengthMs = null
         fetched = true
         baseMs = positionMs
@@ -437,6 +441,7 @@ class TvEngine(
         if (now != phase) {
             val at = if (now == Phase.PLAYING) baseMs else positionMs
             stand(now, at)
+            if (now == Phase.PLAYING) tries = 0
             if (now == Phase.LOADING) await() else starting?.cancel()
         }
     }
@@ -445,6 +450,7 @@ class TvEngine(
 
     private fun start(at: Int, positionMs: Long, natural: Boolean = false, lap: Boolean = false) {
         index = at
+        tries = 0
         lengthMs = null
         baseMs = positionMs
         val uid = loaded[at]
@@ -537,7 +543,7 @@ class TvEngine(
         quiet()
         playWhenReady = false
         stand(Phase.STUCK, at)
-        _stuck.value = TvStuck(loaded[index], why)
+        _stuck.value = TvStuck(loaded[index], why, ++tries)
     }
 
     private fun refusal(): TvTrouble = if (fetched) TvTrouble.CANT_PLAY else TvTrouble.CANT_REACH

@@ -1,5 +1,8 @@
 package app.lyrify
 
+import app.lyrify.cast.TvState
+import app.lyrify.cast.TvStuck
+import app.lyrify.cast.TvTrouble
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -109,6 +112,12 @@ class LogPrivacyTest {
     fun `println and the standard streams are found anywhere`() {
         assertEquals(listOf("println"), problems("""println(track)"""))
         assertEquals(listOf("System.err"), problems("""System.err.write(bytes)"""))
+    }
+
+    @Test
+    fun `a TV's name is in no state's own text`() {
+        val states = listOf(TvState.Connecting("Rook's TV"), TvState.On("Rook's TV", TvStuck(7, TvTrouble.CANT_PLAY)), TvState.Lost("Rook's TV"))
+        assertEquals(listOf("Connecting", "On(TvStuck(uid=7, why=CANT_PLAY, tries=1))", "Lost"), states.map { "$it" })
     }
 
     // KJB's sources
