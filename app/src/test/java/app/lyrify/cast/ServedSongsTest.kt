@@ -27,10 +27,13 @@ import app.lyrify.player.Projected
 import app.lyrify.settings.LibrarySettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -66,7 +69,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
-import kotlin.system.measureTimeMillis
 
 /**
  * What the TV gets of a song in KJB's queue ([ServedSongs]), read from the real server on 127.0.0.1, its cover from a made-up
@@ -75,6 +77,7 @@ import kotlin.system.measureTimeMillis
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
+@OptIn(ExperimentalCoroutinesApi::class)
 class ServedSongsTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -125,7 +128,7 @@ class ServedSongsTest {
         assertEquals("audio/mpeg", type("b.MP3", null))
         assertEquals("audio/mp4", type("c.m4b", null))
         assertEquals("audio/flac", type("d.flac", ""))
-        assertEquals("one that would write headers of its own", "audio/wav", type("e.wav", "audio/wav\r\nX: 1"))
+        assertEquals("one that would write headers of its own", "audio/wav", runCatching { type("e.wav", "audio/wav\r\nX: 1") }.getOrElse { it.toString() })
         for (name in listOf("f.opus", "g.ogg", "h.OGA")) assertEquals("audio/ogg", type(name, null))
         for (name in listOf("i.wma", "j.webm", "k")) assertEquals("application/octet-stream", type(name, null))
     }
@@ -147,6 +150,21 @@ class ServedSongsTest {
         assertEquals(List(3) { null }, listOf(gone, empty, none).map(::handed))
         assertEquals(0, handedOut())
         assertEquals(listOf("FileNotFoundException", "IOException", "FileNotFoundException").map { "cast: a song not read, $it" }, logged)
+    }
+
+    @Test
+    fun `a file opened to see that it can be is closed again at once, also when it is empty or the next can't be opened`() {
+        val empty = listed("empty.mp3").also { File(it.path).writeBytes(ByteArray(0)) }
+        val gone = listed("gone.mp3").also { File(it.path).delete() }
+        File(empty.path).inputStream().use { assertEquals("one left open is seen", listOf(empty.path), filesOpen()) }
+        // Many, and looked at with no wait: a collection of garbage closes what was forgotten.
+        repeat(20) { n ->
+            ready(listed("$n.mp3"))
+            assertNull(handed(gone))
+        }
+        assertEquals("files that go", emptyList<String>(), filesOpen())
+        repeat(20) { assertNull(handed(empty)) }
+        assertEquals("empty ones", emptyList<String>(), filesOpen())
     }
 
     @Test
@@ -212,8 +230,7 @@ class ServedSongsTest {
             assertArrayEquals(bytes, read(checkNotNull(waiting { found.await() }) { "the late song" }.url).body)
         }
         assertEquals("the late song alone", 1, handedOut())
-        val open = { File("/proc/self/fd").listFiles().orEmpty().mapNotNull { runCatching { Files.readSymbolicLink(it.toPath()).toString() }.getOrNull() } }
-        within("both files closed") { open().none { it == left.path || it == late.path } }
+        within("both files closed") { filesOpen().none { it == left.path || it == late.path } }
     }
 
     @Test
@@ -249,18 +266,24 @@ class ServedSongsTest {
         val hold = CountDownLatch(1)
         Media.covers[7] = { picture(600, 600, Color.RED) }
         Media.hold = hold
+        // Only the waits run on this clock, which the test moves; the reads hang on threads of their own.
+        val clock = TestCoroutineScheduler()
+        fun asked(song: Song) = CoroutineScope(StandardTestDispatcher(clock)).async { ServedSongs(app, server, { LibrarySettings() }, log = logged::add).ready(Projected(1, song)) }
+        fun givesUpAfter(ms: Long, reading: () -> Boolean, song: Song) = asked(song).also { found ->
+            within("its read") { clock.runCurrent(); reading() }
+            clock.advanceTimeBy(ms - 1)
+            clock.runCurrent()
+            assertFalse("given up before $ms ms", found.isCompleted)
+            clock.advanceTimeBy(1)
+            clock.runCurrent()
+            assertTrue("still waited for after $ms ms", found.isCompleted)
+        }
         val pipe = pipe("a.mp3")
-        hanging(pipe) {
-            val (file, cover) = waiting {
-                coroutineScope {
-                    listOf(pipe, listed(id = 7)).map { song ->
-                        async(Dispatchers.Default) { measureTimeMillis { ServedSongs(app, server, { LibrarySettings() }, log = logged::add).ready(Projected(1, song)) } }
-                    }.awaitAll()
-                }
-            }
+        try {
+            hanging(pipe) { assertNull(waiting { givesUpAfter(10_000, { opening() == 1 }, pipe).await() }) }
+            assertNull(checkNotNull(waiting { givesUpAfter(3_000, { Media.threads.size == 1 }, listed(id = 7)).await() }) { "the song" }.cover)
+        } finally {
             hold.countDown()
-            assertTrue("$file ms", file in 10_000 until 15_000)
-            assertTrue("$cover ms", cover in 3_000 until 6_000)
         }
     }
 
@@ -353,6 +376,11 @@ class ServedSongsTest {
             held.forEach(Closeable::close)
         }
     }
+
+    /** The songs' files open in this process now, each as often as it is. */
+    private fun filesOpen(): List<String> = File("/proc/self/fd").listFiles().orEmpty()
+        .mapNotNull { runCatching { Files.readSymbolicLink(it.toPath()).toString() }.getOrNull() }
+        .filter { it.startsWith(folder.root.path) }
 
     /** How many threads open a song's file now. */
     private fun opening(): Int = Thread.getAllStackTraces().values.count { at -> at.any { it.className.startsWith(CastFile::class.java.name) } }
