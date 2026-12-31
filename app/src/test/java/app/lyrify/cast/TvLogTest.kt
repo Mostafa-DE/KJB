@@ -113,7 +113,7 @@ class TvLogTest {
     }
 
     @Test
-    fun `the server's lines are told once a load each, without a file's size`() {
+    fun `the server's lines are told once a song each, without a file's size`() {
         val log = log()
         val stranger = "cast: hung up on IPv4, same network, not the phone's own address, "
         log.server(stranger + "nothing handed out yet")
@@ -189,15 +189,27 @@ class TvLogTest {
     }
 
     @Test
+    fun `a song the TV gave up before telling of it has its own type, told once`() {
+        val log = log()
+        log.load(1, "audio/mpeg", 5, 0, play = true)
+        log.append(8, "audio/flac", 30L * 1024 * 1024)
+        log.report(playing(answered = 1, uid = 7, positionMs = 0))
+        log.failed(8, "2100 LOAD_FAILED")
+        log.report(playing(answered = 1, uid = 8, positionMs = 0))
+
+        assertEquals(listOf("next song: audio/flac, under 50 MB", "song failed, code 2100 LOAD_FAILED"), log.lines().filter { "next" in it || "failed" in it })
+    }
+
+    @Test
     fun `a refused load waits for no answer, and a failure and the screen are told`() {
         val log = log()
         log.load(3, "audio/mpeg", 5, 0, play = true)
         log.refused(3, "2100")
         log.report(playing(answered = 2, uid = 7, positionMs = 9))
-        log.failed("LOAD_FAILED")
-        log.failed("2100 LOAD_FAILED null 104")
-        log.failed("ERROR")
-        log.failed(null)
+        log.failed(null, "LOAD_FAILED")
+        log.failed(null, "2100 LOAD_FAILED null 104")
+        log.failed(null, "ERROR")
+        log.failed(null, null)
         log.screen(on = false)
         log.screen(on = true)
 
@@ -221,7 +233,7 @@ class TvLogTest {
             log.server("cast: not opened, $secret")
             log.report(playing(answered = call.toLong(), uid = call.toLong(), positionMs = 10))
             log.state(TvState.On(secret, TvStuck(call.toLong(), TvTrouble.CANT_PLAY)))
-            log.failed(secret)
+            log.failed(call.toLong(), secret)
             log.refused(call.toLong(), secret)
             log.screen(on = false)
             log.state(TvState.Lost(secret))

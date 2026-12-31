@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The player's top line on a TV; %1$s is the TV's name, or cast_the_tv. -->
-    <string name="cast_the_tv">your TV</string>
+    <!-- The player's top line on a TV; %1$s is the TV's name, or cast_your_tv. -->
+    <string name="cast_your_tv">your TV</string>
     <string name="cast_connecting">Connecting to %1$s</string>
     <string name="cast_on">On %1$s</string>
     <string name="cast_stuck">Can't play this on %1$s</string>

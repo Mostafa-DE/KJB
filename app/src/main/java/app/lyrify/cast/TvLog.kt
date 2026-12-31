@@ -82,17 +82,25 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
             val left = before.durationMs?.minus(before.positionMs)
             write("song over, last heard of at ${before.positionMs} ms, ${if (left == null) "its length unknown" else if (left <= NEAR_END_MS) "near its end" else "not near its end"}")
         }
-        report.uid?.let { ahead.remove(it) }?.let {
-            begin("the song's start")
-            write("next song: $it")
-        }
+        follows(report.uid)
         if (before != null && before.uid == report.uid && before.doing == report.doing && before.idle == report.idle && now - placeAt < PLACE_MS) return
         placeAt = now
         write("${report.doing}${report.idle?.let { " $it" }.orEmpty()} at ${report.positionMs} ms")
     }
 
-    /** A song failed on the TV, with the TV's own [code]. */
-    fun failed(code: String?) = write("song failed, ${plain(code)}")
+    /** The song [uid] failed on the TV, with the TV's own [code]; the TV may never have told of it. */
+    @Synchronized
+    fun failed(uid: Long?, code: String?) {
+        follows(uid)
+        write("song failed, ${plain(code)}")
+    }
+
+    /** The song [uid], where it was handed over after the others and not told of yet ([append]). */
+    private fun follows(uid: Long?) {
+        val song = ahead.remove(uid ?: return) ?: return
+        begin("the song's start")
+        write("next song: $song")
+    }
 
     /** The TV refused the call numbered [call]. */
     @Synchronized

@@ -5,6 +5,7 @@ package app.lyrify.ui
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -13,11 +14,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.books.inBook
+import app.lyrify.cast.Tv
 import app.lyrify.cast.TvLeft
 import app.lyrify.cast.TvState
 import app.lyrify.cast.TvStuck
 import app.lyrify.cast.TvTrouble
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.clip
 import app.lyrify.player.PlayerUi
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
@@ -42,8 +45,9 @@ import app.lyrify.sharedui.cast_phone_only
 import app.lyrify.sharedui.cast_pick
 import app.lyrify.sharedui.cast_stuck
 import app.lyrify.sharedui.cast_stuck_phone_only
-import app.lyrify.sharedui.cast_the_tv
+import app.lyrify.sharedui.cast_your_tv
 import app.lyrify.sharedui.player_next
+import app.lyrify.sinceBootNanos
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.channels.Channel
@@ -96,12 +100,12 @@ internal fun tvLine(tv: TvState?): Pair<String, String>? {
         is TvState.Lost -> Res.string.cast_lost to tv.name
         is TvState.Phone, null -> return null
     }
-    val shown = name?.ifBlank { null } ?: stringResource(Res.string.cast_the_tv)
+    val shown = name?.ifBlank { null } ?: stringResource(Res.string.cast_your_tv)
     return stringResource(words, shown) to shown
 }
 
 /**
- * The sign for a TV after a top bar's own buttons, wherever a TV can be picked: a tap opens the phone's own list of them, or on
+ * The sign for a TV in every top bar, wherever a TV can be picked: a tap opens the phone's own list of them, or on
  * a TV the way back ([UiGraph.pickTv]). In a Camp, stepped out of it too, it is dimmed and says why.
  */
 @Composable
@@ -123,9 +127,9 @@ internal fun TvSign() {
         ),
         onClick = {
             if (inCamp) {
-                scope.launch { toasts.show(Toast(getString(Res.string.cast_not_in_camp), glyph(Glyph.TV))) }
+                scope.launch { toasts.show(Toast(getString(Res.string.cast_not_in_camp), glyph(Glyph.TV), wraps = true)) }
             } else {
-                graph.pickTv { notStarted.trySend(Unit) }
+                graph.pickTv { notStarted.trySend(sinceBootNanos() / 1_000_000) }
             }
         },
     ) { graph.TvIcon(tv, if (inCamp) LocalContentColor.current.copy(alpha = DISABLED_ALPHA) else LocalContentColor.current) }
@@ -135,11 +139,21 @@ internal fun TvSign() {
 @Composable
 private fun inCamp(): Boolean = LocalUiGraph.current.features.camp && rememberCampView().phase in Camp.LIVE
 
-/** What [TvToasts] said last, for as long as the process, as the TV's state is: a new activity doesn't say it again. */
-private var told = ""
+/** What [TvToasts] keeps of [tv], which the player's service makes anew: a new activity doesn't say a thing again, a new service does. */
+private class TvSaid(val tv: Tv) {
+    var last: Any? = null
 
-/** A tap on [TvSign] that started nothing, for [TvToasts]: the page with the sign may be gone by the time the phone knows. */
-private val notStarted = Channel<Unit>(Channel.CONFLATED)
+    /** The music was seen on the TV since the last way back. */
+    var there = false
+}
+
+private var said: TvSaid? = null
+
+/** When a tap on [TvSign] started nothing, for [TvToasts]: the page with the sign may be gone by the time the phone knows. */
+private val notStarted = Channel<Long>(Channel.CONFLATED)
+
+/** Later than this the tap is forgotten, and so is what came of it. */
+private const val NOT_STARTED_MS = 60_000L
 
 /**
  * What KJB says once a song doesn't play on the TV, with Next, and once the music is the phone's again unasked: shown while
@@ -148,23 +162,27 @@ private val notStarted = Channel<Unit>(Channel.CONFLATED)
 @Composable
 internal fun TvToasts(names: LibrarySettings) {
     val graph = LocalUiGraph.current
-    val tv = graph.tv.collectAsStateWithLifecycle().value ?: return
+    val tv = graph.tv.collectAsStateWithLifecycle().value
+    if (tv == null) {
+        SideEffect { said = null }
+        return
+    }
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val shownNames by rememberUpdatedState(names)
     LaunchedEffect(tv, toasts, lifecycle) {
-        // The music was seen on a TV since the last way back.
-        var there = false
+        val kept = said?.takeIf { it.tv === tv } ?: TvSaid(tv).also { said = it }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch { for (tap in notStarted) toasts.show(Toast(getString(Res.string.cast_not_started), glyph(Glyph.TV), Tone.ERROR, wraps = true)) }
+            launch { for (at in notStarted) if (sinceBootNanos() / 1_000_000 - at < NOT_STARTED_MS) toasts.show(Toast(getString(Res.string.cast_not_started), glyph(Glyph.TV), Tone.ERROR, wraps = true)) }
             val news = tv.state
-                .onEach { state -> if (state.onTv()) there = true else if ((state as? TvState.Phone)?.left != TvLeft.CAMP) there = false }
+                .onEach { state -> if (state.onTv()) kept.there = true else if ((state as? TvState.Phone)?.left != TvLeft.CAMP) kept.there = false }
                 // A break in the connection says nothing new: the song stuck before it is stuck after it.
                 .filter { it !is TvState.Lost }
                 .map { state -> (state as? TvState.On)?.stuck ?: (state as? TvState.Phone)?.left }
                 .distinctUntilChanged()
             news.collectLatest { what ->
-                if (what?.toString().orEmpty() == told) return@collectLatest
+                // On a screen that has gone nothing shows: the next one says it.
+                if (what == kept.last || toasts.ended) return@collectLatest
                 val next = when (what) {
                     is TvStuck -> {
                         // The player's own state may come a moment after the TV's.
@@ -173,10 +191,10 @@ internal fun TvToasts(names: LibrarySettings) {
                         val action = if (!inBook(ui.queue) && upNext(ui.queue, ui.repeat) != null) getString(Res.string.player_next) else null
                         toasts.show(Toast(getString(what.why.words, stuckTitle(what, ui, shownNames)), glyph(Glyph.TV), Tone.ERROR, action, holds = true, wraps = true))
                     }
-                    is TvLeft -> toasts.show(Toast(getString(if (what == TvLeft.CAMP && !there) Res.string.cast_left_camp_only else what.words), glyph(Glyph.TV), holds = true, wraps = true))
+                    is TvLeft -> toasts.show(Toast(getString(if (what == TvLeft.CAMP && !kept.there) Res.string.cast_left_camp_only else what.words), glyph(Glyph.TV), holds = true, wraps = true))
                     else -> false
                 }
-                told = what?.toString().orEmpty()
+                kept.last = what
                 if (next) {
                     graph.player.next()
                     // Stuck, the player stands paused, and the next song would too.
@@ -189,14 +207,15 @@ internal fun TvToasts(names: LibrarySettings) {
 
 private const val PLAYER_WAIT_MS = 1_000L
 
-/** The longest title inside a sentence: a longer one is cut, as it would hide what the sentence says. */
+/** The longest title inside a sentence: a longer one is cut, so the sentence stays short. */
 private const val TITLE_IN_SENTENCE = 30
 
 /** The name of the song that is [stuck]: the one playing, or where the player is on another by now, of its queue. */
 private fun stuckTitle(stuck: TvStuck, ui: PlayerUi, names: LibrarySettings): String {
     val item = ui.queue.items.firstOrNull { it.uid == stuck.uid } ?: ui.item
-    val title = playingTitle(item, ui.takeIf { it.item.uid == item.uid }, ui.library, names)
-    return if (title.length <= TITLE_IN_SENTENCE) title else title.take(TITLE_IN_SENTENCE).dropLastWhile(Char::isHighSurrogate).trimEnd() + "…"
+    val title = playingTitle(item, ui.takeIf { it.item.uid == item.uid }, ui.library, names).trim()
+    val short = clip(title, TITLE_IN_SENTENCE).orEmpty()
+    return if (short == title) title else "$short…"
 }
 
 private val TvTrouble.words: StringResource

@@ -159,11 +159,12 @@ enum class TryIt(val needsSong: Boolean) { HUDDLE(false), PHOTO(false), PLAYER(t
 
 /**
  * A card: its [title] and [text], its [art] (the panel's gradient, the same in both themes, as Huddle's grounds are) with
- * the [icon] on it in [BrandLilac], and where Try it goes ([tryIt]; none: no Try it).
+ * the [icon] on it in [BrandLilac], and where Try it goes ([tryIt]; none: no Try it). One about a TV ([casting]) is only for a
+ * phone that can play on one ([UiFeatures.casting]).
  */
 @HiddenFromObjC
 @Immutable
-data class WhatsNewCard(val title: StringResource, val text: StringResource, val icon: Int, val art: List<Color>, val tryIt: TryIt? = null)
+data class WhatsNewCard(val title: StringResource, val text: StringResource, val icon: Int, val art: List<Color>, val tryIt: TryIt? = null, val casting: Boolean = false)
 
 /** A release's [cards], by its [versionCode]; its [name] is the eyebrow's ("New in KJB 4.2"). */
 @HiddenFromObjC
@@ -192,7 +193,7 @@ val RELEASES: List<Release> = listOf(
         29,
         "4.7.1",
         listOf(
-            WhatsNewCard(Res.string.whats_new_tv_title, Res.string.whats_new_tv_text, glyph(Glyph.TV), listOf(FriendColors[5], HuddleTicket[1]), TryIt.PLAYER),
+            WhatsNewCard(Res.string.whats_new_tv_title, Res.string.whats_new_tv_text, glyph(Glyph.TV), listOf(FriendColors[5], HuddleTicket[1]), TryIt.PLAYER, casting = true),
         ),
     ),
     Release(
@@ -301,10 +302,16 @@ val RELEASES: List<Release> = listOf(
 @HiddenFromObjC
 fun whatsNewFirstSeen(seen: Int, setupDone: Boolean, setupShows: Boolean, current: Int): Int? = current.takeIf { seen == 0 && !setupDone && setupShows }
 
-/** The [releases] whose cards show after the one last [seen], up to this version ([current]), the newest first. */
+/**
+ * The [releases] whose cards show after the one last [seen], up to this version ([current]), the newest first, each with
+ * the cards this phone has a use for ([casting]): one with none left is no release here.
+ */
 @HiddenFromObjC
-fun whatsNewDue(seen: Int, current: Int, releases: List<Release> = RELEASES): List<Release> =
-    releases.filter { it.versionCode in seen + 1..current }.sortedByDescending { it.versionCode }
+fun whatsNewDue(seen: Int, current: Int, casting: Boolean, releases: List<Release> = RELEASES): List<Release> =
+    releases.filter { it.versionCode in seen + 1..current }
+        .map { release -> release.copy(cards = release.cards.filter { casting || !it.casting }) }
+        .filter { it.cards.isNotEmpty() }
+        .sortedByDescending { it.versionCode }
 
 /**
  * Whether What's new opens now: it is [due] and KJB is calm: not in a Camp ([camp]: joining, listening, stepped out or
@@ -319,23 +326,24 @@ fun whatsNewOpens(due: Boolean, camp: CampPhase, touring: Boolean, focused: Bool
 
 /**
  * What's new by itself (the shell places it): once releases since the one last [seen] are due ([whatsNewDue], up to
- * [current]) and KJB has been calm for [CALM_MS] ([whatsNewOpens]; [camp]: the Camp's phase; a tour not [tourSeen] yet
+ * [current], [casting]) and KJB has been calm for [CALM_MS] ([whatsNewOpens]; [camp]: the Camp's phase; a tour not [tourSeen] yet
  * comes first, once the library is read), it opens and is stored as seen at once ([onSettings]), however it is closed.
  * Not calm, it waits for the next calm moment, or the next start.
  */
 @Composable
-fun WhatsNewHost(seen: Int, tourSeen: Boolean, camp: CampPhase, onSettings: ((Settings) -> Settings) -> Unit, current: Int) {
+fun WhatsNewHost(seen: Int, tourSeen: Boolean, camp: CampPhase, onSettings: ((Settings) -> Settings) -> Unit, current: Int, casting: Boolean) {
     // The version seen before the sheet opened, while it shows: kept across a turn of the phone, as settings say seen.
     var after by rememberSaveable { mutableStateOf<Int?>(null) }
     val tour = LocalTour.current
-    val opens = after == null && whatsNewOpens(whatsNewDue(seen, current).isNotEmpty(), camp, tour != null && (tour.state != null || !tourSeen && !tour.ended), LocalWindowInfo.current.isWindowFocused)
+    val opens = after == null && whatsNewOpens(whatsNewDue(seen, current, casting).isNotEmpty(), camp, tour != null && (tour.state != null || !tourSeen && !tour.ended), LocalWindowInfo.current.isWindowFocused)
     LaunchedEffect(opens) {
         if (!opens) return@LaunchedEffect
         delay(CALM_MS)
         after = seen
         onSettings { it.copy(nav = it.nav.copy(whatsNewSeen = current)) }
     }
-    after?.let { from -> WhatsNewSheet(whatsNewDue(from, current)) { after = null } }
+    // None once the phone can no longer play on a TV: restored open, the sheet would have no card.
+    after?.let { from -> whatsNewDue(from, current, casting).ifEmpty { null } }?.let { due -> WhatsNewSheet(due) { after = null } }
 }
 
 /**

@@ -1293,9 +1293,14 @@ class AppShellTest {
     }
 
     @Test
-    fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() {
-        showShell(Tour(ended = true), track = null)
-        val eyebrow = sharedWords("whats_new_eyebrow", whatsNewDue(0, BuildConfig.VERSION_CODE).first().name).uppercase()
+    fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() = whatsNewOpens(casting = true, newest = "4.7.1")
+
+    @Test
+    fun whatsNewOpensOnTheRealShellWithoutATvsCardOnAPhoneThatPlaysOnNone() = whatsNewOpens(casting = false, newest = "4.7")
+
+    private fun whatsNewOpens(casting: Boolean, newest: String) {
+        showShell(Tour(ended = true), track = null, has = { it.copy(casting = casting) })
+        val eyebrow = sharedWords("whats_new_eyebrow", newest).uppercase()
         runCatching { compose.waitUntil(30_000) { compose.onAllNodes(hasText(eyebrow)).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText(eyebrow).assertExists()
     }

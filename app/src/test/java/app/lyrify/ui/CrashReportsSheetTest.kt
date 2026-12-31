@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +20,10 @@ import app.lyrify.cast.TvState
 import app.lyrify.crash.CrashLog
 import app.lyrify.crash.CrashReport
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -49,9 +54,13 @@ class CrashReportsSheetTest {
         store.clear()
     }
 
-    private fun waitFor(what: String, count: Int = 1, substring: Boolean = false) = compose.waitUntil("$count of $what", 10_000) {
-        compose.waitForIdle()
-        compose.onAllNodesWithText(what, substring = substring).fetchSemanticsNodes().size == count
+    private fun waitFor(what: String, count: Int = 1, substring: Boolean = false) {
+        fun there() = compose.onAllNodesWithText(what, substring = substring).fetchSemanticsNodes().size
+        try {
+            compose.waitUntil(10_000) { compose.waitForIdle(); there() == count }
+        } catch (_: ComposeTimeoutException) {
+            assertEquals(what, count, there())
+        }
     }
 
     private fun tap(what: String) = compose.onNodeWithText(what).performClick().let { compose.waitForIdle() }
@@ -105,6 +114,30 @@ class CrashReportsSheetTest {
         compose.onNodeWithText("Clear crash reports and the TV log?").assertExists()
         compose.onAllNodesWithText("Clear")[1].performClick()
         waitFor(ROW, count = 0)
+        assertEquals("", log.text())
+    }
+
+    @Test(timeout = 60_000)
+    fun `Clear clears the log of a TV session too when the sheet is closed meanwhile`() {
+        var open by mutableStateOf(true)
+        log.state(TvState.Connecting("Living Room"))
+        compose.waitUntil("the log is written", 10_000) { "connecting" in log.text() }
+        compose.setContent { CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme { if (open) CrashReportsSheet {} } } }
+        waitFor(ROW)
+        tap("Clear")
+        waitFor("Clear", count = 2)
+        // The phone's storage is slow: every thread for it is held.
+        val slow = CountDownLatch(1)
+        repeat(maxOf(64, Runtime.getRuntime().availableProcessors())) { CoroutineScope(Dispatchers.IO).launch { slow.await() } }
+        try {
+            compose.onAllNodesWithText("Clear")[1].performClick()
+            compose.waitForIdle()
+            open = false
+            compose.waitForIdle()
+        } finally {
+            slow.countDown()
+        }
+        runCatching { compose.waitUntil(5_000) { compose.waitForIdle(); log.text().isEmpty() } }
         assertEquals("", log.text())
     }
 

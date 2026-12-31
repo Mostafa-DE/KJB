@@ -362,7 +362,7 @@ fun AppShell(
         // A Camp: what it says once, the host's answer to Ask to skip, a song tapped in a Camp, another version of its song.
         CampHost()
         // What's new after an update, once, at a calm moment (WhatsNew.kt).
-        WhatsNewHost(settings.nav.whatsNewSeen, settings.nav.tourSeen, rememberCampView().phase, onSettings, BuildConfig.VERSION_CODE)
+        WhatsNewHost(settings.nav.whatsNewSeen, settings.nav.tourSeen, rememberCampView().phase, onSettings, BuildConfig.VERSION_CODE, LocalUiGraph.current.features.casting)
     }
     // A page that left its stack forgets its saved scroll and fields.
     var kept by remember { mutableStateOf(state) }

@@ -43,6 +43,7 @@ import app.lyrify.update.INSTALL_TRIES
 import app.lyrify.update.UpdateState
 import app.lyrify.update.Updates
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -291,10 +292,13 @@ fun CrashReportsSheet(onDismiss: () -> Unit) {
             onConfirm = {
                 clearing = false
                 scope.launch {
-                    withContext(Dispatchers.IO) { store.clear() }
-                    val cleared = tvLog.clear()
-                    reads++
-                    if (!cleared) toasts.show(Toast(resources.getString(R.string.crashes_clear_failed), R.drawable.ic_error, Tone.ERROR))
+                    // Both, though the sheet is closed meanwhile.
+                    withContext(NonCancellable) {
+                        withContext(Dispatchers.IO) { store.clear() }
+                        val cleared = tvLog.clear()
+                        reads++
+                        if (!cleared) toasts.show(Toast(resources.getString(R.string.crashes_clear_failed), R.drawable.ic_error, Tone.ERROR))
+                    }
                 }
             },
             onDismiss = { clearing = false },

@@ -180,7 +180,7 @@ fun AndroidSettingsScreen(
                     tour?.start()
                 }
                 // What's new (WhatsNew.kt): the cards of every release up to this build's, the newest first, as after an update.
-                SettingItem.WHATS_NEW -> ValueRow(item, stringResource(R.string.whats_new_show_line, whatsNewDue(0, BuildConfig.VERSION_CODE).first().name), first = first) { sheet = AndroidSettingsSheet.WHATS_NEW }
+                SettingItem.WHATS_NEW -> ValueRow(item, stringResource(R.string.whats_new_show_line, whatsNewDue(0, BuildConfig.VERSION_CODE, LocalUiGraph.current.features.casting).first().name), first = first) { sheet = AndroidSettingsSheet.WHATS_NEW }
                 // The update check and the crash reports (AboutSheets.kt): nothing leaves the phone but the hourly check's one request.
                 SettingItem.UPDATES -> ValueRow(item, updateLine(updates), onClick = checkNow)
                 SettingItem.CRASHES -> ValueRow(item, crashLine(sheet)) { sheet = AndroidSettingsSheet.CRASHES }
@@ -202,7 +202,7 @@ fun AndroidSettingsScreen(
     when (sheet) {
         AndroidSettingsSheet.START_WHEN_CONNECTED -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) StartWhenConnectedSheet(settings.playback.connectDevices, close)
         AndroidSettingsSheet.CRASHES -> CrashReportsSheet(close)
-        AndroidSettingsSheet.WHATS_NEW -> WhatsNewSheet(whatsNewDue(0, BuildConfig.VERSION_CODE), close)
+        AndroidSettingsSheet.WHATS_NEW -> WhatsNewSheet(whatsNewDue(0, BuildConfig.VERSION_CODE, LocalUiGraph.current.features.casting), close)
         // Start fresh lets rotation delete the backups that still hold the lost data, so it asks first.
         AndroidSettingsSheet.START_FRESH -> ConfirmDialog(
             title = stringResource(R.string.backup_fresh_title),
