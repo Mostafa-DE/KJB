@@ -202,7 +202,7 @@ class HomeAddressTest {
         val large = Bitmap.createBitmap(2_000, 1_000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
         val png = ByteArrayOutputStream().also { large.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         SongServer(address("127.0.0.1"), address("127.0.0.1"), log = logged::add).use { server ->
-            val sent = URI(server.cover(png + "Wren was here".toByteArray()).orEmpty()).toURL().openStream().use { it.readBytes() }
+            val sent = URI(server.cover(png + "Wren was here".toByteArray())?.let(server::song).orEmpty()).toURL().openStream().use { it.readBytes() }
             assertArrayEquals(byteArrayOf(-1, -40, -1), sent.copyOf(3))
             assertEquals("nothing of the file goes along", false, "Wren" in String(sent, Charsets.ISO_8859_1))
             val drawn = BitmapFactory.decodeByteArray(sent, 0, sent.size)

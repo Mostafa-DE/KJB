@@ -643,7 +643,7 @@ class CarCovers : ContentProvider() {
         fun bitmap(context: Context, uri: Uri): Bitmap = read(context, uri, { it }) { defaultBitmap(context) } ?: defaultBitmap(context)
 
         /**
-         * The cover at [uri] as [bitmap] reads it, for the widgets, which keep it for the song: [own] of the song's
+         * The cover at [uri] as [bitmap] reads it, for those that keep it for the song or hand it on: [own] of the song's
          * embedded cover or the opened copy's; [none] when it has none, or for a uri KJB did not sign; null when it could
          * not be read now ([ownCover]), so they read it again rather than keep the default cover, the error's name
          * logged. Blocking.

@@ -21,6 +21,7 @@ import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -69,7 +70,7 @@ class SongServerTest {
     @Test
     fun `a cover is sent as it was drawn anew, never as it came, and one that is no picture has no address`() {
         val server = server(draw = { image -> image.reversedArray().takeIf { it.size > 1 } })
-        val answer = client(server).ask("GET", server.cover(byteArrayOf(1, 2, 3)).orEmpty())
+        val answer = client(server).ask("GET", server.cover(byteArrayOf(1, 2, 3))?.let(server::song).orEmpty())
         assertEquals(200, answer?.status)
         assertEquals("image/jpeg", answer?.headers?.get("Content-Type"))
         assertArrayEquals(byteArrayOf(3, 2, 1), answer?.body)
@@ -281,7 +282,7 @@ class SongServerTest {
         val (sent, closed) = AtomicLong() to AtomicInteger()
         val long = server.song(endless(sent, closed))
         val song = server.song(songFile())
-        val cover = server.cover(byteArrayOf(1, 2)).orEmpty()
+        val cover = server.cover(byteArrayOf(1, 2))?.let(server::song).orEmpty()
         val reading = client(server)
         reading.send(request("GET", long))
         assertEquals(200, reading.head()?.status)
@@ -475,6 +476,50 @@ class SongServerTest {
     }
 
     @Test
+    fun `the end of a song after close can still be cut, taken back, closed or 10 minutes on`() {
+        assertTrue("another test's threads", within { castThreads() == 0 })
+        for ((how, cut) in mapOf<String, (SongServer, String) -> Unit>(
+            "taken back" to { server, song -> server.forget(song) },
+            "closed" to { server, _ -> server.close() },
+            "10 minutes on" to { _, _ -> pass(600_100) },
+        )) {
+            val server = server()
+            val (song, client) = server.lastAnswer()
+            assertEquals("$how: the connection is held", 1, castThreads("cast connection"))
+            cut(server, song)
+            assertTrue("$how: it ends", within { castThreads("cast connection") == 0 })
+            assertTrue("$how: what the TV had not taken is dropped", client.read(300_000).size < 300_000)
+        }
+    }
+
+    @Test
+    fun `the end of a song after close still comes 10 minutes later, then the connection goes with the TV`() {
+        assertTrue("another test's threads", within { castThreads() == 0 })
+        val (_, client) = server().lastAnswer()
+        pass(595_000)
+        Thread.sleep(PATIENCE_MS.toLong())
+        assertEquals(300_000, client.read(300_000).size)
+        assertTrue("and nothing after it", client.ended())
+        client.close()
+        assertTrue("its thread", within { castThreads("cast connection") == 0 })
+    }
+
+    @Test
+    fun `a TV that talks on after close is not answered and gets no more than the 10 minutes`() {
+        assertTrue("another test's threads", within { castThreads() == 0 })
+        val server = server()
+        val (_, client) = server.lastAnswer()
+        val next = request("GET", server.song(songFile()))
+        client.send(next)
+        pass(595_000)
+        assertEquals("the connection is still held", 1, castThreads("cast connection"))
+        client.send(next)
+        pass(5_100)
+        assertTrue("its thread", within { castThreads("cast connection") == 0 })
+        assertEquals("what was asked after close", 1, asked.size)
+    }
+
+    @Test
     fun `a connection that rests is kept 10 minutes`() {
         val server = server()
         val song = server.song(songFile())
@@ -624,7 +669,7 @@ class SongServerTest {
     fun `the log says codes, kinds and sizes, and no address, path or name`() {
         val server = server()
         val auk = songFile("Auk")
-        val songs = listOf(server.song(songFile("Wren")), server.song(auk), server.cover(byteArrayOf(1, 2)).orEmpty())
+        val songs = listOf(server.song(songFile("Wren")), server.song(auk), server.cover(byteArrayOf(1, 2))?.let(server::song).orEmpty())
         auk.delete()
         for (song in songs) client(server).ask("GET", song, "X-Kit: Rook")
         client(server).ask("GET", songs[0], "Range: bytes=2-5")
@@ -652,6 +697,55 @@ class SongServerTest {
     }
 
     @Test
+    fun `the log says which answer was the last one asked for`() {
+        val server = server()
+        val song = server.song(songFile())
+        val client = client(server)
+        client.ask("HEAD", song)
+        client.ask("GET", song, "Range: bytes=0-1", "Connection: close")
+        assertEquals(listOf("cast: HEAD audio 200, 200000 bytes", "cast: GET audio 206, 2 bytes, last"), logged)
+    }
+
+    @Test
+    fun `of a stranger the log says the network, whether it is the phone, and how long after a song, five at most between two counts`() {
+        val server = SongServer(address("127.0.0.1"), address("127.0.0.3"), { it }, now::get, asked::add, log = logged::add).also(open::add)
+        fun lines() = logged.filter { "hung up on IP" in it }
+        assertEquals("", client(server).rest())
+        assertTrue(within { lines().size == 1 })
+        server.song(songFile())
+        now.addAndGet(180_000_000)
+        assertEquals("", client(server, from = "127.0.0.2").rest())
+        assertTrue(within { lines().size == 2 })
+        assertEquals(
+            listOf(
+                "cast: hung up on IPv4, same network, the phone's own address, nothing handed out yet",
+                "cast: hung up on IPv4, same network, not the phone's own address, 180 ms after the last hand-out",
+            ),
+            lines(),
+        )
+        repeat(20) { assertEquals("", client(server, from = "127.0.0.2").rest()) }
+        // The first of all was counted at once, so five more belong to the minute after it.
+        assertTrue(within { lines().size == 6 })
+        assertFalse(within(QUIET_MS) { lines().size > 6 })
+        assertEquals("IPv4, another network, not the phone's own address, 180 ms after the last hand-out", server.told(address("192.0.2.7")))
+    }
+
+    @Test
+    fun `a phone that doesn't tell its networks costs the log a word, never the TV its server`() {
+        val networks = ArrayDeque<() -> NetworkInterface?>(listOf({ null }, { null }, { throw IllegalStateException("made up") }))
+        val server = SongServer(address("127.0.0.1"), address("127.0.0.1"), networkOf = { networks.removeFirst()() }, log = logged::add).also(open::add)
+        repeat(2) { assertEquals("", client(server, from = "127.0.0.2").rest()) }
+        assertEquals(200, client(server).ask("HEAD", server.song(songFile()))?.status)
+        assertEquals(
+            listOf(
+                "cast: hung up on IPv4, unknown network, not the phone's own address, nothing handed out yet",
+                "cast: hung up on an unknown one, networks not read, IllegalStateException",
+            ),
+            logged.filter { "hung up on" in it && "strangers" !in it },
+        )
+    }
+
+    @Test
     fun `each request is told with its method, kind, code, range and the names of its headers`() {
         val server = server()
         val song = server.song(songFile())
@@ -672,7 +766,7 @@ class SongServerTest {
     }
 
     private fun server(draw: (ByteArray) -> ByteArray? = { it }): SongServer =
-        SongServer(address("127.0.0.1"), address("127.0.0.1"), draw, now::get, asked::add, logged::add).also(open::add)
+        SongServer(address("127.0.0.1"), address("127.0.0.1"), draw, now::get, asked::add, log = logged::add).also(open::add)
 
     private fun client(server: SongServer, from: String = "127.0.0.1", takes: Int? = null): Client = Client(server.port, from, takes).also(open::add)
 
@@ -681,6 +775,23 @@ class SongServerTest {
     }
 
     private fun SongServer.song(file: File): String = song(CastFile.of(file, "audio/mpeg"))
+
+    /** A song of 300,000 bytes asked for with "close" by one who reads none of it, once all of it is written. */
+    private fun SongServer.lastAnswer(): Pair<String, Client> {
+        val closed = AtomicInteger()
+        val song = song(CastFile("audio/mpeg", 300_000, { 300_000 }) {
+            object : ByteArrayInputStream(ByteArray(300_000)) {
+                override fun close() {
+                    closed.incrementAndGet()
+                }
+            }
+        })
+        val client = client(this, takes = 32 * 1024)
+        client.send(request("GET", song, "Connection: close"))
+        assertEquals(200, client.head()?.status)
+        assertTrue("all of it is written", within { closed.get() > 0 })
+        return song to client
+    }
 
     /** A song without an end to speak of, that counts what was read of it and how often it was let go of. */
     private fun endless(sent: AtomicLong, closed: AtomicInteger): CastFile = CastFile("audio/flac", 1L shl 40, { 1L shl 40 }) {
