@@ -7,8 +7,11 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.math.BigInteger
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -26,13 +29,20 @@ import kotlin.concurrent.thread
  */
 class CastFile(val type: String, val length: Long, val lengthNow: () -> Long, val open: (from: Long) -> InputStream) {
     init {
-        require(type.isNotEmpty() && type.all { it in ' '..'~' }) { "not a type" }
+        require(isType(type)) { "not a type" }
     }
 
     companion object {
+        /** Whether [type] can stand in a header. */
+        fun isType(type: String): Boolean = type.isNotEmpty() && type.all { it in ' '..'~' }
+
         fun of(file: File, type: String): CastFile = CastFile(type, file.length(), file::length) { from -> FileInputStream(file).also { it.channel.position(from) } }
     }
 }
+
+/** Whether [other] is on this address's subnet of [prefix] bits. */
+internal fun Inet4Address.holds(prefix: Int, other: InetAddress): Boolean =
+    other is Inet4Address && BigInteger(1, address).xor(BigInteger(1, other.address)).shiftRight(32 - prefix).signum() == 0
 
 /**
  * What was asked of a [SongServer] and its answer's [status]: the [kind] is the type's first word (audio, image), null for
@@ -44,10 +54,11 @@ data class CastRequest(val method: String, val kind: String?, val status: Int, v
  * The small HTTP server a TV reads the phone's songs and covers from while KJB casts. It listens on [address] alone, on a
  * port Android picks, and gives out nothing but what [song] and [cover] were handed, each at an address of 128 random bits
  * that dies with [forget] or the server. Anything else gets one and the same bare 404, and anyone but the TV, [onlyFrom], is
- * hung up on. Made off the main thread; [log] gets codes, kinds, sizes and counts only.
+ * hung up on. Made off the main thread; [log] gets codes, kinds, sizes and counts, and what
+ * [told] says of who isn't the TV.
  */
 class SongServer(
-    address: Inet4Address,
+    private val address: Inet4Address,
     private val onlyFrom: Inet4Address,
     private val draw: (image: ByteArray) -> ByteArray? = { AndroidImageCodec.jpeg(it, COVER_SIDE, COVER_QUALITY) },
     private val clock: () -> Long = System::nanoTime,
@@ -71,6 +82,10 @@ class SongServer(
     private var beyond = 0
     private var countedAt = clock() - nanos(COUNT_MS)
 
+    /** When a song or cover was last handed out, on [clock]. */
+    @Volatile
+    private var handedAt: Long? = null
+
     internal val port: Int get() = listening.localPort
 
     init {
@@ -84,6 +99,7 @@ class SongServer(
     fun song(file: CastFile): String {
         val path = "/" + Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(RANDOM_BYTES).also(random::nextBytes))
         synchronized(connections) { if (!closed) files[path] = file }
+        handedAt = clock()
         return "http://$host$path"
     }
 
@@ -153,8 +169,10 @@ class SongServer(
 
     private fun take(socket: Socket) {
         if (socket.inetAddress != onlyFrom) {
-            strangers++
-            return socket.close()
+            socket.close()
+            // The listening thread's own time: no more of it than a few a minute.
+            if (strangers++ < STRANGERS_TOLD) log("cast: hung up on ${told(socket.inetAddress)}")
+            return
         }
         if (serving.get() >= MAX_THREADS) {
             beyond++
@@ -174,6 +192,23 @@ class SongServer(
         }
         serving.incrementAndGet()
         thread(isDaemon = true, name = "cast connection") { connection.serve() }
+    }
+
+    /** What the log may know of the one at [from], who isn't the TV: never the address. */
+    internal fun told(from: InetAddress): String {
+        val (own, near) = try {
+            (NetworkInterface.getByInetAddress(from) != null) to
+                NetworkInterface.getByInetAddress(address)?.interfaceAddresses.orEmpty().any { it.address == address && address.holds(it.networkPrefixLength.toInt(), from) }
+        } catch (e: Exception) {
+            // Whatever the phone's list of networks throws: this is for the log alone, and the thread that listens goes on.
+            return "an unknown one, networks not read, ${e.javaClass.simpleName}"
+        }
+        return listOf(
+            if (from is Inet4Address) "IPv4" else "IPv6",
+            if (near) "same network" else "another network",
+            if (own) "the phone's own address" else "not the phone's own address",
+            handedAt?.let { "${TimeUnit.NANOSECONDS.toMillis(clock() - it)} ms after the last hand-out" } ?: "nothing handed out yet",
+        ).joinToString()
     }
 
     private fun nanos(ms: Long): Long = TimeUnit.MILLISECONDS.toNanos(ms)
@@ -288,14 +323,14 @@ class SongServer(
                 return refuse(method, headers)
             }
             body = song
-            return song.use {
+            val last = values("Connection").any { words -> words.split(',').any { it.trim().equals("close", ignoreCase = true) } }
+            song.use {
                 if (file.lengthNow() != file.length) return refuse(method, headers)
-                val last = values("Connection").any { words -> words.split(',').any { it.trim().equals("close", ignoreCase = true) } }
                 val status = if (range == null) 200 else if (range.isEmpty()) 416 else 206
                 val size = if (range == null) file.length else if (range.isEmpty()) 0 else range.last - range.first + 1
                 val kind = file.type.substringBefore('/')
                 tell(method, kind, status, headers)
-                log("cast: $method $kind $status, $size bytes")
+                log("cast: $method $kind $status, $size bytes${if (last) ", last" else ""}")
                 write(
                     listOfNotNull(
                         "HTTP/1.1 " + when (status) {
@@ -313,7 +348,17 @@ class SongServer(
                     ).joinToString("\r\n", postfix = END),
                 )
                 if (method == "GET") send(file, song, size)
-                !last
+            }
+            if (last) end()
+            return !last
+        }
+
+        /** Waits, after the last answer, till the TV hangs up: its end may still be in the send buffer, where only a connection held here can be cut. */
+        private fun end() {
+            socket.shutdownOutput()
+            moved(STILL_MS)
+            while (socket.getInputStream().read(head) >= 0) {
+                // Whatever is still asked gets no answer.
             }
         }
 
@@ -368,6 +413,9 @@ class SongServer(
         /** How often the limits are looked at, and strangers logged at most. */
         const val LOOK_MS = 500
         const val COUNT_MS = 60_000L
+
+        /** Of how many strangers the log says more than their number, between two counts. */
+        const val STRANGERS_TOLD = 5
 
         /** A TV shows pictures up to 1280 x 720 (Google's Cast docs), so no side is longer than 720. */
         const val COVER_SIDE = 720

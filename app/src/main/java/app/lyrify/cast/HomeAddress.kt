@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.transformLatest
 import java.io.IOException
-import java.math.BigInteger
 import java.net.Inet4Address
 
 /** Wi-Fi or a cable, never a VPN: one over the Wi-Fi counts as Wi-Fi too, but its address is no place a TV reaches. */
@@ -68,8 +67,7 @@ fun homeAddress(phone: ConnectivityManager, onlyFrom: Inet4Address, log: (String
 }.distinctUntilChanged()
 
 /** Whether [other] is on this IPv4 address's subnet. */
-private fun LinkAddress.holds(other: Inet4Address): Boolean =
-    BigInteger(1, address.address).xor(BigInteger(1, other.address)).shiftRight(32 - prefixLength).signum() == 0
+private fun LinkAddress.holds(other: Inet4Address): Boolean = (address as Inet4Address).holds(prefixLength, other)
 
 /**
  * A [SongServer] for the TV at [onlyFrom] on the [homeAddress], another for each address and network: closed as soon as its
