@@ -235,12 +235,13 @@ fun rememberCheckNow(): () -> Unit {
     }
 }
 
-/** Settings > About > Crash reports' line: how many are kept, read again whenever [refresh] changes. */
+/** Settings > About > Crash reports' line: how many are kept, or that only the log of a TV is, read again whenever [refresh] changes. */
 @Composable
 fun crashLine(refresh: Any?): String {
     val context = LocalContext.current
-    val count by produceState(0, refresh) { value = withContext(Dispatchers.IO) { CrashLog.store(context).list().size } }
-    return if (count == 0) stringResource(R.string.crashes_none) else pluralStringResource(R.plurals.crashes_kept, count, count)
+    val kept by produceState(0 to false, refresh) { value = withContext(Dispatchers.IO) { CrashLog.store(context).list().size to TvLog.of(context).text().isNotEmpty() } }
+    val (count, tv) = kept
+    return if (count > 0) pluralStringResource(R.plurals.crashes_kept, count, count) else stringResource(if (tv) R.string.crashes_none_tv else R.string.crashes_none)
 }
 
 /** The crash reports sheet's steps: the list, one crash, and the log of a TV session. */
@@ -265,9 +266,13 @@ fun CrashReportsSheet(onDismiss: () -> Unit) {
     var step by remember { mutableStateOf<CrashStep>(CrashStep.List) }
     var reads by remember { mutableIntStateOf(0) }
     var clearing by remember { mutableStateOf(false) }
-    val entries by produceState<List<CrashEntry>?>(null, reads) { value = withContext(Dispatchers.IO) { store.list() } }
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
     val tvLog = remember(context) { TvLog.of(context) }
-    val tv by produceState("", reads) { value = withContext(Dispatchers.IO) { tvLog.text() } }
+    // Read together, so what is shown is all there is.
+    val kept by produceState<Pair<List<CrashEntry>, String>?>(null, reads) { value = withContext(Dispatchers.IO) { store.list() to tvLog.text() } }
+    val entries = kept?.first
+    val tv = kept?.second.orEmpty()
     SheetFlow(step, onDismiss) { at ->
         when (at) {
             CrashStep.List -> CrashList(entries, tv.isNotEmpty(), onOpen = { step = CrashStep.One(it) }, onTv = { step = CrashStep.Tv }, onClear = { clearing = true }, onDismiss = onDismiss)
@@ -280,17 +285,16 @@ fun CrashReportsSheet(onDismiss: () -> Unit) {
     }
     if (clearing) {
         ConfirmDialog(
-            title = stringResource(R.string.crashes_clear_title),
+            title = stringResource(if (tv.isEmpty()) R.string.crashes_clear_title else R.string.crashes_clear_title_tv),
             confirm = stringResource(R.string.crashes_clear),
             dismiss = stringResource(R.string.update_cancel),
             onConfirm = {
                 clearing = false
                 scope.launch {
-                    withContext(Dispatchers.IO) {
-                        store.clear()
-                        tvLog.clear()
-                    }
+                    withContext(Dispatchers.IO) { store.clear() }
+                    val cleared = tvLog.clear()
                     reads++
+                    if (!cleared) toasts.show(Toast(resources.getString(R.string.crashes_clear_failed), R.drawable.ic_error, Tone.ERROR))
                 }
             },
             onDismiss = { clearing = false },

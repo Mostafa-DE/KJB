@@ -194,6 +194,8 @@ fun SettingsScreen(
     var found by remember { mutableStateOf<FoundSetting?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     var sheet by rememberSaveable { mutableStateOf<SettingsSheet?>(null) }
+    val onTv = rememberTvState().onTv()
+    LaunchedEffect(onTv, sheet) { if (onTv && sheet in setOf(SettingsSheet.LEVELLING, SettingsSheet.CROSSFADE, SettingsSheet.BOOST)) sheet = null }
     var advanced by rememberSaveable { mutableStateOf(false) }
     // A tap on a title shows at once, and the stored choice follows; the section a link names opens on this visit only.
     var shownHere by rememberSaveable { mutableStateOf(section?.let { mapOf(it to true) }.orEmpty()) }
@@ -378,11 +380,11 @@ fun SettingsScreen(
                     )
                     if (advanced) CompositionLocalProvider(LocalFoundSetting provides found) {
                         val engine = settings.advanced
-                        if (SettingItem.GAPLESS in shown) SwitchRow(SettingItem.GAPLESS, stringResource(Res.string.set_gapless_detail), engine.gaplessPlayback) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
+                        if (SettingItem.GAPLESS in shown) SwitchRow(SettingItem.GAPLESS, stringResource(Res.string.set_gapless_detail), engine.gaplessPlayback, off = tvOff()) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
                         if (SettingItem.OFFLOAD in shown) phoneRow(SettingItem.OFFLOAD, false)
                         if (SettingItem.NOTIFICATION_BUTTONS in shown) ValueRow(SettingItem.NOTIFICATION_BUTTONS, stringResource(engine.notificationButtons.label)) { sheet = SettingsSheet.NOTIFICATION_BUTTONS }
                         if (SettingItem.BOOST in shown) ValueRow(SettingItem.BOOST, stringResource(Res.string.set_boost_value, signedNumber(engine.levellingBoostDb)), off = tvOff()) { sheet = SettingsSheet.BOOST }
-                        if (SettingItem.ALBUMS_GAPLESS in shown) SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(Res.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
+                        if (SettingItem.ALBUMS_GAPLESS in shown) SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(Res.string.set_albums_gapless_detail), engine.keepAlbumsGapless, off = tvOff()) { on ->
                             setAdvanced { it.copy(keepAlbumsGapless = on) }
                         }
                     }

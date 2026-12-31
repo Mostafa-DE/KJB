@@ -7,6 +7,8 @@ import java.io.File
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -156,17 +158,50 @@ class TvLogTest {
     }
 
     @Test
+    fun `a line whose counts grew is the same kind, and another answer is another`() {
+        val log = log()
+        for (strangers in 3..5) log.server("cast: strangers hung up on: $strangers, connections beyond 24 threads: ${strangers - 3}")
+        for (code in listOf(206, 404, 206)) log.server("cast: GET audio $code, 7 bytes")
+
+        assertEquals(
+            listOf("strangers hung up on: 3, connections beyond 24 threads: 0", "GET audio 206", "GET audio 404").map { "server: $it, before any load" },
+            log.lines().filter { "server" in it },
+        )
+    }
+
+    @Test
+    fun `a song that follows by itself has its type told and a clock of its own`() {
+        val log = log()
+        log.load(1, "audio/mpeg", 5, 0, play = true)
+        log.append(8, "audio/FLAC", 30L * 1024 * 1024)
+        log.append(9, "Paper Lantern", 5)
+        log.report(playing(answered = 2, uid = 7, positionMs = 0))
+        log.server("cast: GET audio 206, 7 bytes")
+        now += 200_000
+        log.report(playing(answered = 2, uid = 8, positionMs = 40))
+        now += 90
+        log.server("cast: GET audio 206, 7 bytes")
+        log.report(playing(answered = 2, uid = 9, positionMs = 0))
+
+        val lines = log.lines()
+        assertEquals(listOf("next song: audio/flac, under 50 MB", "next song: another type, under 1 MB"), lines.filter { "next" in it })
+        assertEquals(listOf("server: GET audio 206, 0 ms after the load", "server: GET audio 206, 90 ms after the song's start"), lines.filter { "server" in it })
+    }
+
+    @Test
     fun `a refused load waits for no answer, and a failure and the screen are told`() {
         val log = log()
         log.load(3, "audio/mpeg", 5, 0, play = true)
         log.refused(3, "2100")
         log.report(playing(answered = 2, uid = 7, positionMs = 9))
         log.failed("LOAD_FAILED")
+        log.failed("2100 LOAD_FAILED null 104")
+        log.failed("ERROR")
         log.failed(null)
         log.screen(on = false)
         log.screen(on = true)
 
-        assertEquals(listOf("call 3 refused, code 2100", "PLAYING at 9 ms", "song failed, code LOAD_FAILED", "song failed, no code", "screen off", "screen on"), log.lines().drop(1))
+        assertEquals(listOf("call 3 refused, code 2100", "PLAYING at 9 ms", "song failed, code LOAD_FAILED", "song failed, code 2100 LOAD_FAILED null 104", "song failed, code ERROR", "song failed, no code", "screen off", "screen on"), log.lines().drop(1))
     }
 
     @Test
@@ -174,13 +209,14 @@ class TvLogTest {
         val log = log()
         val secrets = listOf(
             "Paper Lantern", "Kit Calloway", "Paper Lantern.mp3", "/storage/emulated/0/Music/Paper Lantern.mp3", "192.168.1.20", "fe80::1c2d",
-            "http://192.168.1.20:4000/x7Yq", "Wren's TV", "LANTERN", "audio/mpeg; name=Paper Lantern", "GET audio 206, Paper Lantern",
+            "http://192.168.1.20:4000/x7Yq", "Wren's TV", "LANTERN", "ERROR LANTERN 104", "2100 LANTERN", "KIT_CALLOWAY".repeat(9), "audio/mpeg; name=Paper Lantern", "GET audio 206, Paper Lantern",
         )
         secrets.forEachIndexed { call, secret ->
             log.state(TvState.Phone(near = true))
             log.state(TvState.Connecting(secret))
             log.state(TvState.On(secret))
             log.load(call.toLong(), secret, 5, 0, play = true)
+            log.append(call.toLong(), secret, 5)
             log.server(secret)
             log.server("cast: not opened, $secret")
             log.report(playing(answered = call.toLong(), uid = call.toLong(), positionMs = 10))
@@ -193,7 +229,7 @@ class TvLogTest {
         }
 
         val text = log.text()
-        listOf("another type", "another code", "another line", "stuck: CANT_PLAY", "connection broken", "PLAYING", "on the phone, LOST").forEach { assertTrue(it, it in text) }
+        listOf("next song: another type", "another code", "another line", "stuck: CANT_PLAY", "connection broken", "PLAYING", "on the phone, LOST").forEach { assertTrue(it, it in text) }
         listOf("paper", "lantern", "kit", "calloway", "mp3", "storage", "192.", "fe80", "http", "x7yq", "wren", "name=").forEach { assertFalse(it, text.contains(it, ignoreCase = true)) }
     }
 
@@ -204,9 +240,40 @@ class TvLogTest {
 
         assertTrue(file.parentFile!!.listFiles().orEmpty().sumOf { it.length() } < 1_100)
         assertEquals("screen off", log.lines().last())
-        log.clear()
+        assertTrue(runBlocking { log.clear() })
         assertEquals("", log.text())
         assertEquals(emptyList<File>(), file.parentFile!!.listFiles().orEmpty().toList())
+    }
+
+    @Test
+    fun `Clear takes the lines still waiting too, and the next one opens the log anew`() {
+        val later = StandardTestDispatcher()
+        val log = log(CoroutineScope(later))
+        log.state(TvState.Connecting(null))
+        later.scheduler.advanceUntilIdle()
+        log.screen(on = false)
+        val cleared = CoroutineScope(Dispatchers.Unconfined).async { log.clear() }
+        later.scheduler.advanceUntilIdle()
+        assertEquals("", log.text())
+        assertTrue(runBlocking { cleared.await() })
+
+        log.screen(on = true)
+        log.screen(on = false)
+        later.scheduler.advanceUntilIdle()
+        assertEquals(listOf("KJB 1", "screen on", "screen off"), log.lines())
+    }
+
+    @Test
+    fun `a log the phone doesn't let go of is not said to be cleared`() {
+        val log = log()
+        log.screen(on = false)
+        file.parentFile!!.setWritable(false)
+        try {
+            assertFalse(runBlocking { log.clear() })
+            assertEquals(listOf("screen off"), log.lines())
+        } finally {
+            file.parentFile!!.setWritable(true)
+        }
     }
 
     @Test
@@ -223,6 +290,7 @@ class TvLogTest {
 
     @Test
     fun `KJB has one log, in its own files`() {
+        forget()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val log = TvLog.of(context)
         assertSame(log, TvLog.of(context))
@@ -232,5 +300,9 @@ class TvLogTest {
         val until = System.nanoTime() + 5_000_000_000
         while (System.nanoTime() < until && (!kept.exists() || "connecting" !in log.text())) Thread.sleep(10)
         assertTrue(log.text(), Regex("""\d\d-\d\d \d\d:\d\d:\d\d KJB \S+ \(\d+\), Android \S+ \(SDK 35\)\n\d\d-\d\d \d\d:\d\d:\d\d connecting""").matches(log.text()))
+        forget()
     }
+
+    /** The process's one log is each test's own. */
+    private fun forget() = TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
 }

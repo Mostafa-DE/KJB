@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -591,9 +593,9 @@ fun MenuRow(text: String, icon: Int?, onClick: () -> Unit, selected: Boolean = f
 
 // Toasts
 
-/** A short message: its text, maybe a status icon on its tone, maybe one action. One that [holds] its place is read out before any newer one but its like. */
+/** A short message: its text, maybe a status icon on its tone, maybe one action. One that [holds] its place is read out before any newer one but its like; one that [wraps] is never cut. */
 @Immutable
-data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null, val action: String? = null, val holds: Boolean = false)
+data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null, val action: String? = null, val holds: Boolean = false, val wraps: Boolean = false)
 
 /**
  * KJB's messages, in place of SnackbarHostState: one at a time, and the newest wins but over one that [Toast.holds] its
@@ -846,10 +848,10 @@ private fun Modifier.floatOver(float: ToastFloat, gap: Int): Modifier = layout {
 }
 
 /**
- * The ink pill, one line high: its icon, its words (ellipsised), its action; hold it to keep it, swipe it away, TalkBack
- * can dismiss it. As it fades behind one that holds its place, only its action does anything, and ends it: else it comes back.
+ * The ink pill, one line high: its icon, its words (ellipsised, or whole on more lines where the message [Toast.wraps]),
+ * its action; hold it to keep it, swipe it away, TalkBack can dismiss it. As it fades behind one that holds its place, only its action does anything, and ends it: else it comes back.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Modifier) {
     val toast = message.toast
@@ -866,51 +868,79 @@ private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Mo
         delay(message.millis)
         leave()
     }
-    val shape = CircleShape
+    // As round as the one-line pill, so no corner cuts into the words.
+    val shape = if (toast.wraps) RoundedCornerShape(TOAST_HEIGHT / 2) else CircleShape
     SwipeToDismissBox(
         state = rememberSwipeToDismissBoxState(),
         backgroundContent = {},
         modifier = modifier,
         onDismiss = { leave() },
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .shadow(8.dp, shape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
-                .background(chrome.toast, shape)
-                .then(if (chrome.toastEdge.alpha > 0f) Modifier.border(1.dp, chrome.toastEdge, shape) else Modifier)
-                .pointerInput(message) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        held = true
-                        waitForUpOrCancellation()
-                        held = false
-                    }
+        val pill = Modifier
+            .shadow(8.dp, shape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
+            .background(chrome.toast, shape)
+            .then(if (chrome.toastEdge.alpha > 0f) Modifier.border(1.dp, chrome.toastEdge, shape) else Modifier)
+            .pointerInput(message) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    held = true
+                    waitForUpOrCancellation()
+                    held = false
                 }
-                .semantics(mergeDescendants = true) {
-                    liveRegion = LiveRegionMode.Polite
-                    dismiss {
-                        leave()
-                        true
-                    }
+            }
+            .semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+                dismiss {
+                    leave()
+                    true
                 }
-                .heightIn(min = TOAST_HEIGHT)
-                .padding(start = if (toast.icon != null) 8.dp else 16.dp, end = if (toast.action != null) 4.dp else 16.dp),
-        ) {
-            toast.icon?.let { ToneCircle(it, toast.tone ?: Tone.NONE, size = 24.dp) }
-            Text(toast.text, style = MaterialTheme.typography.bodyMedium, color = chrome.onToast, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            // The action keeps to the pill's height; Compose widens its touch to 48 dp, but never takes a touch from a control under it.
-            toast.action?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = chrome.toastAction,
-                    maxLines = 1,
-                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { message.dismiss(acted = true) }.padding(horizontal = 12.dp, vertical = TOAST_ACTION_PADDING),
-                )
+            }
+            .heightIn(min = TOAST_HEIGHT)
+            .padding(start = if (toast.icon != null) 8.dp else 16.dp, end = if (toast.action != null && !toast.wraps) 4.dp else 16.dp)
+        if (toast.wraps) {
+            // The action beside the words where both fit, else under them.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.Center,
+                itemVerticalAlignment = Alignment.CenterVertically,
+                modifier = pill.padding(vertical = 6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { ToastWords(toast) }
+                ToastAction(message)
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = pill) {
+                ToastWords(toast)
+                ToastAction(message)
             }
         }
+    }
+}
+
+@Composable
+private fun RowScope.ToastWords(toast: Toast) {
+    toast.icon?.let { ToneCircle(it, toast.tone ?: Tone.NONE, size = 24.dp) }
+    Text(
+        toast.text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = LocalChromeColors.current.onToast,
+        maxLines = if (toast.wraps) Int.MAX_VALUE else 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f, fill = false),
+    )
+}
+
+/** The action keeps to the pill's height; Compose widens its touch to 48 dp, but never takes a touch from a control under it. */
+@Composable
+private fun ToastAction(message: ToastState.Shown) {
+    message.toast.action?.let {
+        Text(
+            it,
+            style = MaterialTheme.typography.labelLarge,
+            color = LocalChromeColors.current.toastAction,
+            maxLines = 1,
+            modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { message.dismiss(acted = true) }.padding(horizontal = 12.dp, vertical = TOAST_ACTION_PADDING),
+        )
     }
 }
 

@@ -9,6 +9,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /**
@@ -19,6 +20,15 @@ import kotlinx.coroutines.launch
 class TvLog(private val log: AiRunLog, private val head: String, private val scope: CoroutineScope, private val clock: () -> Long) {
     private var where = PHONE
     private var loadedAt: Long? = null
+
+    /** What [loadedAt] is the time of. */
+    private var since = ""
+
+    /** The songs handed over after the first, by their uid. */
+    private val ahead = HashMap<Long, String>()
+
+    /** Cleared while on a TV: the next line opens the log anew. */
+    private var headless = false
 
     /** The load not answered yet. */
     private var asked: Long? = null
@@ -44,12 +54,17 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
     /** The load numbered [call] was asked for: its first song's MIME [type] and its file's [bytes], from [positionMs]. */
     @Synchronized
     fun load(call: Long, type: String, bytes: Long, positionMs: Long, play: Boolean) {
-        loadedAt = clock()
+        begin("the load")
         asked = call
         last = null
-        served.clear()
-        val size = SIZES_MB.firstOrNull { bytes < it * MB }?.let { "under $it MB" } ?: "${SIZES_MB.last()} MB or more"
-        write("load $call: ${type.lowercase().takeIf(TYPE::matches) ?: "another type"}, $size, ${if (play) "playing" else "paused"} from $positionMs ms")
+        ahead.clear()
+        write("load $call: ${file(type, bytes)}, ${if (play) "playing" else "paused"} from $positionMs ms")
+    }
+
+    /** The song [uid] was handed over after the others: its MIME [type] and its file's [bytes], told as the TV goes on to it. */
+    @Synchronized
+    fun append(uid: Long, type: String, bytes: Long) {
+        ahead[uid] = file(type, bytes)
     }
 
     /** Every report of the TV's: the load's answer, each change, and the place now and then. */
@@ -67,6 +82,10 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
             val left = before.durationMs?.minus(before.positionMs)
             write("song over, last heard of at ${before.positionMs} ms, ${if (left == null) "its length unknown" else if (left <= NEAR_END_MS) "near its end" else "not near its end"}")
         }
+        report.uid?.let { ahead.remove(it) }?.let {
+            begin("the song's start")
+            write("next song: $it")
+        }
         if (before != null && before.uid == report.uid && before.doing == report.doing && before.idle == report.idle && now - placeAt < PLACE_MS) return
         placeAt = now
         write("${report.doing}${report.idle?.let { " $it" }.orEmpty()} at ${report.positionMs} ms")
@@ -82,11 +101,11 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
         if (call == asked) asked = null
     }
 
-    /** A [line] of the [SongServer]'s log, each kind of them once a load, and no file's size: only lines it is known to write. */
+    /** A [line] of the [SongServer]'s log, each kind of them once a song, and no file's size: only lines it is known to write. */
     @Synchronized
     fun server(line: String) {
         val told = line.removePrefix("cast: ").replace(BYTES, "").takeIf(SERVER::matches) ?: "another line"
-        if (served.add(told.replace(MS, ""))) write("server: $told, ${loadedAt?.let { "${clock() - it} ms after the load" } ?: "before any load"}")
+        if (served.add(told.replace(COUNTS, ""))) write("server: $told, ${loadedAt?.let { "${clock() - it} ms after $since" } ?: "before any load"}")
     }
 
     fun screen(on: Boolean) = write(if (on) "screen on" else "screen off")
@@ -94,18 +113,40 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
     /** All that is kept, the oldest first; empty when nothing is. Blocking. */
     fun text(): String = log.tail(Int.MAX_VALUE).joinToString("\n")
 
-    /** Blocking. */
-    fun clear() = log.clear()
+    /** Nothing kept, not even a line still waiting to be written; false when the phone kept it. */
+    suspend fun clear(): Boolean = synchronized(this) {
+        headless = !where.startsWith(PHONE)
+        scope.async {
+            log.clear()
+            log.tail(1).isEmpty()
+        }
+    }.await()
 
+    private fun begin(what: String) {
+        loadedAt = clock()
+        since = what
+        served.clear()
+    }
+
+    private fun file(type: String, bytes: Long): String {
+        val size = SIZES_MB.firstOrNull { bytes < it * MB }?.let { "under $it MB" } ?: "${SIZES_MB.last()} MB or more"
+        return "${type.lowercase().takeIf(TYPE::matches) ?: "another type"}, $size"
+    }
+
+    @Synchronized
     private fun write(line: String) {
+        if (headless) {
+            headless = false
+            scope.launch { log.append(head) }
+        }
         scope.launch { log.append(line) }
     }
 
     /** A code as it is, never a sentence: one could name the song. */
-    private fun plain(code: String?): String = if (code == null) "no code" else if (CODE.matches(code)) "code $code" else "another code"
+    private fun plain(code: String?): String = if (code == null) "no code" else if (code.length <= CODE_MAX && CODE.matches(code)) "code $code" else "another code"
 
     companion object {
-        /** A few days of songs, and little enough for one share. */
+        /** Hours of songs, and little enough for one share. */
         const val MAX_BYTES: Long = 64L * 1024
         private const val PHONE = "on the phone"
         private const val MB = 1024L * 1024
@@ -114,7 +155,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
         private const val PLACE_MS = 60_000L
         private val TYPE = Regex("""(?:audio|video|application)/[a-z0-9.+-]{1,20}""")
         private val BYTES = Regex(""", \d+ bytes""")
-        private val MS = Regex("""\d+ ms""")
+        private val COUNTS = Regex("""\d+ ms|: \d+""")
         private val SERVER = Regex(
             listOf(
                 """(?:GET|HEAD) (?:audio|video|application|image) \d{3}(?:, last)?""",
@@ -126,7 +167,11 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
                 """(?:hung up on an unknown one, networks not read|no connection taken|connection ended|not opened|a song not read|no server), [A-Za-z]{1,40}(?:Exception|Error)""",
             ).joinToString("|"),
         )
-        private val CODE = Regex("""-?\d{1,6}|[A-Z]+(?:_[A-Z]+)+""")
+        private const val CODE_MAX = 80
+
+        /** Numbers, constants with an underscore, and the few words alone that are Google's: no title is only those. */
+        private const val CODE_PART = """(?:-?\d{1,6}|[A-Z0-9]+(?:_[A-Z0-9]+)+|ERROR|TIMEOUT|CANCELED|INTERRUPTED|FAILED|null)"""
+        private val CODE = Regex("$CODE_PART(?: $CODE_PART){0,4}")
 
         @Volatile
         private var kept: TvLog? = null

@@ -337,7 +337,9 @@ class AppShellTest {
     fun androidsFeaturesAreAllOnSoItsAppHidesNothing() {
         // The graph MainActivity builds; read by its text, so a flag added later is checked too (IosShellTest's mirror).
         val graph = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState())
-        assertFalse(graph.features.toString(), "=false" in graph.features.toString())
+        // Casting is the phone's: Google Play services may be missing.
+        val features = graph.features.copy(casting = true).toString()
+        assertFalse(features, "=false" in features)
         // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
         assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
         assertEquals("Settings' rows for song files, and the song files", graph.songFiles !== NoSongFiles, graph.features.songFiles)

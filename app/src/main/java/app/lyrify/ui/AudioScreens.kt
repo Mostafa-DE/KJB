@@ -147,10 +147,12 @@ import kotlin.math.sqrt
 // Bass boost and Pre-amp, "More" with Balance and Mono, and the phone's own sound effects. It shows and changes the
 // profile of the output playing (LiveEq), which the audio chain plays at its next buffer.
 
-/** The equalizer, from the player's "⋯". */
+/** The equalizer, from the player's "⋯"; it goes once the music is on a TV. */
 @Composable
 fun EqualizerView() {
     val nav = LocalNavigator.current
+    val onTv = rememberTvState().onTv()
+    LaunchedEffect(onTv) { if (onTv) nav.close(FullScreen.Equalizer) }
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current

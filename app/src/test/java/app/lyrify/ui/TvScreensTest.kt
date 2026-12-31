@@ -1,18 +1,28 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,7 +30,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,6 +38,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.cast.Tv
 import app.lyrify.cast.TvLeft
@@ -42,6 +53,7 @@ import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
 import app.lyrify.library.Library
+import app.lyrify.library.Song
 import app.lyrify.library.song
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
@@ -67,6 +79,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -91,6 +104,7 @@ class TvScreensTest {
 
     private val tv = FakeTv()
     private val lantern = song("Music/Made up/Amber Lantern.mp3", title = "Amber Lantern", artist = "Kit Calloway")
+    private val long = song("Music/Made up/Long.mp3", title = "The Longest Title in the Whole of This Made-up Library, Live", artist = "Kit Calloway")
     private val birch = song("Music/Made up/Birch Harbour.mp3", title = "Birch Harbour", artist = "Kit Calloway")
     private val loaded = MutableStateFlow(playing())
     private val kept = MutableStateFlow(Settings(playerUi = PlayerUiSettings(flipHintShown = true, recentQueueHintShown = true)))
@@ -101,13 +115,17 @@ class TvScreensTest {
     private var drawn: Pair<TvState, Float>? = null
     private val says = mutableListOf<String>()
 
-    /** [lantern] in a queue of two. */
-    private fun playing(): PlayerUi? {
-        val book = QueueBook().play(listOf(lantern.ref, birch.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
-        return playerUi(book, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern, birch), Settings()), now = 0)
+    /** Tells the last tap on the sign that nothing started. */
+    private var failed: () -> Unit = {}
+
+    /** [first] in a queue of two, or the one [at] there. */
+    private fun playing(at: Int = 0, first: Song = lantern, kind: SourceKind = SourceKind.SONGS): PlayerUi? {
+        val book = QueueBook().play(listOf(first.ref, birch.ref), at, QueueSource(kind, "songs", ""), now = 1).book
+        return playerUi(book, Repeat.OFF, place = null, Transport(), Library.of(listOf(first, birch), Settings()), now = 0)
     }
 
-    private val uid: Long get() = loaded.value!!.item.uid
+    private val uid = loaded.value!!.queue.items[0].uid
+    private val birchUid = loaded.value!!.queue.items[1].uid
 
     @After
     fun out() {
@@ -115,7 +133,7 @@ class TvScreensTest {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState() } }
     }
 
-    private fun show(on: Tv? = tv, set: (@Composable () -> Unit) -> Unit = compose::setContent, content: @Composable () -> Unit) {
+    private fun show(on: Tv? = tv, content: @Composable () -> Unit) {
         val extras = PlayerExtras(
             object : SongStateStorage {
                 override suspend fun load() = stored.value
@@ -124,7 +142,7 @@ class TvScreensTest {
             },
             CoroutineScope(Dispatchers.Main.immediate),
         )
-        set {
+        compose.setContent {
             val toasts = remember { ToastState() }
             val app = rememberAndroidUiGraph(toasts)
             val graph = remember(app) {
@@ -139,7 +157,7 @@ class TvScreensTest {
 
                     override fun pickTv(onFailed: () -> Unit) {
                         done += "pick"
-                        onFailed()
+                        failed = onFailed
                     }
 
                     override fun playOn(): Boolean = true.also { done += "phone's picker" }
@@ -157,9 +175,12 @@ class TvScreensTest {
 
                         override fun detach() = Unit
 
+                        // As the engine does with a stuck song: on to the next, paused still.
                         override fun next() {
-                            done += "next"
+                            loaded.value = playing(at = 1)
                         }
+
+                        override fun play() = loaded.update { it?.copy(playing = true) }
 
                         override suspend fun awaitNothingLoaded() = awaitCancellation()
                     }
@@ -199,21 +220,19 @@ class TvScreensTest {
         show(on = none) { PlayerView(Settings()) }
         compose.onAllNodesWithContentDescription(SIGN).assertCountEquals(0)
         menu()
+        compose.onAllNodesWithText("TV", substring = true).assertCountEquals(0)
         row("player_menu_play_on").performClick()
         compose.waitForIdle()
         assertEquals(listOf("phone's picker"), done)
-        compose.onAllNodesWithText("TV", substring = true).assertCountEquals(0)
     }
-
-    /** How many signs there are: for a TV to pick, or for the one the music is on. */
-    private fun signs(on: Boolean = false): Int = compose.onAllNodesWithContentDescription(if (on) "On a TV. Opens its controls." else SIGN).fetchSemanticsNodes().size
 
     private var bar by mutableStateOf("player")
 
     private fun showBars() = show {
         when (bar) {
             "player" -> PlayerView(Settings())
-            "root" -> MainTopBar(DockTab.LIBRARY, under = false, backdrop = null)
+            // With its menu over every tab, as the iPhone's.
+            "root" -> LibraryPage(onAddMusic = {})
             else -> LyrifyTopBar(title = { Text("Amber Lantern") })
         }
     }
@@ -223,10 +242,11 @@ class TvScreensTest {
         showBars()
         for (at in listOf("player", "root", "inner")) {
             bar = at
-            for ((state, some, on) in listOf(Triple(TvState.Phone(near = true), 1, 0), Triple(TvState.Connecting("Living Room"), 1, 0), Triple(TvState.On("Living Room"), 0, 1), Triple(TvState.Lost("Living Room"), 0, 1), Triple(TvState.Phone(near = false), 0, 0))) {
+            for ((state, sign) in listOf(TvState.Phone(near = true) to SIGN, TvState.Connecting("Living Room") to "Connecting to a TV", TvState.On("Living Room") to CONTROLS, TvState.Lost("Living Room") to CONTROLS, TvState.Phone(near = false) to null)) {
                 state(state)
-                assertEquals("$at, $state", listOf(some, on), listOf(signs(), signs(on = true)))
-                if (some + on > 0) assertEquals("$at, $state", state to 1f, drawn)
+                val signs = listOf(SIGN, "Connecting to a TV", CONTROLS).flatMap { words -> compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().map { words } }
+                assertEquals("$at, $state", listOfNotNull(sign), signs)
+                if (sign != null) assertEquals("$at, $state", state to 1f, drawn)
             }
         }
     }
@@ -239,6 +259,7 @@ class TvScreensTest {
         for (at in listOf("player", "root", "inner")) {
             bar = at
             state(TvState.Phone(near = true))
+            if (at == "root") compose.onNodeWithContentDescription(sharedWords("menu_more")).assertIsDisplayed()
             val sign = compose.onNodeWithContentDescription(SIGN).assertIsDisplayed().fetchSemanticsNode()
             val bounds = sign.boundsInRoot
             with(compose.density) { assertTrue("$at: $bounds", bounds.width >= 44.dp.toPx() && bounds.height >= 44.dp.toPx() && bounds.left >= 0 && bounds.right <= screen.right) }
@@ -248,14 +269,21 @@ class TvScreensTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun aTapOnTheSignOpensThePhonesListAndAStartThatFailsIsSaid() {
-        show { PlayerView(Settings()) }
+    fun aTapOnTheSignOpensThePhonesListAndAStartThatFailsIsSaidThoughThePageIsGone() {
+        var open by mutableStateOf(true)
+        show {
+            rememberOwnNow()
+            if (open) PlayerView(Settings()) else LyrifyTopBar(title = { Text("Amber Lantern") })
+        }
         compose.onNodeWithContentDescription(SIGN).performClick()
-        said(1)
         assertEquals(listOf("pick"), done)
+        open = false
+        compose.waitForIdle()
+        compose.runOnIdle { failed() }
+        said(1)
         assertEquals(listOf("KJB couldn't start casting. Check that Google Play services is up to date."), says)
         state(TvState.On("Living Room"))
-        compose.onNodeWithContentDescription("On a TV. Opens its controls.").performClick()
+        compose.onNodeWithContentDescription(CONTROLS).performClick()
         compose.waitForIdle()
         assertEquals(listOf("pick", "pick"), done)
     }
@@ -266,7 +294,8 @@ class TvScreensTest {
         val lines = listOf(
             TvState.Connecting("Living Room") to "Connecting to Living Room",
             TvState.On("Living Room") to "On Living Room",
-            TvState.On(null) to "On the TV",
+            TvState.On(null) to "On your TV",
+            TvState.Connecting("") to "Connecting to your TV",
             TvState.On("Living Room", TvStuck(uid, TvTrouble.NO_ANSWER)) to "Can't play this on Living Room",
             TvState.On("Living Room", TvStuck(uid, TvTrouble.PHONE_ONLY)) to "Plays on your phone only",
             TvState.Lost("Living Room") to "Reconnecting to Living Room",
@@ -290,8 +319,7 @@ class TvScreensTest {
         assertEquals(listOf("The TV can't play “Amber Lantern”."), says)
         compose.onNodeWithText("Can't play this on Living Room").assertExists()
         compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
-        compose.waitUntil(10_000) { compose.waitForIdle(); done.isNotEmpty() }
-        assertEquals(listOf("next"), done)
+        compose.waitUntil("the next song plays", 10_000) { compose.waitForIdle(); loaded.value!!.let { it.item.uid == birchUid && it.playing } }
         // The TV's name comes later than the state: the same trouble, said once.
         state(TvState.On("Kitchen", TvStuck(uid, TvTrouble.CANT_PLAY)))
         assertEquals(1, says.size)
@@ -310,6 +338,83 @@ class TvScreensTest {
             rememberOwnNow()
             PlayerView(Settings())
         }
+        state(TvState.On("Living Room", TvStuck(loaded.value!!.item.uid, TvTrouble.PHONE_ONLY)))
+        said(1)
+        compose.onNodeWithText(says.single()).assertExists()
+        compose.onAllNodesWithText(sharedWords("player_next")).assertCountEquals(0)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSentenceSaidIsNotSaidAgainOnANewScreenNorAfterABreakInTheConnection() {
+        // A key of its own keeps nothing saved, as KJB swiped away and opened again.
+        var opened by mutableIntStateOf(0)
+        show {
+            key(opened) {
+                rememberOwnNow()
+                PlayerView(Settings())
+            }
+        }
+        state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
+        said(1)
+        compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
+        compose.waitUntil("the next song plays", 10_000) { compose.waitForIdle(); loaded.value!!.playing }
+        opened++
+        compose.waitForIdle()
+        state(TvState.Lost("Living Room"))
+        state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
+        state(TvState.On("Living Room", TvStuck(birchUid, TvTrouble.CANT_PLAY)))
+        said(2)
+        assertEquals(listOf("The TV can't play “Amber Lantern”.", "The TV can't play “Birch Harbour”."), says)
+    }
+
+    /** A message alone, on a phone [width] wide whose words are [font] times as large. */
+    private var width by mutableIntStateOf(360)
+    private var font by mutableStateOf(1f)
+
+    private fun showMessages() = show {
+        rememberOwnNow()
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) {
+            Box(Modifier.width(width.dp).fillMaxHeight(), contentAlignment = Alignment.BottomStart) { ToastSlot(Modifier.padding(horizontal = ScreenPadding)) }
+        }
+    }
+
+    @Test(timeout = 2 * TIMEOUT_MS)
+    fun eachSentenceIsDrawnWholeOnANarrowPhoneAndInLargeWords() {
+        loaded.value = playing(first = long)
+        val cut = "The Longest Title in the Whole…"
+        showMessages()
+        for (wide in listOf(320, 360)) for (scale in listOf(1f, 1.3f, 2f)) {
+            width = wide
+            font = scale
+            val sentences = TvTrouble.entries.map { TvState.On(null, TvStuck(uid, it)) } + TvLeft.entries.flatMap { listOf(TvState.On(null), TvState.Phone(near = true, left = it)) }
+            for (state in sentences) {
+                says.clear()
+                state(state)
+                if (state.onPhone || (state as TvState.On).stuck != null) whole("$wide dp, $scale, $state", cut.takeIf { !state.onPhone })
+            }
+            state(TvState.Phone(near = true))
+        }
+    }
+
+    /** The sentence said last is on the screen, none of it cut, with [title] in it and Next to tap; three lines at most in words of the usual size. */
+    private fun whole(at: String, title: String?) {
+        said(1)
+        val words = says.single()
+        if (title != null) {
+            assertTrue("$at: $words", title in words)
+            compose.onNodeWithText(sharedWords("player_next")).assertIsDisplayed()
+        }
+        val laid = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(words, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+        // Not hasVisualOverflow: asked this way, it is true of any line shorter than the room it has.
+        assertFalse("$at: \"$words\" is cut", laid.single().didOverflowHeight || (0 until laid.single().lineCount).any(laid.single()::isLineEllipsized))
+        if (font == 1f) assertTrue("$at: \"$words\" on ${laid.single().lineCount} lines", laid.single().lineCount <= 3)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun inABookAStuckPartOffersNoNext() {
+        loaded.value = playing(kind = SourceKind.BOOK)
+        showMessages()
         state(TvState.On("Living Room", TvStuck(uid, TvTrouble.PHONE_ONLY)))
         said(1)
         compose.onNodeWithText(says.single()).assertExists()
@@ -317,35 +422,65 @@ class TvScreensTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun aSentenceSaidIsNotSaidAgainWhenTheScreenIsMadeAnew() {
-        val restoration = StateRestorationTester(compose)
-        show(set = restoration::setContent) {
-            rememberOwnNow()
-            PlayerView(Settings())
-        }
-        state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
+    fun nextGoesByTheSongThatIsStuckThoughThePlayerTellsOfItLater() {
+        showMessages()
+        state(TvState.On("Living Room", TvStuck(birchUid, TvTrouble.CANT_PLAY)))
+        loaded.value = playing(at = 1)
         said(1)
-        compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
-        compose.waitUntil(10_000) { compose.waitForIdle(); done.isNotEmpty() }
-        restoration.emulateSavedInstanceStateRestore()
-        state(TvState.On("Living Room", TvStuck(loaded.value!!.queue.items[1].uid, TvTrouble.CANT_PLAY)))
-        said(2)
-        assertEquals(listOf("The TV can't play “Amber Lantern”.", "The TV can't play “Birch Harbour”."), says)
+        assertEquals(listOf("The TV can't play “Birch Harbour”."), says)
+        compose.onAllNodesWithText(sharedWords("player_next")).assertCountEquals(0)
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun welcomeSaysWhatATvGetsOnlyOnAPhoneThatPlaysOnOne() {
-        val privacy = sharedWords("setup_privacy_tv")
-        val there = MutableStateFlow<Tv?>(null)
+    fun aCampSaysTheMusicLeftTheTvOnlyWhenItWasThere() {
+        showMessages()
+        state(TvState.On("Living Room"))
+        state(TvState.Phone(near = true, left = TvLeft.CAMP))
+        said(1)
+        state(TvState.Connecting("Living Room"))
+        state(TvState.Phone(near = true, left = TvLeft.CAMP))
+        said(2)
+        assertEquals(listOf("Camps play on phones only, so the music left the TV.", "Camps play on phones only."), says)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aWayBackOverBeforeTheScreenOpensIsNotSaid() {
+        tv.state.value = TvState.Phone(near = true, left = TvLeft.LOST)
+        tv.state.value = TvState.Phone(near = true)
+        show { rememberOwnNow() }
+        state(TvState.Phone(near = true, left = TvLeft.TAKEN))
+        said(1)
+        assertEquals(listOf("Something else started on the TV. Your music is paused on your phone."), says)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theEqualizerGoesWhenTheMusicMovesToATv() {
+        lateinit var nav: Navigator
         show {
+            nav = LocalNavigator.current
+            if (FullScreen.Equalizer in nav.state.views) EqualizerView()
+        }
+        compose.runOnIdle { nav.show(FullScreen.Equalizer) }
+        compose.waitForIdle()
+        assertEquals(listOf<FullScreen>(FullScreen.Equalizer), nav.state.views)
+        state(TvState.On("Living Room"))
+        assertEquals(emptyList<FullScreen>(), nav.state.views)
+    }
+
+    /** Set-up comes before the player's service, so no [UiGraph.tv] is there yet. */
+    @Test(timeout = TIMEOUT_MS)
+    fun welcomeSaysWhatATvGetsOnlyOnAPhoneThatCanPlayOnOne() {
+        val privacy = sharedWords("setup_privacy_tv")
+        var can by mutableStateOf(false)
+        show(on = null) {
             val app = LocalUiGraph.current
-            val graph = remember(app) { object : UiGraph by app { override val tv = there } }
+            val graph = remember(app, can) { object : UiGraph by app { override val features = app.features.copy(casting = can) } }
             CompositionLocalProvider(LocalUiGraph provides graph) {
                 OnboardingScreen(Access(notifications = false, allFiles = true), setupDone = false, grants = true, appName = "KJB", {}, {}, {}, onLeave = {}, {})
             }
         }
         compose.onAllNodesWithText(privacy, substring = true).assertCountEquals(0)
-        there.value = tv
+        can = true
         compose.waitForIdle()
         compose.onNodeWithText(privacy, substring = true).assertExists()
     }
@@ -357,11 +492,11 @@ class TvScreensTest {
             TvState.On(null, TvStuck(uid, TvTrouble.CANT_REACH)) to "“Amber Lantern” didn't reach the TV. A VPN or guest Wi-Fi may be in the way.",
             TvState.On(null, TvStuck(uid, TvTrouble.NO_ANSWER)) to "The TV isn't answering, so “Amber Lantern” is paused.",
             TvState.On(null, TvStuck(uid, TvTrouble.PHONE_ONLY)) to "“Amber Lantern” plays on your phone only, like all podcasts and audiobooks.",
-            TvState.On(null, TvStuck(loaded.value!!.queue.items[1].uid, TvTrouble.CANT_PLAY)) to "The TV can't play “Birch Harbour”.",
+            TvState.On(null, TvStuck(birchUid, TvTrouble.CANT_PLAY)) to "The TV can't play “Birch Harbour”.",
             TvState.Phone(near = true, left = TvLeft.NOT_CONNECTED) to "KJB couldn't connect to the TV.",
             TvState.Phone(near = true, left = TvLeft.LOST) to "The connection to the TV was lost. The music is paused on your phone.",
             TvState.Phone(near = true, left = TvLeft.TAKEN) to "Something else started on the TV. Your music is paused on your phone.",
-            TvState.Phone(near = true, left = TvLeft.CAMP) to "Camps play on phones only, so the music left the TV.",
+            TvState.Phone(near = true, left = TvLeft.CAMP) to "Camps play on phones only.",
             TvState.Phone(near = false, left = TvLeft.NO_HOME_NETWORK) to "The TV can't reach your phone. Both need to be on the same Wi-Fi.",
         )
         sentences.forEachIndexed { at, (state, _) ->
@@ -423,6 +558,7 @@ class TvScreensTest {
 
     private companion object {
         const val SIGN = "Play on a TV"
+        const val CONTROLS = "On a TV. Opens its controls."
         const val TIMEOUT_MS = 60_000L
     }
 }

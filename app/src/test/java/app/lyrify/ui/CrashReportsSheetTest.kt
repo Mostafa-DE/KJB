@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +18,8 @@ import app.lyrify.cast.TvLog
 import app.lyrify.cast.TvState
 import app.lyrify.crash.CrashLog
 import app.lyrify.crash.CrashReport
+import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -40,7 +44,7 @@ class CrashReportsSheetTest {
     @Before
     @After
     fun clear() {
-        log.clear()
+        runBlocking { log.clear() }
         TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
         store.clear()
     }
@@ -58,8 +62,14 @@ class CrashReportsSheetTest {
     @Test(timeout = 60_000)
     fun `the log of a TV session is there once there is one, is shared as it is kept, and is cleared too`() {
         var open by mutableStateOf(true)
-        compose.setContent { CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme { if (open) CrashReportsSheet {} } } }
+        compose.setContent { CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme {
+            Column {
+                Text(crashLine(open))
+                if (open) CrashReportsSheet {}
+            }
+        } } }
         waitFor("No crashes so far.")
+        waitFor("None")
         compose.onAllNodesWithText(ROW).assertCountEquals(0)
         compose.onAllNodesWithText("Clear").assertCountEquals(0)
 
@@ -69,6 +79,7 @@ class CrashReportsSheetTest {
         compose.waitUntil("the log is written", 10_000) { "connecting" in log.text() }
         open = true
         waitFor(ROW)
+        waitFor("No crashes, and a TV log")
         compose.onNodeWithText("No crashes so far.").assertExists()
         tap(ROW)
         waitFor("connecting", substring = true)
@@ -80,6 +91,18 @@ class CrashReportsSheetTest {
         tap("Clear")
         // The sheet's button, then the question's.
         waitFor("Clear", count = 2)
+        val folder = File(compose.activity.filesDir, "cast")
+        folder.setWritable(false)
+        try {
+            compose.onAllNodesWithText("Clear")[1].performClick()
+            waitFor("Couldn't clear the TV log")
+            compose.onNodeWithText(ROW).assertExists()
+        } finally {
+            folder.setWritable(true)
+        }
+        tap("Clear")
+        waitFor("Clear", count = 2)
+        compose.onNodeWithText("Clear crash reports and the TV log?").assertExists()
         compose.onAllNodesWithText("Clear")[1].performClick()
         waitFor(ROW, count = 0)
         assertEquals("", log.text())
@@ -93,6 +116,10 @@ class CrashReportsSheetTest {
         val name = kept.headline.substringAfterLast('.')
         waitFor(name)
         compose.onAllNodesWithText(ROW).assertCountEquals(0)
+        compose.onNodeWithText(" · KJB 4.7", substring = true).assertExists()
+        tap("Clear")
+        waitFor("Clear crash reports?")
+        tap("Cancel")
         tap(name)
         waitFor("Made.kt:1", substring = true)
         compose.onNodeWithText(name).assertExists()

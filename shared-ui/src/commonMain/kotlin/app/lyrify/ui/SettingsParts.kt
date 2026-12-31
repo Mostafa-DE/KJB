@@ -157,7 +157,7 @@ fun TourRow(first: Boolean, onClick: () -> Unit) {
     )
 }
 
-/** A row with a switch: one TalkBack stop with its name, its line and its state. */
+/** A row with a switch: one TalkBack stop with its name, its line and its state; dimmed and fixed while [off] says why it does nothing. */
 @Composable
 fun SwitchRow(
     item: SettingItem,
@@ -165,6 +165,7 @@ fun SwitchRow(
     checked: Boolean,
     enabled: Boolean = true,
     first: Boolean = false,
+    off: String? = null,
     onSwitch: (Boolean) -> Unit,
 ) {
     val (tile, onTile) = neutralTile()
@@ -174,9 +175,9 @@ fun SwitchRow(
         tile = tile,
         onTile = onTile,
         first = first,
-        modifier = Modifier.foundMark(item).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onSwitch),
-        supporting = detail?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        trailing = { LyrifySwitch(checked, enabled = enabled) },
+        modifier = Modifier.foundMark(item).alpha(if (off == null) 1f else DISABLED_ALPHA).toggleable(checked, enabled = enabled && off == null, role = Role.Switch, onValueChange = onSwitch),
+        supporting = (off ?: detail)?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        trailing = { LyrifySwitch(checked, enabled = enabled && off == null) },
     )
 }
 

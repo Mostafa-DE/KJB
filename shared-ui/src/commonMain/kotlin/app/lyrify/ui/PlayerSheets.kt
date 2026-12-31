@@ -310,7 +310,7 @@ fun rememberPlayerExtras(): PlayerExtrasUi {
 @Composable
 fun PlayerExtrasHost(extras: PlayerExtrasUi, ui: PlayerUi) {
     val onTv = rememberTvState().onTv()
-    LaunchedEffect(onTv) { if (onTv && extras.open == ExtrasSheet.SPEED) extras.close() }
+    LaunchedEffect(onTv, extras.open) { if (onTv && extras.open == ExtrasSheet.SPEED) extras.close() }
     when (extras.open) {
         ExtrasSheet.SLEEP -> SleepSheet(extras, ui)
         ExtrasSheet.SLEEP_MINUTES -> CustomSleepSheet(extras, ui, songs = false)

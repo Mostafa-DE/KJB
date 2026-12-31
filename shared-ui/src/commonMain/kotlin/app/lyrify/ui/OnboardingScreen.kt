@@ -92,7 +92,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.check_back
 import app.lyrify.sharedui.ob_apps_hint
@@ -343,9 +342,7 @@ private fun Welcome(title: FocusRequester, appName: String) {
     val name = with(LocalDensity.current) { (NAME_SIZE * shrink).toSp() }
     Text(appName, style = NameText.copy(fontSize = name, lineHeight = name * 1.05f), modifier = Modifier.screenTitle(title).testTag(SETUP_WELCOME_TAG).padding(top = 4.dp))
     Text(stringResource(Res.string.setup_intro), style = SubText, color = colors.onSurfaceVariant, modifier = Modifier.offset(y = (-8).dp))
-    val graph = LocalUiGraph.current
-    val features = graph.features
-    val tv by graph.tv.collectAsStateWithLifecycle()
+    val features = LocalUiGraph.current.features
     Text(stringResource(if (features.lyricsLookup) Res.string.ob_welcome_text else Res.string.ob_welcome_text_no_lookup), style = BodyText)
     val leaves = listOfNotNull(
         Res.string.setup_privacy.takeIf { features.lyricsLookup },
@@ -353,7 +350,7 @@ private fun Welcome(title: FocusRequester, appName: String) {
         Res.string.setup_privacy_covers.takeIf { features.coversTags },
         Res.string.setup_privacy_similar.takeIf { features.suggestions },
         Res.string.setup_privacy_huddle.takeIf { features.huddle },
-        Res.string.setup_privacy_tv.takeIf { tv != null },
+        Res.string.setup_privacy_tv.takeIf { features.casting },
         Res.string.setup_privacy_updates.takeIf { features.updates },
     )
     SmallFact(glyph(Glyph.LOCK), leaves.map { stringResource(it) }.joinToString(" "))
