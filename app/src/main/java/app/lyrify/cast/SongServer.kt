@@ -45,8 +45,9 @@ internal fun Inet4Address.holds(prefix: Int, other: InetAddress): Boolean =
     other is Inet4Address && BigInteger(1, address).xor(BigInteger(1, other.address)).shiftRight(32 - prefix).signum() == 0
 
 /**
- * What was asked of a [SongServer] and its answer's [status]: the [kind] is the type's first word (audio, image, or
- * application for a song of a type nobody knows), null for what it doesn't have; of the [headers] only the names, and of the [range] asked for no more than a real one needs.
+ * What was asked of a [SongServer] and its answer's [status]: the [kind] is the type's first word, image for a
+ * cover and any other (audio, application) for a song, null for what it doesn't have; of the [headers] only the names, and of
+ * the [range] asked for no more than a real one needs.
  */
 data class CastRequest(val method: String, val kind: String?, val status: Int, val range: String?, val headers: List<String>)
 
@@ -303,7 +304,7 @@ class SongServer(
             }
         }
 
-        /** Answers the request with this [head]; false when it was the last one here, its [end] waited for. */
+        /** Answers the request with this [head]; false when the connection ends with it: refused, or the last one asked for, its [end] waited for. */
         private fun answer(head: String): Boolean {
             moved(STILL_MS)
             val lines = head.split("\r\n")
