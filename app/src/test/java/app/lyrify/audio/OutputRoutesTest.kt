@@ -571,7 +571,7 @@ class OutputRoutesTest {
         // routing (Android 13 on) or the devices connected; Android Auto's sound goes through its own link, so a car
         // connected (Android Auto, a car's media centre: auto/CarBrowse.kt's access) is the car. Never a device's name.
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText()
-        assertTrue(service.contains("output = if (browse.inCar) OutputKind.CAR else (readOutput(getSystemService(AudioManager::class.java), OutputCause.PLAYBACK, engine.isPlaying, following = true) ?: LiveEq.of(this@PlaybackService).output.value).kind,"))
+        assertTrue(service.contains("output = if (casting?.state?.value?.onPhone == false) OutputKind.TV else if (browse.inCar) OutputKind.CAR else (readOutput(getSystemService(AudioManager::class.java), OutputCause.PLAYBACK, phone.isPlaying, following = true) ?: LiveEq.of(this@PlaybackService).output.value).kind,"))
         assertTrue(service.contains("playlistId = playlistIdOf(queue.source.kind, queue.source.key),"))
         val car = File("src/main/java/app/lyrify/auto/CarBrowse.kt").readText()
         assertTrue(car.contains("val inCar: Boolean get() = Access.CAR in connected.values"))

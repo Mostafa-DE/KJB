@@ -13,9 +13,11 @@ import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
 import app.lyrify.cast.FakeTv
 import app.lyrify.cast.FakeTvSongs
+import app.lyrify.audio.OutputKind
 import app.lyrify.cast.TvDoing
 import app.lyrify.cast.TvGraph
 import app.lyrify.cast.TvParts
+import app.lyrify.cast.TvReport
 import app.lyrify.cast.TvState
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
@@ -28,6 +30,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayEvents
+import app.lyrify.stats.StartedBy
 import app.lyrify.tags.TagsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -200,6 +203,36 @@ class PlaybackServiceTest {
         player.play()
         passUntil { service.get().playbackEngine.isPlaying && player.currentPosition > place }
         assertEquals("the second song is one play", 1, told.count { it is PlayEvent.Started })
+    }
+
+    @Test
+    fun `songs the TV plays to their end are finished plays, heard all along, none of them on the phone's own output`() {
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"), silence("Wind Chime"))
+        val tv = onTv(*songs)
+        passUntil { finished().size == 2 }
+        assertEquals(songs.take(2).map { it.path }, finished().map { it.second })
+        val starts = told.filterIsInstance<PlayEvent.Started>()
+        assertEquals(songs.drop(1).map { it.path }, starts.map { it.song.path })
+        assertEquals(listOf(StartedBy.AUTO, StartedBy.AUTO), starts.map { it.start?.by })
+        assertEquals(listOf(OutputKind.TV, OutputKind.TV), starts.map { it.start?.output })
+        val heard = told.filterIsInstance<PlayEvent.Position>().filter { it.playId == starts[0].playId && it.playing }.map { it.positionMs }
+        assertTrue("$heard", heard.first() < 2_000 && heard.last() > 14_000 && heard.zipWithNext().all { (a, b) -> b - a in -500..6_000 })
+        waitFor("the third song") { tv.aloud && player.isPlaying && player.currentMediaItemIndex == 2 }
+        assertEquals("the TV went on by itself", 1, tv.calls.count { it.startsWith("load") })
+    }
+
+    @Test
+    fun `a song left by the TV's own remote is not finished, and songs that passed unheard are a play each`() {
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"), silence("Wind Chime"), silence("Night Ferry"))
+        val tv = onTv(*songs)
+        val uids = core.book.value.current!!.items.map { it.uid }
+        passUntil { tv.has.size == 4 }
+        pass(1_000)
+        tv.silent = true
+        tv.events.onReport(TvReport(tv.answered, TvDoing.PLAYING, uids[2], 3_000))
+        assertEquals(listOf(songs[0].path to PlayEnd.UNKNOWN, songs[1].path to PlayEnd.FINISHED), told.filterIsInstance<PlayEvent.Ended>().map { it.song.path to it.how })
+        assertEquals(listOf(songs[1].path, songs[2].path), told.filterIsInstance<PlayEvent.Started>().map { it.song.path })
+        assertEquals(uids[2], core.book.value.current?.current?.uid)
     }
 
     @Test

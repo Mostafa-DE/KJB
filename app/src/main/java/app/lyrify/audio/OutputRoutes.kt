@@ -155,7 +155,7 @@ fun outputLabel(output: OutputKey, text: (Int) -> String): String = output.name 
         OutputKind.USB -> R.string.eq_output_usb
         OutputKind.BLUETOOTH -> R.string.eq_output_bluetooth
         OutputKind.CAR -> R.string.eq_output_car
-        OutputKind.OTHER -> R.string.eq_output_other
+        OutputKind.TV, OutputKind.OTHER -> R.string.eq_output_other
     },
 )
 

@@ -502,7 +502,7 @@ class PlaybackService : MediaLibraryService() {
                 ended = ended, leftAtMs = phone.fadeFromMs,
                 start = PlayStart(
                     by, queue.source.kind, queue.shuffled, song?.let(::songKey),
-                    output = if (browse.inCar) OutputKind.CAR else (readOutput(getSystemService(AudioManager::class.java), OutputCause.PLAYBACK, engine.isPlaying, following = true) ?: LiveEq.of(this@PlaybackService).output.value).kind,
+                    output = if (casting?.state?.value?.onPhone == false) OutputKind.TV else if (browse.inCar) OutputKind.CAR else (readOutput(getSystemService(AudioManager::class.java), OutputCause.PLAYBACK, phone.isPlaying, following = true) ?: LiveEq.of(this@PlaybackService).output.value).kind,
                     playlistId = playlistIdOf(queue.source.kind, queue.source.key),
                     suggested = item.suggested,
                 ),

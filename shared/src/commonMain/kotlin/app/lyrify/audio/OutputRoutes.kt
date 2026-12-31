@@ -2,8 +2,11 @@
 
 package app.lyrify.audio
 
-/** The kinds of output an equalizer profile belongs to. Only Bluetooth outputs are told apart, by their name. */
-enum class OutputKind { SPEAKER, WIRED, USB, BLUETOOTH, CAR, OTHER }
+/**
+ * The kinds of output an equalizer profile belongs to; [TV] is only where a play was heard, as the phone's sound doesn't go
+ * there. Only Bluetooth outputs are told apart, by their name.
+ */
+enum class OutputKind { SPEAKER, WIRED, USB, BLUETOOTH, CAR, TV, OTHER }
 
 /**
  * The output a profile belongs to: its kind, plus the device name for Bluetooth ("Galaxy Buds"), never its address.
