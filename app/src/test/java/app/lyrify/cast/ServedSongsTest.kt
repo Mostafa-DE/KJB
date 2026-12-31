@@ -123,12 +123,14 @@ class ServedSongsTest {
 
     @Test
     fun `the type is the song's own, else its ending's, else none in particular`() {
-        fun type(name: String, own: String?) = ready(listed(name).copy(mimeType = own)).let { found -> assertEquals(name, found.type, read(found.url).type); found.type }
+        fun type(name: String, own: String?) = runCatching {
+            ready(listed(name).copy(mimeType = own)).let { found -> assertEquals(name, found.type, read(found.url).type); found.type }
+        }.getOrElse { it.toString() }
         assertEquals("audio/x-flac", type("a.mp3", "audio/x-flac"))
         assertEquals("audio/mpeg", type("b.MP3", null))
         assertEquals("audio/mp4", type("c.m4b", null))
         assertEquals("audio/flac", type("d.flac", ""))
-        assertEquals("one that would write headers of its own", "audio/wav", runCatching { type("e.wav", "audio/wav\r\nX: 1") }.getOrElse { it.toString() })
+        assertEquals("one that would write headers of its own", "audio/wav", type("e.wav", "audio/wav\r\nX: 1"))
         for (name in listOf("f.opus", "g.ogg", "h.OGA")) assertEquals("audio/ogg", type(name, null))
         for (name in listOf("i.wma", "j.webm", "k")) assertEquals("application/octet-stream", type(name, null))
     }
