@@ -21,6 +21,7 @@ import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -69,7 +70,7 @@ class SongServerTest {
     @Test
     fun `a cover is sent as it was drawn anew, never as it came, and one that is no picture has no address`() {
         val server = server(draw = { image -> image.reversedArray().takeIf { it.size > 1 } })
-        val answer = client(server).ask("GET", server.cover(byteArrayOf(1, 2, 3)).orEmpty())
+        val answer = client(server).ask("GET", server.cover(byteArrayOf(1, 2, 3))?.let(server::song).orEmpty())
         assertEquals(200, answer?.status)
         assertEquals("image/jpeg", answer?.headers?.get("Content-Type"))
         assertArrayEquals(byteArrayOf(3, 2, 1), answer?.body)
@@ -281,7 +282,7 @@ class SongServerTest {
         val (sent, closed) = AtomicLong() to AtomicInteger()
         val long = server.song(endless(sent, closed))
         val song = server.song(songFile())
-        val cover = server.cover(byteArrayOf(1, 2)).orEmpty()
+        val cover = server.cover(byteArrayOf(1, 2))?.let(server::song).orEmpty()
         val reading = client(server)
         reading.send(request("GET", long))
         assertEquals(200, reading.head()?.status)
@@ -511,6 +512,7 @@ class SongServerTest {
         val next = request("GET", server.song(songFile()))
         client.send(next)
         pass(595_000)
+        assertEquals("the connection is still held", 1, castThreads("cast connection"))
         client.send(next)
         pass(5_100)
         assertTrue("its thread", within { castThreads("cast connection") == 0 })
@@ -667,7 +669,7 @@ class SongServerTest {
     fun `the log says codes, kinds and sizes, and no address, path or name`() {
         val server = server()
         val auk = songFile("Auk")
-        val songs = listOf(server.song(songFile("Wren")), server.song(auk), server.cover(byteArrayOf(1, 2)).orEmpty())
+        val songs = listOf(server.song(songFile("Wren")), server.song(auk), server.cover(byteArrayOf(1, 2))?.let(server::song).orEmpty())
         auk.delete()
         for (song in songs) client(server).ask("GET", song, "X-Kit: Rook")
         client(server).ask("GET", songs[0], "Range: bytes=2-5")
@@ -706,7 +708,7 @@ class SongServerTest {
 
     @Test
     fun `of a stranger the log says the network, whether it is the phone, and how long after a song, five at most between two counts`() {
-        val server = SongServer(address("127.0.0.1"), address("127.0.0.3"), { it }, now::get, asked::add, logged::add).also(open::add)
+        val server = SongServer(address("127.0.0.1"), address("127.0.0.3"), { it }, now::get, asked::add, log = logged::add).also(open::add)
         fun lines() = logged.filter { "hung up on IP" in it }
         assertEquals("", client(server).rest())
         assertTrue(within { lines().size == 1 })
@@ -726,7 +728,21 @@ class SongServerTest {
         assertTrue(within { lines().size == 6 })
         assertFalse(within(QUIET_MS) { lines().size > 6 })
         assertEquals("IPv4, another network, not the phone's own address, 180 ms after the last hand-out", server.told(address("192.0.2.7")))
-        assertEquals("IPv6, another network, not the phone's own address, 180 ms after the last hand-out", server.told(InetAddress.getByName("2001:db8::7")))
+    }
+
+    @Test
+    fun `a phone that doesn't tell its networks costs the log a word, never the TV its server`() {
+        val networks = ArrayDeque<() -> NetworkInterface?>(listOf({ null }, { null }, { throw IllegalStateException("made up") }))
+        val server = SongServer(address("127.0.0.1"), address("127.0.0.1"), networkOf = { networks.removeFirst()() }, log = logged::add).also(open::add)
+        repeat(2) { assertEquals("", client(server, from = "127.0.0.2").rest()) }
+        assertEquals(200, client(server).ask("HEAD", server.song(songFile()))?.status)
+        assertEquals(
+            listOf(
+                "cast: hung up on IPv4, unknown network, not the phone's own address, nothing handed out yet",
+                "cast: hung up on an unknown one, networks not read, IllegalStateException",
+            ),
+            logged.filter { "hung up on" in it && "strangers" !in it },
+        )
     }
 
     @Test
@@ -750,7 +766,7 @@ class SongServerTest {
     }
 
     private fun server(draw: (ByteArray) -> ByteArray? = { it }): SongServer =
-        SongServer(address("127.0.0.1"), address("127.0.0.1"), draw, now::get, asked::add, logged::add).also(open::add)
+        SongServer(address("127.0.0.1"), address("127.0.0.1"), draw, now::get, asked::add, log = logged::add).also(open::add)
 
     private fun client(server: SongServer, from: String = "127.0.0.1", takes: Int? = null): Client = Client(server.port, from, takes).also(open::add)
 

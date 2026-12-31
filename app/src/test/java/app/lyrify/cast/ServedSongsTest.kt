@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -46,9 +47,11 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.Closeable
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -57,6 +60,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * What the TV gets of a song in KJB's queue ([ServedSongs]), read from the real server on 127.0.0.1, its cover from a made-up
@@ -116,8 +120,8 @@ class ServedSongsTest {
         assertEquals("audio/mp4", type("c.m4b", null))
         assertEquals("audio/flac", type("d.flac", ""))
         assertEquals("one that would write headers of its own", "audio/wav", type("e.wav", "audio/wav\r\nX: 1"))
-        assertEquals("application/octet-stream", type("f.opus", null))
-        assertEquals("application/octet-stream", type("g", null))
+        for (name in listOf("f.opus", "g.ogg", "h.OGA")) assertEquals("audio/ogg", type(name, null))
+        for (name in listOf("i.wma", "j.webm", "k")) assertEquals("application/octet-stream", type(name, null))
     }
 
     @Test
@@ -136,27 +140,29 @@ class ServedSongsTest {
         val none = listed("none", id = 7).also { File(it.path).run { delete() && mkdir() } }
         assertEquals(List(3) { null }, listOf(gone, empty, none).map(::handed))
         assertEquals(0, handedOut())
-        assertEquals(3, logged.size)
+        assertEquals(listOf("FileNotFoundException", "IOException", "FileNotFoundException").map { "cast: a song not read, $it" }, logged)
     }
 
     @Test
-    fun `a friend's song still arriving waits, and once whole goes from its file here`() {
+    fun `a friend's song still arriving or gone is told plainly, and one whole goes from its file here`() {
         val files = HuddleGraph.files(app)
         within("the song files") { HuddleGraph.filesStart?.isCompleted == true }
         val song = listed().copy(ref = SongRef("${SongFiles.SCHEME}://f-1"), mimeType = null)
         val copy = File(app.noBackupFilesDir, "listen/f-1.m4a").apply { parentFile!!.mkdirs() }.apply { writeBytes(bytes) }
-        val row = IncomingFile("f-1", "f-wren", CardSong("Paper Lantern", "Wren", null, 187_000), SongFile("audio:m4a:1", "m4a", "f-1", "huddle.invalid", copy.length(), 1, Long.MAX_VALUE), FileStage.HELD, listen = true)
+        val row = IncomingFile("f-1", "f-wren", CardSong("Paper Lantern", "Wren", null, 187_000), SongFile("audio:m4a:1", "m4a", "f-1", "huddle.invalid", copy.length(), 1, Long.MAX_VALUE), FileStage.RECEIVING, listen = true)
         try {
-            runBlocking { files.putIncoming(listOf(row)) }
+            waiting { files.putIncoming(listOf(row)) }
             assertNull(handed(song))
-            assertEquals("no fault of the file's", emptyList<String>(), logged)
-            assertEquals(0, handedOut())
-            runBlocking { files.putIncoming(listOf(row.copy(stage = FileStage.SAVED, saved = copy.path, landed = System.currentTimeMillis()))) }
+            waiting { files.putIncoming(listOf(row.copy(stage = FileStage.SAVED, saved = copy.path, landed = System.currentTimeMillis()))) }
             val found = ready(song)
             assertEquals("audio/mp4" to null, found.type to found.cover)
             assertArrayEquals(bytes, read(found.url).body)
+            copy.delete()
+            assertNull(handed(song))
+            assertEquals("the whole one alone", 1, handedOut())
+            assertEquals(List(2) { "cast: a song not read, FileNotFoundException" }, logged.filter { "not read" in it })
         } finally {
-            runBlocking { files.putIncoming(emptyList()) }
+            waiting { files.putIncoming(emptyList()) }
         }
     }
 
@@ -174,40 +180,73 @@ class ServedSongsTest {
     }
 
     @Test
-    fun `a cover that hangs keeps the song no longer than 3 seconds, and holds two threads at most`() {
+    fun `a file that hangs keeps the queue no longer than its wait, and holds two threads at most`() {
+        // Nobody writes into these pipes, so opening one hangs until it is held open here.
+        val pipes = List(3) { File(folder.root, "pipe $it.mp3").also { pipe -> assertEquals(0, ProcessBuilder("mkfifo", pipe.path).start().waitFor()) } }
+        val held = CopyOnWriteArrayList<Closeable>()
+        fun letGo() = pipes.forEach { held += RandomAccessFile(it, "rw") }
+        // Were one opened on this thread, only this would free it.
+        val rescue = thread(isDaemon = true) { runCatching { Thread.sleep(WAIT_MS.toLong()); letGo() } }
+        try {
+            assertEquals(List(3) { null }, pipes.map { handed(listed().copy(ref = SongRef(it.path)), waitMs = SHORT_MS) })
+            assertEquals(List(3) { "cast: a song not read, InterruptedIOException" }, logged)
+            assertEquals("files being opened", 2, Thread.getAllStackTraces().values.count { at -> at.any { it.className.startsWith(CastFile::class.java.name) } })
+            assertEquals(0, handedOut())
+        } finally {
+            rescue.interrupt()
+            letGo()
+        }
+        assertArrayEquals("the next goes", bytes, read(ready(listed()).url).body)
+        held.forEach(Closeable::close)
+    }
+
+    @Test
+    fun `a cover that hangs keeps the song no longer than its wait, and holds two threads at most`() {
         val hold = CountDownLatch(1)
         Media.covers[7] = { picture(600, 600, Color.RED) }
         Media.hold = hold
         try {
             val started = System.nanoTime()
-            val found = List(3) { ready(listed(id = 7)) }
-            val took = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)
+            val found = List(3) { checkNotNull(handed(listed(id = 7), waitMs = SHORT_MS)) }
+            val took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
             assertEquals(List(3) { null }, found.map { it.cover })
-            assertTrue("$took s for three", took in 8..12)
+            assertTrue("$took ms for three", took in 3 * SHORT_MS - 100 until HANG_MS)
             assertArrayEquals(bytes, read(found.last().url).body)
             assertEquals("covers being read", 2, Media.threads.size)
         } finally {
             hold.countDown()
         }
         assertTrue("the next has its cover", ready(listed(id = 7)).cover != null)
+        assertEquals("the third, nobody waiting for it, isn't read any more", 3, Media.threads.size)
         assertEquals("four songs, and none of the covers read too late", 5, handedOut())
+    }
+
+    @Test
+    fun `a cover too big to draw costs the cover, never the song`() {
+        val drawnOn = CopyOnWriteArrayList<Thread>()
+        Media.covers[7] = { picture(600, 600, Color.RED) }
+        SongServer(address, address, draw = { drawnOn += Thread.currentThread(); throw OutOfMemoryError("made up") }, log = logged::add).use { full ->
+            val found = checkNotNull(handed(listed(id = 7), by = full))
+            assertNull(found.cover)
+            assertArrayEquals(bytes, read(found.url).body)
+        }
+        assertTrue("drawn off the main thread", drawnOn.size == 1 && Looper.getMainLooper().thread !in drawnOn)
     }
 
     @Test
     fun `one nobody waits for any more leaves nothing handed out`() {
         val drawing = CountDownLatch(1)
         val hold = CountDownLatch(1)
-        val slow = SongServer(address, address, draw = { drawing.countDown(); hold.await(WAIT_MS.toLong(), TimeUnit.MILLISECONDS); it }, log = logged::add)
         Media.covers[7] = { picture(600, 600, Color.RED) }
-        runBlocking {
-            val asked = CoroutineScope(Dispatchers.Default).async { ServedSongs(app, slow, { LibrarySettings() }, logged::add).ready(Projected(1, listed(id = 7))) }
+        SongServer(address, address, draw = { drawing.countDown(); hold.await(HANG_MS, TimeUnit.MILLISECONDS); it }, log = logged::add).use { slow ->
+            val asked = CoroutineScope(Dispatchers.Default).async { songs(by = slow).ready(Projected(1, listed(id = 7))) }
             assertTrue("the cover is drawn", drawing.await(WAIT_MS.toLong(), TimeUnit.MILLISECONDS))
             asked.cancel()
             hold.countDown()
-            asked.join()
+            waiting { asked.join() }
+            assertTrue(asked.isCancelled)
+            assertEquals("what was made after nobody waited", 0, handedOut(slow))
         }
-        assertEquals("what was made after nobody waited", 0, handedOut(slow))
-        slow.close()
         ready(listed(id = 7))
         assertEquals("a song and its cover", 2, handedOut())
     }
@@ -228,11 +267,14 @@ class ServedSongsTest {
     private fun listed(name: String = "01 Paper Lantern.mp3", id: Long? = null): Song =
         song("Music/$name", title = "Paper Lantern", artist = "Wren", album = "Harbour Glass").copy(ref = SongRef(File(folder.root, name).apply { writeBytes(bytes) }.path, id))
 
-    private fun songs(settings: LibrarySettings = LibrarySettings()) = ServedSongs(app, server, { settings }, logged::add)
+    private fun songs(settings: LibrarySettings = LibrarySettings(), waitMs: Long = WAIT_MS.toLong(), by: SongServer = server): TvSongs = ServedSongs(app, by, { settings }, waitMs, logged::add)
 
-    private fun handed(song: Song, uid: Long = 1, settings: LibrarySettings = LibrarySettings()): TvSong? = runBlocking { songs(settings).ready(Projected(uid, song)) }
+    private fun handed(song: Song, uid: Long = 1, settings: LibrarySettings = LibrarySettings(), waitMs: Long = WAIT_MS.toLong(), by: SongServer = server): TvSong? =
+        waiting { songs(settings, waitMs, by).ready(Projected(uid, song)) }
 
     private fun ready(song: Song, uid: Long = 1, settings: LibrarySettings = LibrarySettings()): TvSong = checkNotNull(handed(song, uid, settings))
+
+    private fun <T> waiting(act: suspend () -> T): T = runBlocking { withTimeout(HANG_MS) { act() } }
 
     /** How many addresses the server answers now. */
     private fun handedOut(of: SongServer = server): Int = (SongServer::class.java.getDeclaredField("files").apply { isAccessible = true }.get(of) as ConcurrentHashMap<*, *>).size
@@ -263,7 +305,7 @@ class ServedSongsTest {
 
         override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor {
             threads += Thread.currentThread()
-            hold?.await(WAIT_MS.toLong(), TimeUnit.MILLISECONDS)
+            hold?.await(HANG_MS, TimeUnit.MILLISECONDS)
             val file = uri.lastPathSegment?.toLongOrNull()?.let(covers::get)?.invoke() ?: throw FileNotFoundException("no cover")
             return AssetFileDescriptor(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
         }
@@ -289,6 +331,12 @@ class ServedSongsTest {
 
     private companion object {
         const val WAIT_MS = 10_000
+
+        /** How long what hangs does: longer than any wait. */
+        const val HANG_MS = 30_000L
+
+        /** The wait where one hangs: enough for all that doesn't. */
+        const val SHORT_MS = 1_000L
         val address = InetAddress.getByName("127.0.0.1") as Inet4Address
     }
 }

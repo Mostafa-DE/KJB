@@ -45,17 +45,16 @@ internal fun Inet4Address.holds(prefix: Int, other: InetAddress): Boolean =
     other is Inet4Address && BigInteger(1, address).xor(BigInteger(1, other.address)).shiftRight(32 - prefix).signum() == 0
 
 /**
- * What was asked of a [SongServer] and its answer's [status]: the [kind] is the type's first word (audio, image), null for
- * what it doesn't have; of the [headers] only the names, and of the [range] asked for no more than a real one needs.
+ * What was asked of a [SongServer] and its answer's [status]: the [kind] is the type's first word (audio, image, or
+ * application for a song of a type nobody knows), null for what it doesn't have; of the [headers] only the names, and of the [range] asked for no more than a real one needs.
  */
 data class CastRequest(val method: String, val kind: String?, val status: Int, val range: String?, val headers: List<String>)
 
 /**
  * The small HTTP server a TV reads the phone's songs and covers from while KJB casts. It listens on [address] alone, on a
- * port Android picks, and gives out nothing but what [song] and [cover] were handed, each at an address of 128 random bits
+ * port Android picks, and gives out nothing but what [song] was handed, each at an address of 128 random bits
  * that dies with [forget] or the server. Anything else gets one and the same bare 404, and anyone but the TV, [onlyFrom], is
- * hung up on. Made off the main thread; [log] gets codes, kinds, sizes and counts, and what
- * [told] says of who isn't the TV.
+ * hung up on. Made off the main thread; [log] gets codes, kinds, sizes and counts, and what [told] says of who isn't the TV.
  */
 class SongServer(
     private val address: Inet4Address,
@@ -63,6 +62,7 @@ class SongServer(
     private val draw: (image: ByteArray) -> ByteArray? = { AndroidImageCodec.jpeg(it, COVER_SIDE, COVER_QUALITY) },
     private val clock: () -> Long = System::nanoTime,
     private val asked: (CastRequest) -> Unit = {},
+    private val networkOf: (InetAddress) -> NetworkInterface? = NetworkInterface::getByInetAddress,
     private val log: (String) -> Unit,
 ) : Closeable {
     private val listening: ServerSocket
@@ -82,7 +82,7 @@ class SongServer(
     private var beyond = 0
     private var countedAt = clock() - nanos(COUNT_MS)
 
-    /** When a song or cover was last handed out, on [clock]. */
+    /** When a song or cover was last handed out, on [clock]: which of them the TV plays isn't known here. */
     @Volatile
     private var handedAt: Long? = null
 
@@ -95,7 +95,7 @@ class SongServer(
         thread(isDaemon = true, name = "cast server") { listen() }
     }
 
-    /** The address [file] is read at from now on. */
+    /** The address [file], a song or a [cover], is read at from now on. */
     fun song(file: CastFile): String {
         val path = "/" + Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(RANDOM_BYTES).also(random::nextBytes))
         synchronized(connections) { if (!closed) files[path] = file }
@@ -103,12 +103,15 @@ class SongServer(
         return "http://$host$path"
     }
 
-    /** The address of the cover [image], drawn anew so nothing else its file holds goes along; null when it is no picture. Blocking. */
-    fun cover(image: ByteArray): String? = draw(image)?.let { jpeg ->
-        song(CastFile("image/jpeg", jpeg.size.toLong(), { jpeg.size.toLong() }) { from -> ByteArrayInputStream(jpeg, from.toInt(), jpeg.size - from.toInt()) })
+    /** The cover [image] for [song] to hand out, drawn anew so nothing else its file holds goes along; null when it is no picture. Blocking. */
+    fun cover(image: ByteArray): CastFile? = draw(image)?.let { jpeg ->
+        CastFile("image/jpeg", jpeg.size.toLong(), { jpeg.size.toLong() }) { from -> ByteArrayInputStream(jpeg, from.toInt(), jpeg.size - from.toInt()) }
     }
 
-    /** Takes back what [song] or [cover] gave this [url] for: it is no longer there, and what is being sent of it ends. */
+    /**
+     * Takes back what [song] gave this [url] for: it is no longer there, and what is being sent of it ends. Only the last bytes
+     * of an answer already written whole, on a connection that goes on, still reach the TV.
+     */
     fun forget(url: String) {
         val path = url.removePrefix("http://$host")
         files.remove(path)
@@ -197,15 +200,19 @@ class SongServer(
     /** What the log may know of the one at [from], who isn't the TV: never the address. */
     internal fun told(from: InetAddress): String {
         val (own, near) = try {
-            (NetworkInterface.getByInetAddress(from) != null) to
-                NetworkInterface.getByInetAddress(address)?.interfaceAddresses.orEmpty().any { it.address == address && address.holds(it.networkPrefixLength.toInt(), from) }
+            (networkOf(from) != null) to
+                networkOf(address)?.interfaceAddresses?.firstOrNull { it.address == address }?.let { address.holds(it.networkPrefixLength.toInt(), from) }
         } catch (e: Exception) {
             // Whatever the phone's list of networks throws: this is for the log alone, and the thread that listens goes on.
             return "an unknown one, networks not read, ${e.javaClass.simpleName}"
         }
         return listOf(
-            if (from is Inet4Address) "IPv4" else "IPv6",
-            if (near) "same network" else "another network",
+            "IPv4",
+            when (near) {
+                true -> "same network"
+                false -> "another network"
+                null -> "unknown network"
+            },
             if (own) "the phone's own address" else "not the phone's own address",
             handedAt?.let { "${TimeUnit.NANOSECONDS.toMillis(clock() - it)} ms after the last hand-out" } ?: "nothing handed out yet",
         ).joinToString()
@@ -296,7 +303,7 @@ class SongServer(
             }
         }
 
-        /** Answers the request with this [head]; false when the connection ends with it. */
+        /** Answers the request with this [head]; false when it was the last one here, its [end] waited for. */
         private fun answer(head: String): Boolean {
             moved(STILL_MS)
             val lines = head.split("\r\n")
@@ -410,7 +417,7 @@ class SongServer(
          */
         const val STILL_MS = 600_000L
 
-        /** How often the limits are looked at, and strangers logged at most. */
+        /** How often the limits are looked at, and the strangers' number logged at most. */
         const val LOOK_MS = 500
         const val COUNT_MS = 60_000L
 
