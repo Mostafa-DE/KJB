@@ -59,6 +59,7 @@ import app.lyrify.cast.AWAKE_MS
 import app.lyrify.cast.TvCasting
 import app.lyrify.cast.TvGraph
 import app.lyrify.cast.TvLog
+import app.lyrify.cast.TvState
 import app.lyrify.cast.screenOn
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
@@ -198,8 +199,8 @@ class PlaybackService : MediaLibraryService() {
     /** Songs' new details waiting for the queue's next change ([QueueBridge]). */
     private var details: Job? = null
 
-    /** The session's notifications, kept in the foreground while a Camp is live ([CampNotifications]). */
-    private lateinit var notifications: CampNotifications
+    /** The session's notifications, kept in the foreground while a Camp is live or KJB is on a TV ([SessionNotifications]). */
+    private lateinit var notifications: SessionNotifications
 
     override fun onCreate() {
         super.onCreate()
@@ -273,6 +274,8 @@ class PlaybackService : MediaLibraryService() {
         casting?.let { tv ->
             scope.launch { combine(tv.state, tv.volume) { _, _ -> }.collect { player.changed() } }
             scope.launch { tv.state.map { !it.onPhone }.distinctUntilChanged().collectLatest { onTv -> if (onTv) screenOn(this@PlaybackService).collect(TvLog.of(this@PlaybackService)::screen) } }
+            // A paused player tells Media3 nothing as a TV is picked or left, and KJB may enter the foreground only while it shows.
+            scope.launch { tv.state.map { it is TvState.Phone }.distinctUntilChanged().drop(1).collect { main.post { triggerNotificationUpdate() } } }
         }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
@@ -290,9 +293,9 @@ class PlaybackService : MediaLibraryService() {
             val camp = HuddleGraph.camp(this)
             campIntents(camp.view.value) && camp.playNow(songs)
         }
-        notifications = CampNotifications(
+        notifications = SessionNotifications(
             DefaultMediaNotificationProvider.Builder(this).setChannelName(R.string.player_channel).build().apply { setSmallIcon(R.drawable.ic_stat_kjb) },
-            CampPart.live::value,
+            { CampPart.live.value || casting?.run { state.value !is TvState.Phone } == true },
         ) { main.post { triggerNotificationUpdate() } }
         setMediaNotificationProvider(notifications)
 
@@ -778,18 +781,18 @@ class NotificationRepost(
 }
 
 /**
- * The session's notifications, [provider]'s, while a Camp is [live] (design 16.2, 14.9): Media3 posts a cover read late by
- * itself and judges the foreground anew there, so a host paused past Media3's timeout would leave the foreground. That late
- * post is dropped and the notification [update]d once per cover instead, the cover cached by then, through
- * onUpdateNotificationAsync, which stays in the [foreground] while the Camp is live. Outside a Camp it passes through.
- * Main thread.
+ * The session's notifications, [provider]'s, while [live]: a Camp is (design 16.2, 14.9), or KJB is on a TV, whose
+ * connection goes with the service. Media3 posts a cover read late by itself and judges the foreground anew there, so music
+ * paused past Media3's timeout would leave the foreground. That late post is dropped and the notification [update]d once per
+ * cover instead, the cover cached by then, through onUpdateNotificationAsync, which stays in the [foreground] while [live].
+ * Otherwise it passes through. Main thread.
  */
 @OptIn(UnstableApi::class)
-class CampNotifications(private val provider: MediaNotification.Provider, private val live: () -> Boolean, private val update: () -> Unit) : MediaNotification.Provider by provider {
+class SessionNotifications(private val provider: MediaNotification.Provider, private val live: () -> Boolean, private val update: () -> Unit) : MediaNotification.Provider by provider {
     /** The cover last updated for: a cover still not cached never updates again and again. */
     private var updatedFor: Any? = null
 
-    /** Whether a notification update keeps the service in the foreground: as Media3 asks, or while a Camp is live. */
+    /** Whether a notification update keeps the service in the foreground: as Media3 asks, or while [live]. */
     fun foreground(required: Boolean): Boolean = required || live()
 
     override fun createNotification(session: MediaSession, mediaButtonPreferences: ImmutableList<CommandButton>, actionFactory: MediaNotification.ActionFactory, onNotificationChangedCallback: MediaNotification.Provider.Callback): MediaNotification {

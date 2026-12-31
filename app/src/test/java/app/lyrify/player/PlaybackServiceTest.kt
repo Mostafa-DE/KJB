@@ -19,7 +19,9 @@ import android.os.SystemClock
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession.ControllerInfo
+import androidx.media3.session.MediaSessionService
 import app.lyrify.cast.CastAnswer
 import app.lyrify.Lyrify
 import app.lyrify.cast.FakeTv
@@ -706,6 +708,113 @@ class PlaybackServiceTest {
         assertTrue("${player.currentPosition}", player.currentPosition in 6_000L..7_000L)
         assertFalse(player.playWhenReady)
         assertEquals(TvState.Phone(), TvGraph.tv.value?.state?.value)
+    }
+
+    /** The service with a song never played, no news of it left to post, and the TV it can go to. */
+    private fun neverPlayed(): FakeTv {
+        val tv = FakeTv(scope, SystemClock::elapsedRealtime) { 20_000 }
+        TvGraph.parts = { TvParts(tv) { _, _ -> flowOf(FakeTvSongs()) } }
+        queued(silence("Paper Lantern"))
+        pass(10_000)
+        assertFalse("in the foreground before", inForeground)
+        posts()
+        return tv
+    }
+
+    /** KJB's screens gone, their controller with them: Android keeps a service nobody is bound to only in the foreground. */
+    private fun leaveKjb() {
+        val token = checkNotNull(service.get().onGetSession(ControllerInfo.createTestOnlyControllerInfo(app.packageName, 0, 0, 0, 0, true, Bundle.EMPTY, true))).token
+        val screens = MediaController.Builder(app, token).buildAsync()
+        waitFor("the screens' controller") { screens.isDone }
+        screens.get().release()
+        pass(10_000)
+    }
+
+    private val inForeground: Boolean get() = shadowOf(service.get()).run { lastForegroundNotification != null && !isForegroundStopped }
+
+    /** How often the service was put in the foreground since the last call: Media3 starts it anew with each notification there. */
+    private fun posts(): Int = generateSequence { shadowOf(service.get()).nextStartedService }.count { it.component?.className == PlaybackService::class.java.name }
+
+    private fun picked(tv: FakeTv) = tv.events.run {
+        onConnecting("Rook's TV")
+        onConnected("Rook's TV", InetAddress.getByAddress(byteArrayOf(10, 0, 0, 7)) as Inet4Address, back = false)
+    }
+
+    @Test
+    fun `a TV picked with the music paused stays connected as KJB is left, in the foreground, and nothing is posted again and again`() {
+        val tv = neverPlayed()
+        picked(tv)
+        waitFor("the song on the TV") { tv.doing == TvDoing.PAUSED }
+        leaveKjb()
+        assertTrue("Android ends the service, and the TV with it", inForeground)
+        posts()
+        pass(60_000)
+        assertEquals("posted with nothing new", 0, posts())
+        assertTrue(inForeground && TvGraph.tv.value?.state?.value is TvState.On)
+        assertEquals("let go of", emptyList<String>(), tv.calls.filter { it.startsWith("leave") })
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
+    fun `the service is in the foreground at once as a TV is picked, and no longer when that one doesn't connect`() {
+        val tv = neverPlayed()
+        tv.events.onConnecting("Rook's TV")
+        pass(100)
+        assertTrue("not while KJB shows", inForeground)
+        assertEquals("one update as it begins", 1, posts())
+        leaveKjb()
+        assertTrue(inForeground)
+        tv.events.onEnded(asked = false)
+        pass(100)
+        assertEquals(TvLeft.NOT_CONNECTED, (TvGraph.tv.value?.state?.value as? TvState.Phone)?.left)
+        assertFalse("held with no TV", inForeground)
+    }
+
+    @Test
+    fun `a break keeps the service in the foreground till the TV is back or given up, then Media3's own rule holds`() {
+        val tv = neverPlayed()
+        picked(tv)
+        waitFor("the song on the TV") { tv.doing == TvDoing.PAUSED }
+        leaveKjb()
+        tv.events.onBroken()
+        pass(50_000)
+        assertTrue(TvGraph.tv.value?.state?.value is TvState.Lost)
+        assertTrue("gone in the break", inForeground)
+        tv.events.onConnected("Rook's TV", InetAddress.getByAddress(byteArrayOf(10, 0, 0, 7)) as Inet4Address, back = true)
+        pass(10_000)
+        assertTrue("gone with the TV back", inForeground && TvGraph.tv.value?.state?.value is TvState.On)
+        tv.events.onBroken()
+        pass(65_000)
+        assertEquals(TvLeft.LOST, (TvGraph.tv.value?.state?.value as? TvState.Phone)?.left)
+        assertFalse("held with no TV", inForeground)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
+    fun `music paused on a TV for longer than Media3 waits keeps it, and back on the phone the service is let go of`() {
+        val tv = onTv(silence("Paper Lantern"))
+        player.pause()
+        passUntil { tv.doing == TvDoing.PAUSED }
+        leaveKjb()
+        pass(MediaSessionService.DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS + 60_000)
+        assertTrue("Android ends the service, and the TV with it", inForeground)
+        assertTrue(TvGraph.tv.value?.state?.value is TvState.On)
+        checkNotNull(TvGraph.tv.value).leave()
+        pass(10_000)
+        assertFalse("held with no TV", inForeground)
+    }
+
+    @Test
+    fun `KJB swiped away with the music paused on a TV ends the service, and the TV with it`() {
+        val tv = neverPlayed()
+        picked(tv)
+        waitFor("the song on the TV") { tv.doing == TvDoing.PAUSED }
+        assertTrue(inForeground)
+        service.get().onTaskRemoved(null)
+        assertTrue("goes on by itself", shadowOf(service.get()).isStoppedBySelf)
+        service.destroy()
+        assertEquals("leave true", tv.calls.lastOrNull { it.startsWith("leave") })
+        service = started()
     }
 
     @Test

@@ -2327,7 +2327,7 @@ class CampPartTest {
         var live = true
         var updates = 0
         val posted = mutableListOf<MediaNotification>()
-        val notifications = CampNotifications(inner, { live }) { updates++ }
+        val notifications = SessionNotifications(inner, { live }) { updates++ }
         fun coverRead() {
             notifications.createNotification(session, ImmutableList.of(), actions) { posted += it }
             late.last().onNotificationChanged(MediaNotification(1, Notification()))
