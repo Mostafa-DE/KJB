@@ -315,6 +315,19 @@ class GoogleTvCallsTest {
     }
 
     @Test
+    fun `an end told only after the Wi-Fi is back starts the search itself, once the library's own call is over`() {
+        tv.told.onNear(true)
+        connected("a")
+        tv.told.onNear(false)
+        tv.told.onBroken(2016)
+        tv.told.onNear(true)
+        tv.told.onEnded(2156, CastReasonCodes.CASTING_STOPPED)
+        assertEquals("the network has nothing more to tell", false, tv.searching)
+        tv.runPosted()
+        assertEquals("searched for", true, tv.searching)
+    }
+
+    @Test
     fun `a connection the library takes up again itself after it had ended it is back, and its next end is told`() {
         connected("a")
         tv.told.onEnded(2156, CastReasonCodes.CASTING_STOPPED)

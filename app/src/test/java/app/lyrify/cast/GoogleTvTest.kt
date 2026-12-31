@@ -306,10 +306,11 @@ class GoogleTvTest {
             google.leave(stop = false)
             shadowOf(Looper.getMainLooper()).idle()
             val late = Shadow.newInstanceOf(CastSession::class.java)
-            val theirs = Shadow.newInstanceOf(CastSession::class.java)
+            val hall = Shadow.newInstanceOf(CastSession::class.java)
+            val den = Shadow.newInstanceOf(CastSession::class.java)
             google.sessions.onSessionStarting(late)
             pick("Hall")
-            google.sessions.onSessionStarting(theirs)
+            google.sessions.onSessionStarting(hall)
             told.clear()
 
             google.sessions.onSessionStarted(late, "")
@@ -320,10 +321,51 @@ class GoogleTvTest {
 
             // Hall was never connected: Den is still the TV connected last.
             pick("Den")
-            google.sessions.onSessionStarting(theirs)
+            google.sessions.onSessionStarting(den)
             assertEquals("onStarting true, false", told.single())
-            google.sessions.onSessionStarted(theirs, "")
-            assertTrue("theirs", Shadow.extract<NoSession>(theirs).heard && told.count { it.startsWith("onStarted") } == 1)
+            google.sessions.onSessionStarted(hall, "")
+            assertEquals("told of Hall", 1, told.size)
+            google.sessions.onSessionStarted(den, "")
+            assertTrue("theirs", Shadow.extract<NoSession>(den).heard && told.count { it.startsWith("onStarted") } == 1)
+        } finally {
+            google.search(false)
+            router.removeProvider(home)
+        }
+    }
+
+    @Test
+    @Config(shadows = [NoSession::class], instrumentedPackages = ["com.google.android.gms.cast.framework"])
+    fun `a connection given up that comes about with no pick after it is no pick, and is let go of`() {
+        val router = MediaRouter.getInstance(app)
+        val home = Home(app)
+        val told = mutableListOf<String>()
+        val left = mutableListOf<Boolean>()
+        val google = GoogleCast(app) {}
+        val port = GoogleTv(object : CastSide by google {
+            override fun leave(stop: Boolean) {
+                left += stop
+                google.leave(stop)
+            }
+        }, { 0 }) {}
+        try {
+            router.addProvider(home)
+            home.has("Den")
+            port.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TvEvents::class.java)) { _, call, _ -> told += call.name } as TvEvents)
+            router.routes.single { it.name == "Den" }.select()
+            google.session()
+            assertTrue("$told", "onConnecting" in told && "onConnected" in told)
+            router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+            google.search(true)
+            google.leave(stop = false)
+            shadowOf(Looper.getMainLooper()).idle()
+            told.clear()
+
+            val late = Shadow.newInstanceOf(CastSession::class.java)
+            google.sessions.onSessionStarting(late)
+            assertEquals("let go of before it has come about", emptyList<Boolean>(), left)
+            google.sessions.onSessionStarted(late, "")
+            assertEquals("told", emptyList<String>(), told)
+            assertEquals("let go of", listOf(false), left)
         } finally {
             google.search(false)
             router.removeProvider(home)

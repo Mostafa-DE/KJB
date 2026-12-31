@@ -560,11 +560,15 @@ class TvBreakTest {
         rig.assertPaused(place)
 
         val called = Rig(this)
+        called.run(10_000)
+        val there = called.there
         called.ended(status = 2154)
         called.run(500)
         called.tv.told.onStarting("Den", same = true)
         called.ended(status = CastStatusCodes.CANCELED, reason = CastReasonCodes.CAST_CANCELLED)
-        assertEquals("called off by the person", TvState.Phone(near = true, left = null), called.state)
+        assertEquals("called off by the person", TvState.Phone(near = true, left = null) to false, called.state to called.tv.searching)
+        called.assertPaused(there)
+        assertFalse("searched for later", called.tv.searching)
     }
 
     @Test
@@ -574,7 +578,6 @@ class TvBreakTest {
         rig.wifiOn()
         rig.tv.found()
         rig.casting.leave()
-        rig.run(1)
         rig.tv.status = null
         rig.tv.told.onStarting("Den", same = true)
         assertEquals(TvState.Connecting("Den"), rig.state)
@@ -621,7 +624,6 @@ class TvBreakTest {
         rig.tv.found(starts = false)
         rig.casting.leave()
         rig.tv.told.onStarting("Den", same = true, own = true)
-        rig.run(1)
         rig.tv.told.onStarting("Den", same = true)
         assertEquals(TvState.Connecting("Den"), rig.state)
         rig.cut = false

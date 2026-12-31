@@ -847,7 +847,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
     private var cast: CastContext? = null
     private var session: CastSession? = null
 
-    /** The one picked last: the end of one before it is no news. */
+    /** The one begun last: neither the start nor the end of one before it is news. */
     private var latest: CastSession? = null
     private var dialog: Dialog? = null
 
