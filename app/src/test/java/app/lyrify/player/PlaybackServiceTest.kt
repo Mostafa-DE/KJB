@@ -2,6 +2,7 @@ package app.lyrify.player
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
@@ -10,6 +11,12 @@ import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
+import app.lyrify.cast.FakeTv
+import app.lyrify.cast.FakeTvSongs
+import app.lyrify.cast.TvDoing
+import app.lyrify.cast.TvGraph
+import app.lyrify.cast.TvParts
+import app.lyrify.cast.TvState
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
@@ -21,6 +28,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayEvents
+import app.lyrify.tags.TagsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +37,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +58,8 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAudioTrack
 import java.io.File
 import java.io.RandomAccessFile
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
@@ -76,7 +89,7 @@ class PlaybackServiceTest {
         core = PlayerGraph.core(app)
         waitFor("the queues") { core.ready.value }
         core.change { QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
-        service = Robolectric.buildService(PlaybackService::class.java, Intent("android.media.browse.MediaBrowserService")).create().bind()
+        service = started()
         waitFor("the queue on the session") { player.mediaItemCount == songs.size && player.playbackState == Player.STATE_READY }
         val tracker = PlaybackService::class.java.getDeclaredField("tracker").apply { isAccessible = true }.get(service.get())
         PlayTracker::class.java.getDeclaredField("events").apply { isAccessible = true }.let { events ->
@@ -84,6 +97,9 @@ class PlaybackServiceTest {
             events.set(tracker, PlayEvents { told += it; counter.onEvent(it) })
         }
     }
+
+    private fun started(): ServiceController<PlaybackService> =
+        Robolectric.buildService(PlaybackService::class.java, Intent("android.media.browse.MediaBrowserService")).create().bind()
 
     /** The player's own graph is made again at its next use. */
     private fun forget() = listOf("connection", "core", "extras").forEach { PlayerGraph::class.java.getDeclaredField(it).apply { isAccessible = true }.set(PlayerGraph, null) }
@@ -93,6 +109,7 @@ class PlaybackServiceTest {
         if (::service.isInitialized) service.destroy()
         scope.cancel()
         LibraryGraph.putRepository(null)
+        TvGraph.parts = { null }
         forget()
     }
 
@@ -135,6 +152,97 @@ class PlaybackServiceTest {
         passUntil { finished().size == 2 && !player.playWhenReady }
         assertEquals(songs.map { it.path }, finished().map { it.second })
         assertEquals("started since the first", listOf(songs[1].path, songs[0].path), told.filterIsInstance<PlayEvent.Started>().map { it.song.path })
+    }
+
+    /** A TV picked while the first song plays, the queue being [songs]. */
+    private fun onTv(vararg songs: Song): FakeTv {
+        val tv = FakeTv(scope, SystemClock::elapsedRealtime, lengthOf = { 20_000 })
+        TvGraph.parts = { TvParts(tv) { _, _ -> flowOf(FakeTvSongs()) } }
+        queued(*songs)
+        player.play()
+        passUntil { player.currentPosition > 2_000 }
+        told.clear()
+        assertNotNull("the service takes no TV", TvGraph.tv.value)
+        tv.events.onConnecting("Rook's TV")
+        tv.events.onConnected("Rook's TV", InetAddress.getByAddress(byteArrayOf(10, 0, 0, 7)) as Inet4Address, back = false)
+        passUntil { tv.aloud && player.isPlaying }
+        return tv
+    }
+
+    @Test
+    fun `the session's player goes to a TV and back as one play, and its buttons work there`() {
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"))
+        val tv = onTv(*songs)
+        assertTrue(TvGraph.tv.value?.state?.value is TvState.On)
+        assertTrue("${player.currentPosition}", player.currentPosition in 2_000L..5_000L)
+        assertEquals(2, player.mediaItemCount)
+        assertEquals("one play goes on", 0, told.count { it is PlayEvent.Started || it is PlayEvent.Ended || it is PlayEvent.Seeked })
+        assertEquals("the phone holds nothing", emptyList<Long>(), service.get().playbackEngine.loaded)
+        assertNotNull("nor the audio focus", shadowOf(app.getSystemService(AudioManager::class.java)).lastAbandonedAudioFocusRequest)
+
+        player.seekToNext()
+        passUntil { tv.aloud && tv.uid == core.book.value.current?.items?.get(1)?.uid }
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(1, core.book.value.current?.index)
+        assertEquals(listOf(songs[0].path to PlayEnd.NEXT), told.filterIsInstance<PlayEvent.Ended>().map { it.song.path to it.how })
+        player.pause()
+        passUntil { tv.doing == TvDoing.PAUSED }
+        player.seekTo(7_000)
+        player.play()
+        passUntil { tv.aloud && tv.positionMs > 8_000 }
+
+        checkNotNull(TvGraph.tv.value).leave()
+        val place = player.currentPosition
+        assertTrue("$place", place in 7_900L..9_000L)
+        pass(3_000)
+        assertFalse("aloud by itself", player.playWhenReady || service.get().playbackEngine.isPlaying)
+        assertEquals(1 to place, player.currentMediaItemIndex to player.currentPosition)
+        player.play()
+        passUntil { service.get().playbackEngine.isPlaying && player.currentPosition > place }
+        assertEquals("the second song is one play", 1, told.count { it is PlayEvent.Started })
+    }
+
+    @Test
+    fun `the service ending on a TV ends the TV's music and keeps the place`() {
+        val tv = onTv(silence("Paper Lantern"))
+        passUntil { player.currentPosition > 6_000 }
+        service.destroy()
+        assertEquals("leave true", tv.calls.last { it.startsWith("leave") })
+        assertNull(TvGraph.tv.value)
+        assertTrue("${core.book.value.current?.positionMs}", core.book.value.current!!.positionMs in 6_000L..7_000L)
+        // Started again, it stands paused on the phone.
+        service = started()
+        waitFor("the queue again") { player.mediaItemCount == 1 && player.playbackState == Player.STATE_READY }
+        assertTrue("${player.currentPosition}", player.currentPosition in 6_000L..7_000L)
+        assertFalse(player.playWhenReady)
+        assertEquals(TvState.Phone(), TvGraph.tv.value?.state?.value)
+    }
+
+    @Test
+    fun `on a TV each part of the service follows the music, and what is the phone's own stays with the phone`() {
+        val lantern = silence("Paper Lantern")
+        val tv = onTv(lantern)
+        val phone = service.get().playbackEngine
+        assertTrue("a song's writer knows it is open", lantern.path in checkNotNull(TagsGraph.player).holding())
+        // The sleep timer fades the phone's player, never the TV, and pauses the TV.
+        val sleep = PlayerGraph.extras(app).sleep
+        sleep.value = SleepTimer.ByTime(SystemClock.elapsedRealtime() + 2_000, minutes = 1)
+        passUntil { phone.volume < 0.5f }
+        assertTrue(tv.aloud)
+        passUntil { sleep.value == null }
+        passUntil { tv.doing == TvDoing.PAUSED }
+        assertFalse(player.playWhenReady)
+        assertEquals(1f, phone.volume)
+        assertEquals(emptyList<String>(), tv.calls.filter { it.startsWith("volume") })
+        // The parts told apart by what they take, as only one of the two engines has songs at a time.
+        val parts = mapOf(
+            "player/Sleep.kt" to true, "player/PlaybackExtras.kt" to true, "player/PlayerYield.kt" to true, "books/BookPlayback.kt" to true,
+            "player/CampPart.kt" to false, "audio/OutputRoutes.kt" to false,
+        )
+        for ((file, music) in parts) {
+            val source = File("src/main/java/app/lyrify/$file").readText()
+            assertEquals(file, music to !music, source.contains("service.musicEngine") to source.contains("service.playbackEngine"))
+        }
     }
 
     @Test

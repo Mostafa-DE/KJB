@@ -55,6 +55,8 @@ import app.lyrify.books.openedIntoBook
 import app.lyrify.books.playIsBook
 import app.lyrify.books.playingBook
 import app.lyrify.books.skipsFor
+import app.lyrify.cast.TvCasting
+import app.lyrify.cast.TvGraph
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
@@ -157,7 +159,10 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var phone: CrossfadeEngine
     private lateinit var engine: PlaybackEngine
 
-    /** The phone's own player, for the parts that need what only it has (a live Camp's gain and fades, the phone's output). */
+    /** The music on a TV and back; null on a phone that can't cast, whose engine is the phone's own player alone. */
+    private var casting: TvCasting? = null
+
+    /** The phone's own player, for the parts that need what only it has (a live Camp's gain and fades, the phone's output); whatever follows the music takes [musicEngine]. */
     internal val playbackEngine: CrossfadeEngine get() = phone
 
     /** The engine the music goes through, for the parts that follow it (speed, the sleep timer, books). */
@@ -213,7 +218,11 @@ class PlaybackService : MediaLibraryService() {
             clock = SystemClock::elapsedRealtime,
             later = { task -> main.post(task) },
         )
-        engine = phone
+        casting = TvGraph.parts(this)?.let { parts ->
+            TvCasting(parts, phone, ::mediaItem, { !music(it.song) || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, scope, SystemClock::elapsedRealtime) { Log.d(LOG_TAG, it) }
+        }
+        engine = casting?.engine ?: phone
+        TvGraph.put(casting)
         // The phone's sound effects panel needs the player's own session from the start (A1).
         PlayerGraph.audioSessionId = phone.audioSessionId
         // The song playing gone with none after it (Remove from queue, the trash): the player stops where the queue waits,
@@ -350,14 +359,15 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         // Written before the process may go; what is not in the queues' file yet, also what a full disk refused, is written too, off the main thread.
-        engine.loaded.getOrNull(engine.index)?.let { uid -> core.savePlaceNow(uid, engine.positionMs) }
+        keepPlace()
         core.flush()
         core.follow(null)
-        heardSoFar()
         tracker.end(PlayEnd.STOPPED)
         parts.forEach { it.stop() }
         session?.release()
         session = null
+        TvGraph.put(null)
+        casting?.stop()
         // Its threads would outlive the service; the notification is going anyway.
         thumbnails.shutdown()
         engine.release()
@@ -398,6 +408,12 @@ class PlaybackService : MediaLibraryService() {
     /** The bridge applied now, before a controller's items are matched against the engine's. */
     private fun sync() {
         if (core.ready.value) library.value?.let { bridge.sync(core.book.value, ::playable) }
+    }
+
+    /** Where the player is now, for the play counter and in the book at once: before the player goes, or the music to another one. */
+    private fun keepPlace() {
+        heardSoFar()
+        engine.loaded.getOrNull(engine.index)?.let { uid -> core.savePlaceNow(uid, engine.positionMs) }
     }
 
     /** Where the queue playing is (its song and position), into `playback.json`. */
