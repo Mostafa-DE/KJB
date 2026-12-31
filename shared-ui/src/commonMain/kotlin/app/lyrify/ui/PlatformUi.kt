@@ -95,6 +95,7 @@ internal enum class Glyph {
     EDIT_NOTE,
     OPEN_IN_FULL,
     CLEAR_ALL, PUSH_PIN,
+    TV,
 }
 
 /**

@@ -306,9 +306,11 @@ fun rememberPlayerExtras(): PlayerExtrasUi {
     return remember(graph, toasts, scope, songSheets) { PlayerExtrasUi(graph.extras, songSheets, graph, toasts, scope) }
 }
 
-/** The sheet or dialog [extras] has open over the player, P2's or the library's. */
+/** The sheet or dialog [extras] has open over the player, P2's or the library's; Speed goes once the music is on a TV. */
 @Composable
 fun PlayerExtrasHost(extras: PlayerExtrasUi, ui: PlayerUi) {
+    val onTv = rememberTvState().onTv()
+    LaunchedEffect(onTv) { if (onTv && extras.open == ExtrasSheet.SPEED) extras.close() }
     when (extras.open) {
         ExtrasSheet.SLEEP -> SleepSheet(extras, ui)
         ExtrasSheet.SLEEP_MINUTES -> CustomSleepSheet(extras, ui, songs = false)

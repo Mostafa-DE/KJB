@@ -20,7 +20,7 @@ class LicencesIosTest {
 
     @Test
     fun licencesListsKjbAndTheNoticesAndARowOpensItsPage() = runComposeUiTest {
-        setContent { CompositionLocalProvider(LocalNavigator provides nav) { LyrifyTheme { LicencesPage(IOS_LICENCE_ROWS) } } }
+        setContent { CompositionLocalProvider(LocalNavigator provides nav, LocalUiGraph provides IosUiGraph) { LyrifyTheme { LicencesPage(IOS_LICENCE_ROWS) } } }
         onNodeWithText("KJB").assertExists()
         onNodeWithText("Notices").performClick()
         waitForIdle()
@@ -30,14 +30,14 @@ class LicencesIosTest {
     /** One text missing from the bundle would leave the whole page unreadable; the page ends with the last of them. */
     @Test
     fun theNoticesAndEveryTextTheyNameAreRead() = runComposeUiTest {
-        setContent { CompositionLocalProvider(LocalNavigator provides nav) { LyrifyTheme { IosLicencePage(Page.Licence("Notices")) } } }
+        setContent { CompositionLocalProvider(LocalNavigator provides nav, LocalUiGraph provides IosUiGraph) { LyrifyTheme { IosLicencePage(Page.Licence("Notices")) } } }
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Credits").fetchSemanticsNodes().size == 1 }
         onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Creative Commons may be contacted at creativecommons.org."))
     }
 
     @Test
     fun aNameThisVersionDoesNotListCanNotBeOpened() = runComposeUiTest {
-        setContent { CompositionLocalProvider(LocalNavigator provides nav) { LyrifyTheme { IosLicencePage(Page.Licence("Glance")) } } }
+        setContent { CompositionLocalProvider(LocalNavigator provides nav, LocalUiGraph provides IosUiGraph) { LyrifyTheme { IosLicencePage(Page.Licence("Glance")) } } }
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("This licence can't be opened.").fetchSemanticsNodes().size == 1 }
     }
 }

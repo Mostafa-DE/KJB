@@ -58,6 +58,8 @@ import app.lyrify.books.skipsFor
 import app.lyrify.cast.AWAKE_MS
 import app.lyrify.cast.TvCasting
 import app.lyrify.cast.TvGraph
+import app.lyrify.cast.TvLog
+import app.lyrify.cast.screenOn
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
@@ -97,6 +99,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -220,7 +223,7 @@ class PlaybackService : MediaLibraryService() {
             later = { task -> main.post(task) },
         )
         casting = TvGraph.parts(this)?.let { parts ->
-            TvCasting(parts, phone, ::mediaItem, { !music(it.song) || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, stayAwake(this, "KJB:tv", AWAKE_MS), scope, SystemClock::elapsedRealtime) { Log.d(LOG_TAG, it) }
+            TvCasting(parts, phone, ::mediaItem, { !music(it.song) || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, stayAwake(this, "KJB:tv", AWAKE_MS), scope, SystemClock::elapsedRealtime, TvLog.of(this))
         }
         engine = casting?.engine ?: phone
         TvGraph.put(casting)
@@ -263,7 +266,10 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }, liveCamp = { CampPart.liveCamp.value }, tv = { casting?.takeUnless { it.state.value.onPhone } }) { CampPart.waiting.value }
-        casting?.let { tv -> scope.launch { combine(tv.state, tv.volume) { _, _ -> }.collect { player.changed() } } }
+        casting?.let { tv ->
+            scope.launch { combine(tv.state, tv.volume) { _, _ -> }.collect { player.changed() } }
+            scope.launch { tv.state.map { !it.onPhone }.distinctUntilChanged().collectLatest { onTv -> if (onTv) screenOn(this@PlaybackService).collect(TvLog.of(this@PlaybackService)::screen) } }
+        }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
         thumbnails = ThumbnailLoader(this)

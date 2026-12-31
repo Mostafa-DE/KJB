@@ -42,9 +42,9 @@ class TvEngineTest {
         val server = FakeTvSongs()
         val heard = mutableListOf<String>()
         val gone = mutableListOf<TvLeft>()
-        val log = mutableListOf<String>()
+        val log = tvLog { test.currentTime }
         val queue = (1L..songs).map { Projected(it, song("Songs/Paper Lantern $it.mp3")) }
-        val engine = TvEngine(tv, ::itemOf, { it.uid in phoneOnly }, scope, { test.currentTime }, log::add, gone::add)
+        val engine = TvEngine(tv, ::itemOf, { it.uid in phoneOnly }, scope, { test.currentTime }, log, gone::add)
 
         init {
             engine.addListener(object : EngineListener {
@@ -73,7 +73,7 @@ class TvEngineTest {
                 override fun onEnded(asked: Boolean) = Unit
                 override fun onReport(report: TvReport) = engine.report(report)
                 override fun onFailed(uid: Long?, call: Long?, code: String?) = engine.failed(uid, call, code)
-                override fun onRefused(call: Long, unchanged: Boolean, code: String?) = engine.refused(call, unchanged, code)
+                override fun onRefused(call: Long, unchanged: Boolean, code: String?) = engine.refused(call, code)
                 override fun onVolume(volume: Float?) = Unit
             })
             engine.serve(server)
@@ -884,7 +884,8 @@ class TvEngineTest {
         rig.play()
         rig.engine.seek(1, 0)
         rig.run(2_000)
-        assertTrue(rig.log.toString(), rig.log.any { it.startsWith("cast: load") } && rig.log.any { it.startsWith("cast: stuck") })
-        assertTrue(rig.log.toString(), rig.log.none { line -> listOf("Paper", "Songs/", ".mp3", "http").any { it in line } })
+        val log = rig.log.text()
+        for (step in listOf("load 1: audio/mpeg", "load 1 answered", "PLAYING at", "song failed")) assertTrue("$step: $log", step in log)
+        for (word in listOf("Paper", "Songs/", ".mp3", "http")) assertFalse("$word: $log", word in log)
     }
 }

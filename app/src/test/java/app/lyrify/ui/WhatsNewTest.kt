@@ -109,12 +109,30 @@ class WhatsNewTest {
     }
 
     @Test
+    fun `KJB 4_7_1's release is versionCode 29 with its one card, how the music gets to a TV`() {
+        val new = RELEASES.first()
+        assertEquals(listOf(29, "4.7.1"), listOf(new.versionCode, new.name))
+        val card = new.cards.single()
+        assertEquals("Take the stage on your TV", sharedWords(card.title))
+        assertEquals(
+            "Tap the cast sign at the top, pick your TV and turn it up \uD83E\uDD18 Your phone is the remote. Podcasts, audiobooks and Camps play on phones only.",
+            sharedWords(card.text),
+        )
+        assertEquals(TryIt.PLAYER, card.tryIt)
+        // The build that ships it.
+        assertEquals(29, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME.startsWith("4.7.1"))
+        assertEquals(listOf(new), whatsNewDue(27, current = 29))
+        assertEquals(emptyList<Release>(), whatsNewDue(29, current = 29))
+    }
+
+    @Test
     fun `KJB 4_7's release is versionCode 27 with its six cards, the next after this build's while that is 26`() {
-        assertEquals(listOf(27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
+        assertEquals(listOf(29, 27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
         // Settings and the shell open with the build's own release: this build's, and named 26 or 27 the same.
         for (version in listOf(BuildConfig.VERSION_CODE, 26, 27)) assertEquals(version, whatsNewDue(0, version).first().versionCode)
-        assertEquals(listOf("4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
-        val next = RELEASES.first()
+        assertEquals(listOf("4.7.1", "4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
+        val next = RELEASES.single { it.versionCode == 27 }
         assertEquals(
             listOf("Every friend, any phone", "A friend sends a song?", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up"),
             next.cards.map { sharedWords(it.title) },
@@ -209,7 +227,7 @@ class WhatsNewTest {
 
     @Test
     fun `a phone on 4_6 sees 4_7's cards once, one on 4_5 4_6's after them, a new 4_7 install none`() {
-        val (new, last) = RELEASES
+        val (new, last) = RELEASES.drop(1)
         assertEquals(listOf(new), whatsNewDue(26, current = 27))
         assertEquals(listOf(new, last), whatsNewDue(25, current = 27))
         assertEquals(27, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 27))
@@ -220,9 +238,9 @@ class WhatsNewTest {
     fun `a build still named 26 has none of 4_7's cards whatever it saw, and one named 27 has every release's`() {
         for (seen in 0..27) assertTrue("$seen", whatsNewDue(seen, current = 26).none { it.versionCode == 27 })
         // Its own are there all the same, for who hasn't seen them.
-        assertEquals(listOf(RELEASES[1]), whatsNewDue(25, current = 26))
-        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 26))
-        assertEquals(RELEASES, whatsNewDue(0, current = 27))
+        assertEquals(listOf(RELEASES[2]), whatsNewDue(25, current = 26))
+        assertEquals(RELEASES.drop(2), whatsNewDue(0, current = 26))
+        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 27))
     }
 
     @Test
@@ -379,18 +397,18 @@ class WhatsNewTest {
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the largest text each of 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
+    fun `on a small phone with the largest text each of 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
 
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the text as it comes each of 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
+    fun `on a small phone with the text as it comes each of 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
 
     /** Each card turned to and scrolled to its end, between a status bar of 24 dp and a navigation bar of 48 dp. */
     private fun readsToTheEnd(fontScale: Float) {
-        val cards = RELEASES.first().cards
+        val cards = RELEASES.take(2).flatMap { it.cards }
         bars(compose.activity.window)
-        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { WhatsNewSheet(RELEASES.take(1)) {} } }
+        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { WhatsNewSheet(RELEASES.take(2)) {} } }
         compose.waitForIdle()
         bars(checkNotNull(ShadowDialog.getLatestDialog().window))
         compose.waitForIdle()
@@ -450,7 +468,7 @@ class WhatsNewTest {
 
     @Test
     fun `Try it on each of 4_7's cards opens what the card is about, and the two without a place have none`() {
-        val cards = RELEASES.first().cards
+        val cards = RELEASES.single { it.versionCode == 27 }.cards
         var card by mutableStateOf(cards.first())
         lateinit var nav: Navigator
         compose.setContent {

@@ -62,6 +62,14 @@ class PromiseCopyTest {
     }
 
     @Test
+    fun `the privacy line says what a TV gets and what Google's Cast library tells Google`() {
+        val privacy = string("setup_privacy_tv", setup)
+        for (part in listOf("each song's file as it is, with its tags", "cover", "unencrypted, over the Wi-Fi you are on", "Others on that Wi-Fi may control what plays", "The TV itself may send Google usage data", "some, like its model, is always sent", "Google Home app", "Once you tap the cast sign", "Google's Cast library", "its search for TVs", "its connection to one", "your phone", "nobody can switch that off")) {
+            assertTrue("$part: $privacy", part in privacy)
+        }
+    }
+
+    @Test
     fun `the manifest comments match the promise`() {
         assertFalse("never changes music" in manifest)
         assertTrue("only when the user confirms" in manifest)

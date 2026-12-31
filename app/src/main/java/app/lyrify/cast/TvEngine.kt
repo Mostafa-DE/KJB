@@ -67,7 +67,7 @@ class TvEngine(
     private val phoneOnly: (Projected) -> Boolean,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
-    private val log: (String) -> Unit,
+    private val log: TvLog,
     private val gone: (TvLeft) -> Unit,
 ) : PlaybackEngine {
     private enum class Phase { IDLE, LOADING, PLAYING, PAUSED, ENDED, STUCK, LOST }
@@ -331,9 +331,9 @@ class TvEngine(
         fetched = true
     }
 
-    /** The call numbered [call] did nothing, or nobody knows ([unchanged] false): the TV's next word says how it stands. */
-    fun refused(call: Long, unchanged: Boolean, code: String?) = turn {
-        log("cast: the TV refused call $call, ${if (unchanged) "unchanged" else "or its answer was lost"}, $code")
+    /** The call numbered [call] did nothing, or nobody knows: the TV's next word says how it stands. */
+    fun refused(call: Long, code: String?) = turn {
+        log.refused(call, code)
         if (lost) return@turn
         if (call == loadCall) loadRefused = true
         // Songs to come that may not be there: handed over again at the next change, and never twice.
@@ -344,7 +344,7 @@ class TvEngine(
     /** The TV couldn't play the song [uid] that [call] handed it; one of a load that is gone by now is no news. */
     fun failed(uid: Long?, call: Long?, code: String?) = turn {
         val at = given.indexOfFirst { it.call == call && it.item.uid == uid }
-        log("cast: the TV failed a song of call $call, $code")
+        log.failed(code)
         when {
             // Which one it doesn't say: how it stands does.
             call == null -> if (!lost) port.ask()
@@ -362,6 +362,7 @@ class TvEngine(
     }
 
     fun report(report: TvReport) {
+        log.report(report)
         if (lost) return
         if (report.answered >= handed) theirs = report.theirs
         if (theirs && handed > 0) {
@@ -519,7 +520,7 @@ class TvEngine(
             theirs = false
             loadRefused = false
             given = listOf(Given(item, song, loadCall))
-            log("cast: load $loadCall, ${song.type}, ${sizeClass(item)}, at ${baseMs / 1000} s, ${if (playWhenReady) "playing" else "paused"}")
+            log.load(loadCall, song.type, item.song.sizeBytes, baseMs, playWhenReady)
             fill()
         }
     }
@@ -588,7 +589,6 @@ class TvEngine(
     }
 
     private fun stick(why: TvTrouble) {
-        log("cast: stuck, $why, at ${positionMs / 1000} s")
         val at = positionMs
         quiet()
         playWhenReady = false
@@ -668,11 +668,5 @@ class TvEngine(
         } finally {
             telling = false
         }
-    }
-
-    private fun sizeClass(item: Projected): String = when (item.song.sizeBytes shr 20) {
-        in 0 until 10 -> "under 10 MB"
-        in 10 until 100 -> "under 100 MB"
-        else -> "100 MB or more"
     }
 }

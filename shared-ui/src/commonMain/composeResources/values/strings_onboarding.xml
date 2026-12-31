@@ -165,4 +165,6 @@
     <string name="whats_new_chapters_text">Chapter titles that came out as boxes now read as words, and chapters missing from the end of some long audiobooks show up. A long one without any says so.</string>
     <string name="whats_new_small_things_title">Small things, tuned up</string>
     <string name="whats_new_small_things_text">Your favourites show a heart in your library and in Search. Insights sits at the top of your main pages. Lyrics over the lock screen close once you unlock your phone.</string>
+    <string name="whats_new_tv_title">Take the stage on your TV</string>
+    <string name="whats_new_tv_text">Tap the cast sign at the top, pick your TV and turn it up 🤘 Your phone is the remote. Podcasts, audiobooks and Camps play on phones only.</string>
 </resources>

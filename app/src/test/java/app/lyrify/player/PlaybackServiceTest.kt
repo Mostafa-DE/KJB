@@ -18,6 +18,8 @@ import app.lyrify.cast.FakeTvSongs
 import app.lyrify.audio.OutputKind
 import app.lyrify.cast.TvDoing
 import app.lyrify.cast.TvGraph
+import app.lyrify.cast.TvLeft
+import app.lyrify.cast.TvLog
 import app.lyrify.cast.TvParts
 import app.lyrify.cast.TvReport
 import app.lyrify.cast.TvState
@@ -170,10 +172,14 @@ class PlaybackServiceTest {
         passUntil { player.currentPosition > 2_000 }
         told.clear()
         assertNotNull("the service takes no TV", TvGraph.tv.value)
+        connect(tv)
+        return tv
+    }
+
+    private fun connect(tv: FakeTv) {
         tv.events.onConnecting("Rook's TV")
         tv.events.onConnected("Rook's TV", InetAddress.getByAddress(byteArrayOf(10, 0, 0, 7)) as Inet4Address, back = false)
         passUntil { tv.aloud && player.isPlaying }
-        return tv
     }
 
     @Test
@@ -209,6 +215,64 @@ class PlaybackServiceTest {
         player.play()
         passUntil { service.get().playbackEngine.isPlaying && player.currentPosition > place }
         assertEquals("the second song is one play", 1, told.count { it is PlayEvent.Started })
+    }
+
+    @Test
+    fun `why the TV was left is told till the phone plays again or another one is picked`() {
+        val tv = onTv(silence("Paper Lantern"))
+        fun left() = (TvGraph.tv.value?.state?.value as? TvState.Phone)?.left
+        // As the app, the notification, a headset, the widget and a car ask, and straight at the phone's player as a Camp does.
+        for ((who, play) in listOf<Pair<String, () -> Unit>>("the session" to { player.play() }, "the player" to { service.get().playbackEngine.setPlayWhenReady(true) })) {
+            tv.events.onEnded(asked = false)
+            tv.fresh()
+            pass(2_000)
+            assertEquals(who, TvLeft.LOST, left())
+            play()
+            waitFor("the phone to play by $who") { service.get().playbackEngine.isPlaying }
+            assertNull("the phone plays again by $who", left())
+            connect(tv)
+        }
+        tv.events.onEnded(asked = false)
+        tv.events.onConnecting("Kit's TV")
+        assertNull(left())
+        // One that never got the music: the phone played on, so its playing is no news.
+        player.play()
+        waitFor("the phone") { service.get().playbackEngine.isPlaying }
+        tv.events.onEnded(asked = false)
+        pass(2_000)
+        assertEquals(TvLeft.NOT_CONNECTED, left())
+    }
+
+    @Test
+    fun `what happens on a TV is kept in its log, the phone's screen too, and no song's name`() {
+        // One made for this test's own files.
+        TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
+        val tv = onTv(silence("Paper Lantern"))
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        pass(3_000)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        pass(100)
+        tv.events.onFailed(null, null, "2100")
+        tv.events.onRefused(1, unchanged = false, "7")
+        // How it stands, asked after a failure it named no song for.
+        pass(200)
+        tv.events.onBroken()
+        checkNotNull(TvGraph.tv.value).leave()
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        pass(100)
+        val log = TvLog.of(app)
+        passUntil { log.text().endsWith(" on the phone") }
+        assertTrue(log.text(), log.text().endsWith(" on the phone"))
+        val lines = log.text().lines().map { it.drop("01-01 00:00:00 ".length) }
+        val steps = listOf("KJB ", "connecting", "on the TV", "load ", "load ", "PLAYING", "screen off", "screen on", "song failed, code 2100", "call 1 refused, code 7", "last word from the TV", "connection broken", "on the phone")
+        var at = 0
+        for (step in steps) {
+            val found = lines.drop(at).indexOfFirst { it.startsWith(step) }
+            assertTrue("no \"$step\" from line $at on: $lines", found >= 0)
+            at += found + 1
+        }
+        assertEquals("nothing of the screen once it is over", 2, lines.count { it.startsWith("screen") })
+        assertTrue("$lines", lines.none { line -> listOf("Paper", "Rook", ".wav", "http").any { it in line } })
     }
 
     @Test

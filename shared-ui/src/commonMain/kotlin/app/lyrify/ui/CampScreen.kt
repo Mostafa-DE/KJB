@@ -910,6 +910,7 @@ fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces
                         faces.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
                     }
                 }
+                TvSign()
                 ChromeIconButton(glyph(Glyph.SETTINGS), stringResource(Res.string.camp_settings), onSettings)
             }
             Box(

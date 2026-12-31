@@ -32,6 +32,8 @@ import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.books.ChapterReader
 import app.lyrify.books.IosBooks
+import app.lyrify.cast.Tv
+import app.lyrify.cast.TvState
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -305,6 +307,13 @@ internal object IosUiGraph : UiGraph {
 
     /** No screen asks it: [outputButton] opens the picker. */
     override fun playOn(): Boolean = false
+
+    override val tv: StateFlow<Tv?> = MutableStateFlow(null)
+
+    @Composable
+    override fun TvIcon(state: TvState, tint: Color) = Unit
+
+    override fun pickTv(onFailed: () -> Unit) = Unit
 
     /** [routeButton] on the tile's colour, as Compose cuts a hole for a UIView and draws the tile's words over it. */
     override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile ->

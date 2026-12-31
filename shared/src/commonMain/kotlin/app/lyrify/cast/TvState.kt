@@ -13,7 +13,8 @@ sealed interface TvState {
 
     /**
      * On the phone. [near] when a TV can be picked: Wi-Fi is on, and nothing is searched for before the person taps. [left]
-     * when a TV was left, or never got the music, without the person asking.
+     * when a TV was left, or never got the music, without the person asking: till the phone starts to play again, but for a
+     * Camp's own music, or a TV is picked.
      */
     data class Phone(val near: Boolean = false, val left: TvLeft? = null) : TvState
 

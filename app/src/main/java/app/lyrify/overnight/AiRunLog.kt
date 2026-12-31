@@ -41,6 +41,12 @@ class AiRunLog(
     @Synchronized
     fun tail(lines: Int): List<String> = (read(older) + read(file)).takeLast(lines)
 
+    @Synchronized
+    fun clear() {
+        file.delete()
+        older.delete()
+    }
+
     private fun read(file: File): List<String> = try {
         if (file.isFile) file.readLines() else emptyList()
     } catch (_: IOException) {
