@@ -119,10 +119,11 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
             listOf(
                 """(?:GET|HEAD) (?:audio|video|application|image) \d{3}(?:, last)?""",
                 """404""",
-                """hung up on IPv[46], (?:same|another) network, (?:not )?the phone's own address, (?:\d+ ms after the last hand-out|nothing handed out yet)""",
+                """hung up on IPv4, (?:same|another|unknown) network, (?:not )?the phone's own address, (?:\d+ ms after the last hand-out|nothing handed out yet)""",
                 """strangers hung up on: \d+, connections beyond \d+ threads: \d+""",
                 """the connection that stood still longest made room""",
-                """(?:hung up on an unknown one, networks not read|no connection taken|connection ended|not opened|a song not read), [A-Za-z]{1,40}(?:Exception|Error)""",
+                """the phone (?:refused the network callback, asked again each minute|took the network callback)""",
+                """(?:hung up on an unknown one, networks not read|no connection taken|connection ended|not opened|a song not read|no server), [A-Za-z]{1,40}(?:Exception|Error)""",
             ).joinToString("|"),
         )
         private val CODE = Regex("""-?\d{1,6}|[A-Z]+(?:_[A-Z]+)+""")

@@ -140,6 +140,22 @@ class TvLogTest {
     }
 
     @Test
+    fun `each line the server writes is told in its own words`() {
+        val lines = listOf(
+            "GET application 206, last", "HEAD image 200", "404", "hung up on IPv4, another network, the phone's own address, nothing handed out yet",
+            "hung up on IPv4, unknown network, not the phone's own address, nothing handed out yet",
+            "hung up on an unknown one, networks not read, SocketException", "strangers hung up on: 3, connections beyond 8 threads: 1",
+            "the connection that stood still longest made room", "no connection taken, SocketException", "not opened, FileNotFoundException",
+            "a song not read, InterruptedIOException", "no server, BindException",
+            "the phone refused the network callback, asked again each minute", "the phone took the network callback",
+        )
+        val log = log()
+        lines.forEach { log.server("cast: $it") }
+
+        assertEquals(lines.map { "server: $it, before any load" }, log.lines().filter { "server" in it })
+    }
+
+    @Test
     fun `a refused load waits for no answer, and a failure and the screen are told`() {
         val log = log()
         log.load(3, "audio/mpeg", 5, 0, play = true)
