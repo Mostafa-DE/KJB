@@ -501,6 +501,10 @@ class NavTest {
         // One that leaves by itself takes none with it.
         assertEquals(listOf(FullScreen.Player, FullScreen.Equalizer), nav.leave(FullScreen.FullLyrics).views)
         assertEquals(nav, nav.leave(FullScreen.CompanionNow))
+        // The player asked for again over it is one player, however often that was.
+        val again = NavState.start(DockTab.LIBRARY).show(FullScreen.Player).show(FullScreen.Equalizer).show(FullScreen.Player)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), again.leave(FullScreen.Equalizer).views)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), again.show(FullScreen.Equalizer).show(FullScreen.Player).leave(FullScreen.Equalizer).views)
         assertEquals(listOf<FullScreen>(FullScreen.Player), NavState.start(DockTab.LIBRARY).show(FullScreen.Player).show(FullScreen.Player).views)
     }
 

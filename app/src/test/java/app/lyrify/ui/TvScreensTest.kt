@@ -129,10 +129,10 @@ class TvScreensTest {
     /** Tells the last tap on the sign that nothing started. */
     private var failed: () -> Unit = {}
 
-    /** [first] in a queue of two, or the one [at] there. */
-    private fun playing(at: Int = 0, first: Song = lantern, kind: SourceKind = SourceKind.SONGS): PlayerUi? {
-        val book = QueueBook().play(listOf(first.ref, birch.ref), at, QueueSource(kind, "songs", ""), now = 1).book
-        return playerUi(book, Repeat.OFF, place = null, Transport(), Library.of(listOf(first, birch), Settings()), now = 0)
+    /** [first] and [second] in a queue, playing the one [at] there. */
+    private fun playing(at: Int = 0, first: Song = lantern, kind: SourceKind = SourceKind.SONGS, second: Song = birch): PlayerUi? {
+        val book = QueueBook().play(listOf(first.ref, second.ref), at, QueueSource(kind, "songs", ""), now = 1).book
+        return playerUi(book, Repeat.OFF, place = null, Transport(), Library.of(listOf(first, second), Settings()), now = 0)
     }
 
     private val uid = loaded.value!!.queue.items[0].uid
@@ -358,6 +358,17 @@ class TvScreensTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun nextOntoAPodcastAsksForNoPlayWhichWouldSayItTwice() {
+        loaded.value = playing(second = song("Music/Made up/Birch Harbour.mp3", isPodcast = true))
+        showMessages()
+        state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
+        said(1)
+        compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
+        until({ "the podcast: ${loaded.value}" }) { loaded.value!!.item.uid == birchUid }
+        assertFalse("Play was asked for", loaded.value!!.playing)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun withNothingAfterItAStuckSongOffersNoNext() {
         val book = QueueBook().play(listOf(lantern.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
         loaded.value = playerUi(book, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern), Settings()), now = 0)
@@ -435,6 +446,7 @@ class TvScreensTest {
             says.clear()
             state(TvState.Phone(near = true, left = TvLeft.CAMP))
             whole("$at, a Camp meanwhile")
+            assertEquals(at, "Camps play on phones only.", says.single())
             val sentences = TvTrouble.entries.map { TvState.On(null, TvStuck(uid, it)) } + TvLeft.entries.flatMap { listOf(TvState.On(null), TvState.Phone(near = true, left = it)) }
             for (state in sentences) {
                 says.clear()
@@ -540,22 +552,17 @@ class TvScreensTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun whatAScreenThatHasGoneCouldNotShowTheNextOneSays() {
-        var screen by mutableIntStateOf(0)
-        var toasts = ToastState()
-        show {
-            // The first screen's messages end with it, as an activity's do.
-            if (screen == 0) toasts = rememberToastState(null)
-            if (screen == 2) toasts = remember { ToastState() }
-            key(screen) { CompositionLocalProvider(LocalToasts provides toasts) { rememberOwnNow() } }
-        }
-        screen = 1
+    fun whatIsKeptOfWhatWasSaidHoldsNoTv() {
+        showSign()
+        state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
+        said(1)
+        // The screen goes first, then the service.
+        inView = false
         compose.waitForIdle()
-        assertTrue(toasts.ended)
-        state(TvState.Phone(near = true, left = TvLeft.LOST))
-        assertEquals(null, toasts.current)
-        screen = 2
-        until({ "said on the next screen: ${toasts.current?.toast?.text}" }) { toasts.current?.toast?.text == "The connection to the TV was lost. The music is paused on your phone." }
+        service.value = null
+        compose.waitForIdle()
+        val held = Class.forName("app.lyrify.ui.TvScreensKt").getDeclaredField("said").apply { isAccessible = true }.get(null)!!
+        assertEquals(emptyList<Tv>(), held.javaClass.declaredFields.map { it.apply { isAccessible = true }.get(held) }.filterIsInstance<Tv>())
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -596,12 +603,13 @@ class TvScreensTest {
             nav = LocalNavigator.current
             if (FullScreen.Equalizer in nav.state.views) EqualizerView()
         }
-        compose.runOnIdle { nav.show(FullScreen.Equalizer) }
-        compose.waitForIdle()
-        // The player over it stays.
-        compose.runOnIdle { nav.show(FullScreen.Player) }
-        compose.waitForIdle()
-        assertEquals(listOf(FullScreen.Equalizer, FullScreen.Player), nav.state.views)
+        // From the player, then the player again, as its notification asks for it: that one stays, once.
+        val asked = listOf(FullScreen.Player, FullScreen.Equalizer, FullScreen.Player)
+        for (view in asked) {
+            compose.runOnIdle { nav.show(view) }
+            compose.waitForIdle()
+        }
+        assertEquals(asked, nav.state.views)
         state(TvState.On("Living Room"))
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
     }
@@ -663,13 +671,12 @@ class TvScreensTest {
         stored.value = SongState(speeds = mapOf(lantern.path to Speed(1.5f)))
         show { PlayerView(Settings()) }
         val chip = hasText(sharedWords("speed_value", "1.5")) and hasClickAction()
-        compose.waitUntil("the chip", 10_000) { compose.onAllNodes(chip).fetchSemanticsNodes().isNotEmpty() }
+        until({ "the chip" }) { compose.onAllNodes(chip).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(chip).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("speed_title")).assertExists()
         state(TvState.On("Living Room"))
-        compose.waitUntil("the sheet and the chip gone", 10_000) {
-            compose.waitForIdle()
+        until({ "the sheet and the chip gone" }) {
             compose.onAllNodesWithText(sharedWords("speed_title")).fetchSemanticsNodes().isEmpty() && compose.onAllNodes(chip).fetchSemanticsNodes().isEmpty()
         }
         state(TvState.Phone(near = true))

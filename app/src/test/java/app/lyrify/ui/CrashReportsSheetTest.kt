@@ -122,7 +122,12 @@ class CrashReportsSheetTest {
         var open by mutableStateOf(true)
         log.state(TvState.Connecting("Living Room"))
         compose.waitUntil("the log is written", 10_000) { "connecting" in log.text() }
-        compose.setContent { CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme { if (open) CrashReportsSheet {} } } }
+        compose.setContent { CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme {
+            Column {
+                Text(crashLine(open))
+                if (open) CrashReportsSheet {}
+            }
+        } } }
         waitFor(ROW)
         tap("Clear")
         waitFor("Clear", count = 2)
@@ -137,8 +142,11 @@ class CrashReportsSheetTest {
         } finally {
             slow.countDown()
         }
+        // The row read what is kept as the sheet closed, before Clear was through.
+        Thread.sleep(500)
         runCatching { compose.waitUntil(5_000) { compose.waitForIdle(); log.text().isEmpty() } }
         assertEquals("", log.text())
+        waitFor("None")
     }
 
     @Test(timeout = 60_000)

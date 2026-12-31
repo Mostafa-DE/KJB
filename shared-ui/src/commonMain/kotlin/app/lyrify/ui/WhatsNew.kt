@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -147,8 +148,8 @@ import org.jetbrains.compose.resources.stringResource
 
 // What's new (KJB 4.2, lane fx9; the owner's mockup whats-new-v1): once after an update, a sheet of cards about what
 // came in the releases since the one last seen, newest first, each with Try it where there is a place to try it. Settings
-// > About opens it again with the cards of every release up to this build's. A release adds its entry to [RELEASES], and
-// its cards show once the build has its versionCode.
+// > About opens it again with every card this phone has a use for, up to this build's. A release adds its entry to
+// [RELEASES], and its cards show once the build has its versionCode.
 
 /**
  * Where a card's Try it goes: the Huddle page (a Camp starts there), there at your photo and name ([PHOTO], av1), the
@@ -342,8 +343,11 @@ fun WhatsNewHost(seen: Int, tourSeen: Boolean, camp: CampPhase, onSettings: ((Se
         after = seen
         onSettings { it.copy(nav = it.nav.copy(whatsNewSeen = current)) }
     }
-    // None once the phone can no longer play on a TV: restored open, the sheet would have no card.
-    after?.let { from -> whatsNewDue(from, current, casting).ifEmpty { null } }?.let { due -> WhatsNewSheet(due) { after = null } }
+    after?.let { from ->
+        val due = whatsNewDue(from, current, casting)
+        // None once the phone can no longer play on a TV, where the sheet was open: it is closed.
+        if (due.isEmpty()) SideEffect { after = null } else WhatsNewSheet(due) { after = null }
+    }
 }
 
 /**
@@ -360,11 +364,13 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
-    val (release, card) = cards[pager.currentPage]
+    // Brought back with fewer cards than it had, the pager may still name one past the last.
+    val at = pager.currentPage.coerceAtMost(cards.lastIndex)
+    val (release, card) = cards[at]
     val tryIt = card.tryIt?.takeIf { !it.needsSong || LocalPlayingPath.current != null }
-    val last = pager.currentPage == cards.lastIndex
+    val last = at == cards.lastIndex
     val skip = stringResource(Res.string.whats_new_skip)
-    val count = stringResource(Res.string.whats_new_card_count, plainNumber(pager.currentPage + 1L), plainNumber(cards.size.toLong()))
+    val count = stringResource(Res.string.whats_new_card_count, plainNumber(at + 1L), plainNumber(cards.size.toLong()))
     LyrifySheet(
         onDismiss = onDismiss,
         padding = 0.dp,

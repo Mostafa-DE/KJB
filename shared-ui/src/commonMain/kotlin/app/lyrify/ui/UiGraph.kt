@@ -441,7 +441,7 @@ data class UiFeatures(
     val wakesItself: Boolean,
     /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there. */
     val tools: Boolean,
-    /** This phone can play on a TV at all, whatever [UiGraph.tv] is now: Welcome's sentence on it. */
+    /** This phone can play on a TV at all, whatever [UiGraph.tv] is now: Welcome's sentence on it, and What's new's card. */
     val casting: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */

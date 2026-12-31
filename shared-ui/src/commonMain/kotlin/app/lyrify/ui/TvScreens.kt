@@ -22,6 +22,7 @@ import app.lyrify.cast.TvTrouble
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.clip
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.music
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.cast_cant_play
@@ -51,6 +52,7 @@ import app.lyrify.sinceBootNanos
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -139,8 +141,11 @@ internal fun TvSign() {
 @Composable
 private fun inCamp(): Boolean = LocalUiGraph.current.features.camp && rememberCampView().phase in Camp.LIVE
 
-/** What [TvToasts] keeps of [tv], which the player's service makes anew: a new activity doesn't say a thing again, a new service does. */
-private class TvSaid(val tv: Tv) {
+/**
+ * What [TvToasts] keeps of the TV whose [state] this is, which the player's service makes anew: a new activity doesn't say a
+ * thing again, a new service does. Not the TV itself, which would keep a service that has ended.
+ */
+private class TvSaid(val state: StateFlow<TvState>) {
     var last: Any? = null
 
     /** The music was seen on the TV since the last way back. */
@@ -149,10 +154,10 @@ private class TvSaid(val tv: Tv) {
 
 private var said: TvSaid? = null
 
-/** When a tap on [TvSign] started nothing, for [TvToasts]: the page with the sign may be gone by the time the phone knows. */
+/** When the phone knew that a tap on [TvSign] started nothing, for [TvToasts]: the page with the sign may be gone by then. */
 private val notStarted = Channel<Long>(Channel.CONFLATED)
 
-/** Later than this the tap is forgotten, and so is what came of it. */
+/** Longer ago than this, it is not said any more. */
 private const val NOT_STARTED_MS = 60_000L
 
 /**
@@ -171,7 +176,7 @@ internal fun TvToasts(names: LibrarySettings) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val shownNames by rememberUpdatedState(names)
     LaunchedEffect(tv, toasts, lifecycle) {
-        val kept = said?.takeIf { it.tv === tv } ?: TvSaid(tv).also { said = it }
+        val kept = said?.takeIf { it.state === tv.state } ?: TvSaid(tv.state).also { said = it }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             launch { for (at in notStarted) if (sinceBootNanos() / 1_000_000 - at < NOT_STARTED_MS) toasts.show(Toast(getString(Res.string.cast_not_started), glyph(Glyph.TV), Tone.ERROR, wraps = true)) }
             val news = tv.state
@@ -181,8 +186,7 @@ internal fun TvToasts(names: LibrarySettings) {
                 .map { state -> (state as? TvState.On)?.stuck ?: (state as? TvState.Phone)?.left }
                 .distinctUntilChanged()
             news.collectLatest { what ->
-                // On a screen that has gone nothing shows: the next one says it.
-                if (what == kept.last || toasts.ended) return@collectLatest
+                if (what == kept.last) return@collectLatest
                 val next = when (what) {
                     is TvStuck -> {
                         // The player's own state may come a moment after the TV's.
@@ -196,9 +200,10 @@ internal fun TvToasts(names: LibrarySettings) {
                 }
                 kept.last = what
                 if (next) {
+                    val ahead = graph.player.ui.value?.let { ui -> upNext(ui.queue, ui.repeat)?.let { ui.library?.song(it.song.path) } }
                     graph.player.next()
-                    // Stuck, the player stands paused, and the next song would too.
-                    graph.player.play()
+                    // Stuck, the player stands paused, and the next song would too. A podcast stays so, and Play would say it twice.
+                    if (ahead == null || music(ahead)) graph.player.play()
                 }
             }
         }

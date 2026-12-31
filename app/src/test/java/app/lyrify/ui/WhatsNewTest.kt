@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -360,7 +361,7 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `what came with the TV opens only on a phone that can play on one, and goes where one no longer can`() {
+    fun `what came with the TV opens only on a phone that can play on one, and goes for good where one no longer can`() {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 27)))
         var casting by mutableStateOf(false)
         compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = 29, casting) } }
@@ -372,9 +373,32 @@ class WhatsNewTest {
         calm()
         compose.onNodeWithText("Take the stage on your TV").assertExists()
         assertEquals(29, settings.nav.whatsNewSeen)
-        casting = false
+        for (can in listOf(false, true)) {
+            casting = can
+            calm()
+            compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun `open on its last card, the sheet comes back on the last it still has once the TV's is gone`() {
+        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 26)))
+        var casting = true
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = 29, casting) } }
         calm()
-        compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
+        repeat(6) {
+            compose.onNodeWithText(sharedWords("tour_next")).performClick()
+            compose.waitForIdle()
+        }
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 7, 7)).assertExists()
+        casting = false
+        assertEquals(null, runCatching { restoration.emulateSavedInstanceStateRestore(); calm() }.exceptionOrNull())
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 6, 6)).assertExists()
+        compose.onNodeWithText("Small things, tuned up").assertExists()
+        compose.onNodeWithText(sharedWords("tour_done")).performClick()
+        calm()
+        compose.onAllNodesWithContentDescription(sharedWords("whats_new_skip")).assertCountEquals(0)
     }
 
     @Test

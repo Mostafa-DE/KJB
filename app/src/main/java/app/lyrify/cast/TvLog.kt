@@ -78,10 +78,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
         }
         val before = last
         last = report
-        if (before?.uid != null && before.uid != report.uid) {
-            val left = before.durationMs?.minus(before.positionMs)
-            write("song over, last heard of at ${before.positionMs} ms, ${if (left == null) "its length unknown" else if (left <= NEAR_END_MS) "near its end" else "not near its end"}")
-        }
+        over(before, report.uid)
         follows(report.uid)
         if (before != null && before.uid == report.uid && before.doing == report.doing && before.idle == report.idle && now - placeAt < PLACE_MS) return
         placeAt = now
@@ -91,8 +88,19 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
     /** The song [uid] failed on the TV, with the TV's own [code]; the TV may never have told of it. */
     @Synchronized
     fun failed(uid: Long?, code: String?) {
+        if (uid != null && last?.uid != uid) {
+            over(last, uid)
+            last = null
+        }
         follows(uid)
         write("song failed, ${plain(code)}")
+    }
+
+    /** The song last told of, [before], is over once the TV is on [uid]. */
+    private fun over(before: TvReport?, uid: Long?) {
+        if (before?.uid == null || before.uid == uid) return
+        val left = before.durationMs?.minus(before.positionMs)
+        write("song over, last heard of at ${before.positionMs} ms, ${if (left == null) "its length unknown" else if (left <= NEAR_END_MS) "near its end" else "not near its end"}")
     }
 
     /** The song [uid], where it was handed over after the others and not told of yet ([append]). */
@@ -124,10 +132,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
     /** Nothing kept, not even a line still waiting to be written; false when the phone kept it. */
     suspend fun clear(): Boolean = synchronized(this) {
         headless = !where.startsWith(PHONE)
-        scope.async {
-            log.clear()
-            log.tail(1).isEmpty()
-        }
+        scope.async { log.clear() }
     }.await()
 
     private fun begin(what: String) {

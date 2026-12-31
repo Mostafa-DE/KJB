@@ -197,7 +197,10 @@ class TvLogTest {
         log.failed(8, "2100 LOAD_FAILED")
         log.report(playing(answered = 1, uid = 8, positionMs = 0))
 
-        assertEquals(listOf("next song: audio/flac, under 50 MB", "song failed, code 2100 LOAD_FAILED"), log.lines().filter { "next" in it || "failed" in it })
+        assertEquals(
+            listOf("PLAYING at 0 ms", "song over, last heard of at 0 ms, not near its end", "next song: audio/flac, under 50 MB", "song failed, code 2100 LOAD_FAILED", "PLAYING at 0 ms"),
+            log.lines().drop(2),
+        )
     }
 
     @Test
@@ -283,7 +286,11 @@ class TvLogTest {
         try {
             assertFalse(runBlocking { log.clear() })
             assertEquals(listOf("screen off"), log.lines())
+            // Not to be read either, it is there all the same.
+            file.setReadable(false)
+            assertFalse(runBlocking { log.clear() })
         } finally {
+            file.setReadable(true)
             file.parentFile!!.setWritable(true)
         }
     }
