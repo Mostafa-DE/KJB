@@ -164,8 +164,8 @@ class PlaybackServiceTest {
     }
 
     /** A TV picked while the first song plays, the queue being [songs]. */
-    private fun onTv(vararg songs: Song): FakeTv {
-        val tv = FakeTv(scope, SystemClock::elapsedRealtime, lengthOf = { 20_000 })
+    private fun onTv(vararg songs: Song, lengthOf: (Long) -> Long = { 20_000 }): FakeTv {
+        val tv = FakeTv(scope, SystemClock::elapsedRealtime, lengthOf)
         TvGraph.parts = { TvParts(tv) { _, _ -> flowOf(FakeTvSongs()) } }
         queued(*songs)
         player.play()
@@ -176,9 +176,9 @@ class PlaybackServiceTest {
         return tv
     }
 
-    private fun connect(tv: FakeTv) {
-        tv.events.onConnecting("Rook's TV")
-        tv.events.onConnected("Rook's TV", InetAddress.getByAddress(byteArrayOf(10, 0, 0, 7)) as Inet4Address, back = false)
+    private fun connect(tv: FakeTv, back: Boolean = false) {
+        if (!back) tv.events.onConnecting("Rook's TV")
+        tv.events.onConnected("Rook's TV", InetAddress.getByAddress(byteArrayOf(10, 0, 0, 7)) as Inet4Address, back)
         passUntil { tv.aloud && player.isPlaying }
     }
 
@@ -295,6 +295,66 @@ class PlaybackServiceTest {
         waitFor("the fifth song") { tv.doing == TvDoing.PAUSED && tv.uid == uids[4] }
         pass(2_000)
         assertFalse(tv.aloud || player.playWhenReady)
+    }
+
+    @Test
+    fun `a song queued next while the TV's connection is broken plays there next, and one that ended meanwhile is a finished play`() {
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"), silence("Wind Chime"))
+        val tv = onTv(*songs)
+        waitFor("the songs to come") { tv.has.size == 3 }
+        fun broken(ms: Long, change: () -> Unit = {}) {
+            tv.cut = true
+            tv.events.onBroken()
+            change()
+            pass(ms)
+            tv.cut = false
+            connect(tv, back = true)
+            pass(1_000)
+        }
+        broken(3_000) { core.change { it.playNext(listOf(songs[2].ref), QueueSource(SourceKind.SONGS, "songs", ""), now = 2)!!.book } }
+        assertEquals(core.book.value.current!!.items.map { it.uid }, tv.has.map { it.uid })
+        passUntil { finished().size == 1 && player.isPlaying }
+        assertEquals(songs[2].path, core.book.value.current?.current?.song?.path)
+        broken(20_000)
+        assertEquals(listOf(songs[0].path, songs[2].path), finished().map { it.second })
+        assertEquals(songs[1].path, core.book.value.current?.current?.song?.path)
+    }
+
+    @Test
+    fun `End of song on a TV stops the music before the next song, though the TV takes no pause while it changes songs`() {
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"))
+        val tv = onTv(*songs)
+        val sleep = PlayerGraph.extras(app).sleep
+        sleep.value = sleepAfter(1)
+        waitFor("the timer") { sleep.value == null }
+        pass(3_000)
+        assertEquals(listOf(songs[0].path), finished().map { it.second })
+        assertFalse("the TV plays on", tv.aloud || player.playWhenReady)
+        assertEquals(1, player.currentMediaItemIndex)
+        assertTrue("${tv.positionMs}", tv.positionMs in 0L..1_000L)
+    }
+
+    @Test
+    fun `a long song that comes up on a TV goes on from its kept place`() {
+        val mix = silence("Night Ferry Mix").copy(durationMs = 2_400_000)
+        val tv = onTv(silence("Paper Lantern"), mix, lengthOf = { if (it == core.book.value.current!!.items[1].uid) 2_400_000 else 20_000 })
+        val extras = PlayerGraph.extras(app)
+        waitFor("song state") { extras.readable }
+        extras.change { it.withPlace(mix.ref, 1_390_000) }
+        waitFor("the mix") { finished().size == 1 && tv.aloud }
+        pass(3_000)
+        assertTrue("${tv.positionMs}", tv.positionMs in 1_390_000L..1_396_000L)
+        assertTrue("${player.currentPosition}", player.currentPosition in 1_390_000L..1_396_000L)
+    }
+
+    @Test
+    fun `Play after Stop plays on the TV again`() {
+        val tv = onTv(silence("Paper Lantern"))
+        player.stop()
+        pass(1_000)
+        assertFalse(tv.aloud)
+        player.play()
+        waitFor("the TV again") { tv.aloud && player.isPlaying }
     }
 
     @Test

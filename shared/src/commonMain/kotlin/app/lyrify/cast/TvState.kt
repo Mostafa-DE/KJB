@@ -74,6 +74,9 @@ enum class TvTrouble {
     /** The TV has said nothing of the song for longer than KJB waits, or didn't take it. */
     NO_ANSWER,
 
+    /** The phone has no file of the song to give: gone, or still arriving. */
+    NO_FILE,
+
     /**
      * A podcast or an audiobook, which plays on the phone only: never handed to the TV, its place kept. Play stays paused and
      * says so again ([TvStuck.tries]). Next goes on where the queue has one; an audiobook has none, there only the way back to the phone helps.

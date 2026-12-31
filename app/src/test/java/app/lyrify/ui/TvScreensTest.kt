@@ -356,6 +356,7 @@ class TvScreensTest {
         val sentences = listOf(
             TvState.On(null, TvStuck(uid, TvTrouble.CANT_REACH)) to "“Amber Lantern” didn't reach the TV. A VPN or guest Wi-Fi may be in the way.",
             TvState.On(null, TvStuck(uid, TvTrouble.NO_ANSWER)) to "The TV isn't answering, so “Amber Lantern” is paused.",
+            TvState.On(null, TvStuck(uid, TvTrouble.NO_FILE)) to "“Amber Lantern” isn't on your phone, so the TV can't play it.",
             TvState.On(null, TvStuck(uid, TvTrouble.PHONE_ONLY)) to "“Amber Lantern” plays on your phone only, like all podcasts and audiobooks.",
             TvState.On(null, TvStuck(loaded.value!!.queue.items[1].uid, TvTrouble.CANT_PLAY)) to "The TV can't play “Birch Harbour”.",
             TvState.Phone(near = true, left = TvLeft.NOT_CONNECTED) to "KJB couldn't connect to the TV.",

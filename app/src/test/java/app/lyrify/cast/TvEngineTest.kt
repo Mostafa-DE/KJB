@@ -248,7 +248,7 @@ class TvEngineTest {
         assertEquals(listOf("load [2] 195000 true", "append [3]", "append [1]"), rig.asked())
         rig.run(410_000)
         assertEquals(listOf("start 2", "start 3 natural", "start 1 natural", "start 2 natural"), rig.told())
-        assertEquals(rig.tv.has.map { it.uid }.takeLast(3).toSet(), setOf(1L, 2L, 3L))
+        assertEquals(listOf(1L, 2L, 3L), rig.tv.has.map { it.uid }.takeLast(3).sorted())
         // Turned off again: what comes round goes.
         rig.asked()
         rig.engine.setRepeat(Repeat.OFF)
@@ -488,14 +488,18 @@ class TvEngineTest {
     }
 
     @Test
-    fun `a song whose file is still arriving waits, and plays once it is there`() = runTest {
+    fun `a song without a file on the phone is said at once, and can be played once it has one`() = runTest {
         val rig = Rig(this)
         rig.server.missing = setOf(1)
         rig.play()
         assertEquals(emptyList<String>(), rig.asked())
-        assertEquals(Player.STATE_BUFFERING, rig.engine.playbackState)
+        assertEquals(TvStuck(1, TvTrouble.NO_FILE), rig.engine.stuck.value)
         rig.server.missing = emptySet()
         rig.engine.apply(Edit.Replace(0, Projected(1, song("Friends/Paper Lantern 1.mp3"))))
+        rig.run(1_000)
+        assertNull(rig.engine.stuck.value)
+        assertFalse("not aloud by itself", rig.tv.aloud)
+        rig.engine.setPlayWhenReady(true)
         rig.run(1_000)
         assertTrue(rig.engine.isPlaying)
         assertEquals(listOf("start 1"), rig.told())
@@ -558,6 +562,125 @@ class TvEngineTest {
         assertTrue(moved.engine.isPlaying)
     }
 
+    /** Playing its first song from [positionMs], the connection broken for [ms] with [change] made meanwhile, and back. */
+    private fun TestScope.broken(positionMs: Long, ms: Long, change: (TvEngine) -> Unit) = Rig(this).apply {
+        play(positionMs = positionMs)
+        tv.cut = true
+        engine.broken()
+        asked()
+        told()
+        change(engine)
+        run(ms)
+        assertEquals("nothing is asked of a TV that isn't there", emptyList<String>(), asked())
+        tv.cut = false
+        engine.connected(back = true)
+        run(1_000)
+    }
+
+    @Test
+    fun `a queue changed while the connection is broken is on the TV once it is back, the song playing undisturbed`() = runTest {
+        val added = Projected(20, song("Songs/Tide Bell.mp3"))
+        val next = broken(0, 5_000) { it.apply(Edit.Insert(1, listOf(added))) }
+        assertEquals(listOf(1L, 20L, 2L, 3L, 4L, 5L), next.tv.has.map { it.uid })
+        assertEquals("no load: it never stopped", emptyList<String>(), next.asked().filter { it.startsWith("load") })
+        assertTrue(next.engine.isPlaying)
+        next.run(200_000)
+        assertEquals(20L, next.tv.uid)
+        assertEquals(listOf("start 20 natural"), next.told())
+
+        val moved = broken(0, 5_000) { it.apply(Edit.Move(1, 3)) }
+        assertEquals(listOf(1L, 3L, 4L, 2L, 5L, 6L), moved.tv.has.map { it.uid })
+        val alone = broken(0, 5_000) { it.setRepeat(Repeat.ONE) }
+        assertEquals(listOf(1L), alone.tv.has.map { it.uid })
+        val renamed = broken(0, 5_000) { it.apply(Edit.Refresh(2, listOf(Projected(3, song("Songs/Paper Lantern 3.mp3").renamed("Wind Chime"))))) }
+        assertEquals("Wind Chime", renamed.tv.has.first { it.uid == 3L }.title)
+    }
+
+    @Test
+    fun `the song the TV went on to while the connection was broken is the one playing, the one before it ended by itself`() = runTest {
+        val added = Projected(20, song("Songs/Tide Bell.mp3"))
+        val later = broken(150_000, 60_000) { it.apply(Edit.Insert(1, listOf(added))) }
+        assertEquals("the one queued before it was never heard", listOf("start 2 natural"), later.told())
+        assertEquals(2L, later.playing)
+        assertEquals((1L..7L).toList(), later.tv.has.map { it.uid })
+
+        val gone = broken(150_000, 60_000) { it.apply(Edit.Remove(1, 1)) }
+        assertEquals("no more in the queue: the one after it plays", listOf("start 3 natural"), gone.told())
+        assertEquals(3L, gone.tv.uid)
+        assertTrue(gone.engine.isPlaying)
+    }
+
+    @Test
+    fun `a change of the queue the TV hadn't answered as the connection broke is made anew`() = runTest {
+        val rig = Rig(this)
+        rig.play()
+        rig.engine.apply(Edit.Insert(1, listOf(Projected(20, song("Songs/Tide Bell.mp3")))))
+        rig.run(60)
+        rig.tv.cut = true
+        rig.engine.broken()
+        rig.run(5_000)
+        rig.tv.cut = false
+        rig.engine.connected(back = true)
+        rig.run(2_000)
+        assertEquals(listOf(1L, 20L, 2L, 3L, 4L, 5L), rig.tv.has.map { it.uid })
+        assertTrue(rig.engine.isPlaying)
+        near(rig.tv.positionMs, rig.engine.positionMs, within = 100)
+    }
+
+    @Test
+    fun `songs the TV didn't let go of never play in place of the one queued next`() = runTest {
+        for (fate in listOf(FakeTv.Fate.REFUSED, FakeTv.Fate.ANSWER_LOST)) {
+            val rig = Rig(this)
+            rig.play()
+            rig.told()
+            rig.tv.next = fate
+            rig.engine.apply(Edit.Insert(1, listOf(Projected(20, song("Songs/Tide Bell.mp3")))))
+            rig.run(1_000)
+            assertEquals("$fate", listOf(1L), rig.tv.has.map { it.uid })
+            assertTrue(rig.engine.isPlaying)
+            rig.run(200_000)
+            assertEquals("$fate", listOf("start 20 natural"), rig.told())
+            assertEquals("$fate", listOf(20L, 2L, 3L, 4L, 5L, 6L), rig.tv.has.map { it.uid })
+        }
+        // The song before them failed meanwhile: a refusal told only then says nothing of the songs to come.
+        val rig = Rig(this)
+        rig.play()
+        rig.engine.apply(Edit.Insert(1, listOf(Projected(20, song("Songs/Tide Bell.mp3")))))
+        val removal = rig.tv.number
+        rig.tv.fail(1)
+        rig.tv.events.onRefused(removal, unchanged = true, "not sent")
+        rig.engine.setPlayWhenReady(true)
+        rig.run(2_000)
+        assertEquals(listOf(1L, 20L, 2L, 3L, 4L, 5L), rig.tv.has.map { it.uid })
+    }
+
+    @Test
+    fun `an end the TV names no song for passes none it may never have got`() = runTest {
+        val rig = Rig(this, songs = 2, lengthOf = { if (it == 2L) 20_000 else 200_000 })
+        rig.play(positionMs = 150_000)
+        rig.engine.apply(Edit.Insert(2, listOf(Projected(20, song("Songs/Tide Bell.mp3")))))
+        rig.run(60)
+        rig.tv.cut = true
+        rig.engine.broken()
+        rig.told()
+        rig.run(80_000)
+        rig.tv.cut = false
+        rig.engine.connected(back = true)
+        rig.tv.say(TvReport(rig.tv.number, TvDoing.IDLE, null, null, idle = TvIdle.FINISHED))
+        rig.run(1_000)
+        assertEquals(listOf("start 2 natural", "start 20 natural"), rig.told())
+        assertEquals(20L, rig.tv.uid)
+        assertTrue(rig.engine.isPlaying)
+    }
+
+    @Test
+    fun `a jump asked while the connection was broken is not made in the song the TV went on to`() = runTest {
+        val rig = broken(150_000, 60_000) { it.seek(0, 160_000) }
+        assertEquals(2L, rig.tv.uid)
+        assertEquals(emptyList<String>(), rig.asked().filter { it.startsWith("seek") })
+        near(rig.tv.positionMs, rig.engine.positionMs, within = 100)
+    }
+
     @Test
     fun `at a new address on the network the song is handed over again at its place`() = runTest {
         val rig = Rig(this)
@@ -615,6 +738,105 @@ class TvEngineTest {
         assertEquals(emptyList<TvLeft>(), rig.gone)
         rig.run(20_000)
         assertEquals(listOf(TvLeft.LOST), rig.gone)
+    }
+
+    @Test
+    fun `Play on a paused TV that has gone silent is lost after a minute too`() = runTest {
+        val rig = Rig(this)
+        rig.play()
+        rig.engine.setPlayWhenReady(false)
+        rig.run(1_000)
+        rig.tv.silent = true
+        rig.run(600_000)
+        rig.engine.setPlayWhenReady(true)
+        rig.run(50_000)
+        assertEquals(emptyList<TvLeft>(), rig.gone)
+        rig.run(20_000)
+        assertEquals(listOf(TvLeft.LOST), rig.gone)
+    }
+
+    @Test
+    fun `a TV that stands idle on the song playing and doesn't say why has 20 s to go on`() = runTest {
+        val rig = Rig(this)
+        rig.play(positionMs = 60_000)
+        rig.tv.remote(TvDoing.IDLE)
+        val place = rig.engine.positionMs
+        assertFalse(rig.engine.isPlaying)
+        assertEquals(Player.STATE_BUFFERING, rig.engine.playbackState)
+        rig.run(19_000)
+        assertNull(rig.engine.stuck.value)
+        rig.run(2_000)
+        assertEquals(TvStuck(1, TvTrouble.CANT_PLAY), rig.engine.stuck.value)
+        assertEquals(place, rig.engine.positionMs)
+    }
+
+    @Test
+    fun `a song picked with the TV's remote that it can't play is the one that is stuck`() = runTest {
+        val rig = Rig(this)
+        rig.tv.cantPlay = setOf(2)
+        rig.play(positionMs = 60_000)
+        rig.told()
+        rig.tv.fail(2)
+        rig.tv.say(TvReport(rig.tv.answered, TvDoing.IDLE, 2, null, idle = TvIdle.FAILED))
+        rig.run(1_000)
+        assertEquals(TvStuck(2, TvTrouble.CANT_PLAY), rig.engine.stuck.value)
+        assertEquals(listOf("start 2"), rig.told())
+    }
+
+    @Test
+    fun `a song the TV failed on and went past is the one that is stuck, whether it names it or not`() = runTest {
+        for (names in listOf(true, false)) {
+            val rig = Rig(this)
+            rig.tv.cantPlay = setOf(2)
+            rig.tv.goesOn = true
+            rig.tv.names = names
+            rig.play(positionMs = 196_000)
+            rig.told()
+            rig.run(4_000)
+            assertEquals("names $names", listOf("start 2 natural"), rig.told())
+            assertEquals("names $names", TvStuck(2, TvTrouble.CANT_PLAY), rig.engine.stuck.value)
+            assertFalse(rig.tv.aloud)
+        }
+    }
+
+    @Test
+    fun `a song that failed and was passed before the TV told of either is the one that is stuck`() = runTest {
+        val unnamed = Rig(this)
+        unnamed.play(positionMs = 193_000)
+        unnamed.told()
+        unnamed.tv.events.onFailed(null, null, "one of them")
+        unnamed.tv.say(TvReport(unnamed.tv.answered, TvDoing.PLAYING, 3, 500))
+        assertEquals(listOf("start 2 natural"), unnamed.told())
+        assertEquals(TvStuck(2, TvTrouble.CANT_PLAY), unnamed.engine.stuck.value)
+
+        // Away from the end, as after a remote's Next.
+        val named = Rig(this)
+        named.tv.cantPlay = setOf(2)
+        named.play(positionMs = 60_000)
+        named.told()
+        named.tv.fail(2)
+        named.tv.say(TvReport(named.tv.answered, TvDoing.PLAYING, 3, 500))
+        named.run(1_000)
+        assertEquals(listOf("start 2"), named.told())
+        assertEquals(TvStuck(2, TvTrouble.CANT_PLAY), named.engine.stuck.value)
+        assertFalse(named.tv.aloud)
+    }
+
+    @Test
+    fun `a listener that goes back to the song that ended is followed, and the TV's word on another song is over`() = runTest {
+        for (on in 2L..3L) {
+            val rig = Rig(this)
+            rig.play(positionMs = 193_000)
+            rig.engine.addListener(object : EngineListener {
+                override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                    if (uid == 2L) rig.engine.seek(0, 30_000)
+                }
+            })
+            assertNull("$on", runCatching { rig.tv.say(TvReport(rig.tv.answered, TvDoing.PLAYING, on, 5_000)) }.exceptionOrNull())
+            rig.run(1_000)
+            assertEquals("$on", 1L to 1L, rig.playing to rig.tv.uid)
+            assertTrue("$on: ${rig.tv.positionMs}", rig.tv.positionMs in 30_000L..31_500L)
+        }
     }
 
     @Test
@@ -697,6 +919,15 @@ class TvEngineTest {
         rig.tv.events.onFailed(null, null, "one of them")
         rig.tv.remote(TvDoing.IDLE, idle = TvIdle.FAILED)
         assertEquals(TvStuck(1, TvTrouble.CANT_PLAY), rig.engine.stuck.value)
+
+        val later = Rig(this)
+        later.play()
+        later.told()
+        later.tv.events.onFailed(null, null, "one of them")
+        later.run(15_000)
+        later.tv.say(TvReport(later.tv.answered, TvDoing.PLAYING, 2, 500))
+        assertEquals("Next on the remote", listOf("start 2"), later.told())
+        assertNull(later.engine.stuck.value)
     }
 
     @Test
@@ -891,8 +1122,7 @@ class TvEngineTest {
         rig.engine.seek(1, 0)
         rig.run(500)
         assertFalse(rig.tv.aloud)
-        assertEquals(2L, rig.playing)
-        assertEquals(Player.STATE_BUFFERING, rig.engine.playbackState)
+        assertEquals(TvStuck(2, TvTrouble.NO_FILE), rig.engine.stuck.value)
     }
 
     @Test
