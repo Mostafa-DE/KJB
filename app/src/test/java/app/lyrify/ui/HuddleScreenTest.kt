@@ -104,7 +104,9 @@ class HuddleScreenTest {
         // The player's own line is "From <name>" already: the friend's name goes in it as it is.
         val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("val queueName = ui.queue.name ?: ui.queue.source.name.takeIf { ui.queue.source.kind == SourceKind.HUDDLE } ?: sourceLabel("))
-        assertTrue(player.contains("fromLine(stringResource(Res.string.player_from, name), bold,"))
+        // While a TV plays, its line stands there instead.
+        assertTrue(player.contains("val (line, strong) = tvLine(rememberTvState()) ?: (stringResource(Res.string.player_from, name) to bold)"))
+        assertTrue(player.contains("fromLine(line, strong,"))
         assertTrue("""<string name="huddle_from">From %1${'$'}s</string>""" in File("src/main/res/values/strings_huddle.xml").readText())
         assertTrue("""<string name="player_from">From %1${'$'}s</string>""" in File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText())
     }

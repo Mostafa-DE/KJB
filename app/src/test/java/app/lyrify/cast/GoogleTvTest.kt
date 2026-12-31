@@ -8,6 +8,8 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.mediarouter.media.MediaRouteSelector
 import app.lyrify.R
+import app.lyrify.ui.AndroidUiGraph
+import app.lyrify.ui.ToastState
 import app.lyrify.SHARED_SOURCE_ROOTS
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaStatus
@@ -21,7 +23,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -123,10 +127,23 @@ class GoogleTvTest {
         assertEquals("IOException", asked { googleCast(app) { Tasks.forException(IOException("made up")) } })
         assertEquals("off the main thread", IllegalStateException::class.java, runBlocking(Dispatchers.IO) { runCatching { googleCast(app) } }.exceptionOrNull()?.javaClass)
         assertEquals("no answer in 10000 ms", asked(afterS = 10) { googleCast(app) { TaskCompletionSource<CastContext>().task } })
+        val told = runBlocking { withTimeoutOrNull(10_000) { while ("did not start (no answer in 10000 ms)" !in TvLog.of(app).text()) delay(10) } }
+        assertEquals("why, in the log that Settings shows", Unit, told)
     }
 
     @Test
-    fun `on a phone without Google Play services there is no TV to cast to`() = assertEquals(null, GoogleTv.of(app) {})
+    @Config(shadows = [Play::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `on a phone without Google Play services KJB can't cast, and asks for them only once a screen wants to know`() {
+        Play.services = ConnectionResult.SERVICE_MISSING
+        assertEquals(null, GoogleTv.of(app))
+        assertEquals(null, tvParts(app))
+        val before = Play.asked
+        // As LyrifyApplication makes it when KJB starts.
+        val graph = AndroidUiGraph(app, app.resources, ToastState.Detached)
+        assertEquals("asked as KJB starts", before, Play.asked)
+        assertEquals(false, graph.features.casting)
+        assertEquals(before + 1, Play.asked)
+    }
 
     @Test
     @Config(shadows = [HomeAddressTest.Networks::class])
@@ -204,7 +221,11 @@ class GoogleTvTest {
             File(root).walkTopDown().filter { it.extension == "kt" }.flatMap { file -> Regex("(?<!fun )(?<!\\[)\\bgoogleCast\\b").findAll(file.readText()).map { file.name } }
         }
         assertEquals(listOf("GoogleTv.kt"), calls)
-        assertEquals("KJB's own start names casting", false, "app.lyrify.cast" in File("src/main/java/app/lyrify/Lyrify.kt").readText())
+        val taps = File("src/main/java").walkTopDown().filter { it.extension == "kt" }.flatMap { file -> Regex("GoogleTv\\.of\\(\\w+\\)\\?\\.pick\\(").findAll(file.readText()).map { file.name } }
+        assertEquals("the tap on the sign alone", listOf("AndroidUiGraph.kt"), taps.toList())
+        for (start in listOf("Lyrify.kt", "ui/MainActivity.kt")) {
+            assertEquals("$start names casting", false, "app.lyrify.cast" in File("src/main/java/app/lyrify/$start").readText())
+        }
     }
 
     /** Why [ask] gave none, as its one line in the log says it, [afterS] seconds later. */
@@ -225,10 +246,11 @@ class GoogleTvTest {
     @Implements(GoogleApiAvailability::class)
     class Play {
         @Implementation
-        fun isGooglePlayServicesAvailable(@Suppress("UNUSED_PARAMETER") context: Context): Int = services
+        fun isGooglePlayServicesAvailable(@Suppress("UNUSED_PARAMETER") context: Context): Int = services.also { asked++ }
 
         companion object {
             var services = ConnectionResult.SUCCESS
+            var asked = 0
         }
     }
 

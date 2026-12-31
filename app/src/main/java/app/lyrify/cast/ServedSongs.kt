@@ -100,7 +100,10 @@ class ServedSongs(
     }
 }
 
-/** Reads on threads of their own, four at most, as one that hangs can't be ended: a path is never read twice at once, so it holds one. */
+/**
+ * Reads on threads of their own, four at most, as one that hangs can't be ended: a path is never read twice at once, so it
+ * holds one. Four different files that hang stop the rest till one ends.
+ */
 private class Reads {
     private val threads = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(4))
 

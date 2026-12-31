@@ -225,10 +225,11 @@ class AndroidChromeTest {
     @Test
     fun `every bar root's header ends with Insights then Huddle, after the page's own buttons, the title in what is left, each one's own root without it`() {
         val header = mainHeader()
-        // One measured line, as the list header's: the title (logo and words), the page's own buttons, Insights, then Huddle
+        // One measured line, as the list header's: the title (logo and words), the page's own buttons with the sign for a TV
+        // behind them, Insights, then Huddle
         // (user 2026-12-13: Insights in reach from anywhere, beside Huddle).
         assertTrue(header, "SubcomposeLayout(Modifier.heightIn(min = BAR_HEIGHT).padding(start = 20.dp, end = 12.dp))" in header)
-        assertTrue(header, "subcompose(\"actions\") { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }" in header)
+        assertTrue(header, "subcompose(\"actions\") { Row(verticalAlignment = Alignment.CenterVertically) { actions() TvSign() } }" in header.replace(Regex("\\s+"), " "))
         assertTrue(header, "val insights = if (!hasInsights || giveWay == GiveWay.INSIGHTS) emptyList() else subcompose(\"insights\") {" in header)
         assertTrue(header, "val hasInsights = features.insights && tab != DockTab.INSIGHTS" in header)
         assertTrue(header, "val hasHuddle = features.huddle && tab != DockTab.HUDDLE" in header)

@@ -47,10 +47,9 @@ class PromiseCopyTest {
                 "a web page of Google's, so the TV goes online for it. The TV itself may send Google usage data, such as " +
                 "which apps you cast from, unless you [switch that " +
                 "off](https://support.google.com/chromecast/answer/6076570) in the Google Home app, the TV's settings or " +
-                "its maker's app; some, like its model, is always sent. While a TV plays, other Android devices on the " +
-                "same Wi-Fi can get a notification that lets them control it too. You can switch that off for the TV, " +
-                "with [Let others control your cast media](https://support.google.com/chromecast/answer/7206638) in the " +
-                "Google Home app, or they can on each device. From your tap on, the library tells Google, encrypted, " +
+                "its maker's app; some, like its model, is always sent. Others on that Wi-Fi may " +
+                "control what plays; the Google Home app has a [switch that takes the controls off their " +
+                "phones](https://support.google.com/chromecast/answer/7206638). From your tap on, the library tells Google, encrypted, " +
                 "about its search for TVs and its connection to one, about your phone, and about the app and the version " +
                 "of the library in it. Google says that this holds nothing that can be traced back to you, is kept for a " +
                 "short time, and is used to see how the library is used and to improve it. Neither you nor KJB can switch " +

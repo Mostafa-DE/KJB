@@ -6,17 +6,22 @@ import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastReasonCodes
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
+import app.lyrify.overnight.AiRunLog
 
 /**
  * [GoogleTv] keeps [TvPort]'s promises over a stand-in for Google's library: which report answers which call, what the TV's
@@ -31,6 +36,16 @@ class GoogleTvCallsTest {
     private var now = 0L
     private val logged = mutableListOf<String>()
     private val port = GoogleTv(tv, { now }, logged::add).also { it.listen(told) }
+
+    /** Each line GoogleTv writes is one the log in Settings knows. */
+    @After
+    fun known() {
+        val file = File.createTempFile("google", ".log")
+        val log = TvLog(AiRunLog(file, { 0 }), "", CoroutineScope(Dispatchers.Unconfined)) { 0 }
+        logged.forEach(log::google)
+        assertEquals("$logged", emptyList<String>(), log.text().lines().filter { "another line" in it })
+        file.delete()
+    }
 
     @Test
     fun `a load is answered once the TV shows its song, not by what it still says of the song before`() {
@@ -458,24 +473,24 @@ class GoogleTvCallsTest {
         assertEquals("started without a tap", 0, tv.starts)
         val tap = async { port.pick(ComponentActivity(), dark = true) }
         runCurrent()
-        assertEquals(1 to 0, tv.starts to tv.chosen)
+        assertEquals(1 to 0, tv.starts to tv.chosen.size)
         assertEquals("a second tap is no failure", true, port.pick(ComponentActivity(), dark = true))
-        assertEquals(1 to 0, tv.starts to tv.chosen)
+        assertEquals(1 to 0, tv.starts to tv.chosen.size)
         tv.started.complete(true)
         assertEquals(true, tap.await())
-        assertEquals(1, tv.chosen)
+        assertEquals(1, tv.chosen.size)
         assertEquals("a tap with the list open", true, port.pick(ComponentActivity(), dark = true))
-        assertEquals(1 to 1, tv.starts to tv.chosen)
+        assertEquals(1 to 1, tv.starts to tv.chosen.size)
         tv.choosing = false
         assertEquals(true, port.pick(ComponentActivity(), dark = true))
-        assertEquals("opened again after it closed", 2, tv.chosen)
+        assertEquals("opened again after it closed", 2, tv.chosen.size)
     }
 
     @Test
     fun `a library that can't start is told as that, opens nothing, and the next tap tries again`() = runTest {
         tv.started.complete(false)
         repeat(2) { assertEquals(false, port.pick(ComponentActivity(), dark = false)) }
-        assertEquals(2 to 0, tv.starts to tv.chosen)
+        assertEquals(2 to 0, tv.starts to tv.chosen.size)
     }
 
     @Test
@@ -517,7 +532,8 @@ class GoogleTvCallsTest {
 
     private fun song(uid: Long, url: String) = TvSong(uid, url, "audio/mpeg", "t", null, null, null, null)
 
-    private class FakeCast : CastSide {
+    /** Google's side, for the tests of what stands on it too. */
+    internal class FakeCast : CastSide {
         lateinit var told: CastTold
         var status: CastStatus? = null
         var items = emptyMap<String, Int>()
@@ -527,8 +543,12 @@ class GoogleTvCallsTest {
         val left = mutableListOf<Boolean>()
         val started = CompletableDeferred<Boolean>()
         var starts = 0
-        var chosen = 0
+
+        /** Over what each list or card opened, and whether in the dark. */
+        val chosen = mutableListOf<Pair<ComponentActivity, Boolean>>()
+        val loaded = mutableListOf<List<TvSong>>()
         override var choosing = false
+        val unanswered get() = waiting.size
         private val waiting = mutableListOf<(CastAnswer) -> Unit>()
         private val posted = mutableListOf<() -> Unit>()
 
@@ -552,11 +572,15 @@ class GoogleTvCallsTest {
         }
 
         override fun choose(activity: ComponentActivity, dark: Boolean) {
-            chosen++
+            chosen += activity to dark
             choosing = true
         }
 
-        override fun load(songs: List<TvSong>, positionMs: Long, play: Boolean, answer: (CastAnswer) -> Unit) = wait(answer)
+        override fun load(songs: List<TvSong>, positionMs: Long, play: Boolean, answer: (CastAnswer) -> Unit) {
+            loaded += songs
+            wait(answer)
+        }
+
         override fun append(songs: List<TvSong>, answer: (CastAnswer) -> Unit) = wait(answer)
         override fun remove(ids: List<Int>, answer: (CastAnswer) -> Unit) {
             removed += ids

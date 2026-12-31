@@ -138,6 +138,9 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
         if (served.add(told.replace(COUNTS, ""))) write("server: $told, ${loadedAt?.let { "${clock() - it} ms after $since" } ?: "before any load"}")
     }
 
+    /** A [line] of [GoogleTv]'s, only as it is known to write it: a code that could be a name keeps the whole line out. */
+    fun google(line: String) = write(line.removePrefix("cast: ").takeIf(GOOGLE::matches) ?: "another line of Google's library")
+
     fun screen(on: Boolean) = write(if (on) "screen on" else "screen off")
 
     /** All that is kept, the oldest first; empty when nothing is. Blocking. */
@@ -204,7 +207,21 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
 
         /** Numbers, constants with an underscore, and the few words alone that are Google's: no title is only those. */
         private const val CODE_PART = """(?:-?\d{1,6}|[A-Z0-9]+(?:_[A-Z0-9]+)+|ERROR|TIMEOUT|CANCELED|INTERRUPTED|FAILED|null)"""
-        private val CODE = Regex("$CODE_PART(?: $CODE_PART){0,4}")
+        private const val CODES = "$CODE_PART(?: $CODE_PART){0,4}"
+        private val CODE = Regex(CODES)
+        private val GOOGLE = Regex(
+            listOf(
+                """(?:Google's library is ready|Google's library didn't start|list of TVs open|first TV seen|TV picked|connected, (?:no IPv4 address|IPv4)), \d+ ms after the tap""",
+                """Google's library did not start \((?:Google Play services: \d+|no answer in \d+ ms|null|[A-Za-z]{1,40}Exception)\)""",
+                """load \d+ failed, $CODES""",
+                """call \d+ refused, unchanged (?:true|false), (?:$CODES|the TV has run out|not connected)""",
+                """connection broke, \d+""",
+                """connection back after \d+ ms""",
+                """ended, -?\d+, reason \d+, asked (?:true|false)""",
+                """the TV's error, $CODES, of (?:no song known|a song of \d+)""",
+                """no volume \([A-Za-z]{1,40}Exception\)""",
+            ).joinToString("|"),
+        )
 
         @Volatile
         private var kept: TvLog? = null

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
@@ -13,9 +15,14 @@ import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
+import app.lyrify.cast.CastAnswer
 import app.lyrify.cast.FakeTv
 import app.lyrify.cast.FakeTvSongs
 import app.lyrify.audio.OutputKind
+import app.lyrify.cast.GoogleTv
+import app.lyrify.cast.GoogleTvCallsTest
+import app.lyrify.cast.GoogleTvTest
+import app.lyrify.cast.HomeAddressTest
 import app.lyrify.cast.TvDoing
 import app.lyrify.cast.TvGraph
 import app.lyrify.cast.TvLeft
@@ -23,6 +30,7 @@ import app.lyrify.cast.TvLog
 import app.lyrify.cast.TvParts
 import app.lyrify.cast.TvReport
 import app.lyrify.cast.TvState
+import app.lyrify.cast.TvTrouble
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
@@ -43,10 +51,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -65,13 +75,18 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAudioTrack
 import org.robolectric.shadows.ShadowPowerManager
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import com.google.android.gms.cast.CastStatusCodes
+import com.google.android.gms.cast.MediaError
+import com.google.android.gms.common.ConnectionResult
 
 /** What the play counter and Remember my place are told by the real service, session and players, over made-up songs. */
 @RunWith(RobolectricTestRunner::class)
@@ -86,6 +101,9 @@ class PlaybackServiceTest {
     private val told = mutableListOf<PlayEvent>()
     private lateinit var service: ServiceController<PlaybackService>
     private lateinit var core: PlayerCore
+
+    /** KJB's own, put back after each test. */
+    private val parts = TvGraph.parts
 
     /** The session's player, as the notification, the lock screen and a car have it. */
     private val player: Player get() = checkNotNull(service.get().onGetSession(ControllerInfo.createTestOnlyControllerInfo(app.packageName, 0, 0, 0, 0, true, Bundle.EMPTY, true))).player
@@ -118,7 +136,8 @@ class PlaybackServiceTest {
         if (::service.isInitialized) service.destroy()
         scope.cancel()
         LibraryGraph.putRepository(null)
-        TvGraph.parts = { null }
+        TvGraph.parts = parts
+        googleTv(null)
         forget()
     }
 
@@ -174,6 +193,72 @@ class PlaybackServiceTest {
         assertNotNull("the service takes no TV", TvGraph.tv.value)
         connect(tv)
         return tv
+    }
+
+    /** The process's own connection to a TV. */
+    private fun googleTv(tv: GoogleTv?) = GoogleTv::class.java.getDeclaredField("made").apply { isAccessible = true }.set(null, tv)
+
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `with KJB's own parts a TV gets the song from the phone, and nothing of Google's starts before a tap`() {
+        GoogleTvTest.Play.services = ConnectionResult.SUCCESS
+        TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
+        val google = GoogleTvCallsTest.FakeCast()
+        googleTv(GoogleTv(google, SystemClock::elapsedRealtime, TvLog.of(app)::google))
+        Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java)).join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.1")
+        // Listed where their files are: KJB opens them itself to hand them out.
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell")).map { it.copy(ref = SongRef(File(folder.root, "${it.title}.wav").path)) }
+        queued(*songs.toTypedArray())
+        player.play()
+        passUntil { player.currentPosition > 2_000 }
+        assertNotNull("the service takes no TV", TvGraph.tv.value)
+        google.told.onNear(true)
+        assertEquals(TvState.Phone(near = true), TvGraph.tv.value?.state?.value)
+        assertEquals("Google's library started", 0, google.starts)
+
+        google.told.onStarting("Rook's TV")
+        google.told.onStarted("Rook's TV", InetAddress.getByName("127.0.0.1") as Inet4Address)
+        // A TV that reaches no song, then one that gets it and can't play it.
+        for ((song, why) in listOf(songs[0] to TvTrouble.CANT_REACH, songs[1] to TvTrouble.CANT_PLAY)) {
+            val before = google.loaded.size
+            var tried = before
+            if (song === songs[1]) player.seekToNext()
+            waitFor("$why") {
+                google.loaded.drop(tried).forEach { load ->
+                    tried++
+                    val url = URI(load.first().url)
+                    if (why == TvTrouble.CANT_PLAY) {
+                        assertArrayEquals(File(song.path).readBytes(), url.toURL().readBytes())
+                    } else {
+                        assertThrows(IOException::class.java) { url.resolve("/none").toURL().readBytes() }
+                    }
+                    pass(100)
+                    repeat(google.unanswered) { google.answer(CastAnswer(CastStatusCodes.FAILED, MediaError.ERROR_TYPE_LOAD_FAILED, "2100 LOAD_FAILED")) }
+                }
+                (TvGraph.tv.value?.state?.value as? TvState.On)?.stuck != null && tried > before
+            }
+            assertEquals(why, (TvGraph.tv.value?.state?.value as TvState.On).stuck?.why)
+        }
+        val log = TvLog.of(app)
+        waitFor("the log") { "server: GET audio 200" in log.text() && "connected, IPv4" in log.text() }
+        assertTrue(log.text(), listOf("Paper", "Tide", "Rook", "127.0", "http", "another line").none { it in log.text() })
+    }
+
+    @Test
+    fun `the song after the one that plays on a TV is in the log once its turn comes`() {
+        TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
+        val tv = onTv(silence("Paper Lantern"), silence("Tide Bell"))
+        passUntil { tv.aloud && tv.uid == core.book.value.current?.items?.get(1)?.uid }
+        val log = TvLog.of(app)
+        waitFor("the next song in the log") { "next song: " in log.text() }
+    }
+
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `without Google Play services the player has no TV, so there is no sign`() {
+        GoogleTvTest.Play.services = ConnectionResult.SERVICE_MISSING
+        queued(silence("Paper Lantern"))
+        assertNull(TvGraph.tv.value)
     }
 
     private fun connect(tv: FakeTv) {

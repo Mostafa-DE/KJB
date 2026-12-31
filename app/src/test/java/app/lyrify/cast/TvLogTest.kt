@@ -162,6 +162,17 @@ class TvLogTest {
     }
 
     @Test
+    fun `of Google's library the log takes codes, times and an exception's name, and nothing else`() {
+        val lines = listOf(
+            "Google's library did not start (Google Play services: 2)", "Google's library did not start (IllegalStateException)",
+            "Google's library did not start (no answer in 10000 ms)", "no volume (IOException)", "ended, 2055, reason 2, asked true",
+        )
+        val log = log()
+        (lines + listOf("TV picked, Wren's TV", "load 1 failed, Paper Lantern", "no volume (http://192.0.2.1/a)")).forEach { log.google("cast: $it") }
+        assertEquals(lines + List(3) { "another line of Google's library" }, log.lines())
+    }
+
+    @Test
     fun `each line the server writes is told in its own words`() {
         val lines = listOf(
             "GET application 206, last", "HEAD image 200", "404", "hung up on IPv4, another network, the phone's own address, nothing handed out yet",

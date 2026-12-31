@@ -41,7 +41,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.children
+import androidx.mediarouter.R as MediaRouterR
+import app.lyrify.cast.GoogleTv
+import app.lyrify.cast.GoogleTvCallsTest
 import app.lyrify.cast.Tv
+import app.lyrify.cast.TvGraph
 import app.lyrify.cast.TvLeft
 import app.lyrify.cast.TvState
 import app.lyrify.cast.TvStuck
@@ -67,10 +72,12 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
+import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.PlayerUiSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.ThemeChoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -85,8 +92,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
 
 /** Playing on a TV as the player and the top bars show it, over a TV of the test's own. Made-up names only. */
 @RunWith(RobolectricTestRunner::class)
@@ -287,6 +298,58 @@ class TvScreensTest {
         compose.waitForIdle()
         assertEquals(listOf("pick", "pick"), done)
     }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aTapOnTheSignIsGooglesListOverThisActivityInKjbsThemeOnceTheLibraryIsThere() {
+        val google = GoogleTvCallsTest.FakeCast()
+        val kept = GoogleTv::class.java.getDeclaredField("made").apply { isAccessible = true }
+        kept.set(null, GoogleTv(google, { 0 }) {})
+        TvGraph.put(tv)
+        try {
+            StartCopy.write(compose.activity, DisplaySettings(theme = ThemeChoice.DARK))
+            compose.setContent {
+                val toasts = remember { ToastState() }
+                CompositionLocalProvider(
+                    LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) },
+                    LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalToasts provides toasts,
+                ) {
+                    LyrifyTheme { LyrifyTopBar(title = { Text("Amber Lantern") }) }
+                }
+            }
+            compose.waitForIdle()
+            assertEquals("before the tap", 0, google.starts)
+            compose.onNodeWithContentDescription(SIGN).performClick()
+            compose.waitForIdle()
+            assertEquals("the library not there yet", 1 to 0, google.starts to google.chosen.size)
+            google.started.complete(true)
+            compose.waitForIdle()
+            assertEquals(listOf(compose.activity to true), google.chosen)
+
+            for ((state, picture) in listOf(
+                TvState.Phone(near = true) to MediaRouterR.drawable.ic_mr_button_disconnected_dark,
+                TvState.Connecting(null) to MediaRouterR.drawable.mr_button_connecting_dark,
+                TvState.On(null) to MediaRouterR.drawable.ic_mr_button_connected_30_dark,
+                TvState.Lost(null) to MediaRouterR.drawable.ic_mr_button_connected_30_dark,
+            )) {
+                state(state)
+                assertEquals("$state", listOf(picture), pictures().map { shadowOf(it.drawable).createdFromResId })
+                assertTrue("$state, in the bar's colour", pictures().all { it.imageTintList != null })
+            }
+            // No Google Play services here, so there is no TV to pick.
+            kept.set(null, null)
+            var failed = 0
+            compose.runOnIdle { AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).pickTv { failed++ } }
+            compose.waitForIdle()
+            assertEquals("told that nothing started", 1, failed)
+        } finally {
+            TvGraph.put(null)
+            kept.set(null, null)
+        }
+    }
+
+    /** Android's own pictures on the page: the sign's. */
+    private fun pictures(view: View = compose.activity.window.decorView): List<ImageView> =
+        listOfNotNull(view as? ImageView) + (view as? ViewGroup)?.children.orEmpty().flatMap { pictures(it) }
 
     @Test(timeout = TIMEOUT_MS)
     fun theTopLineSaysWhereTheMusicIs() {

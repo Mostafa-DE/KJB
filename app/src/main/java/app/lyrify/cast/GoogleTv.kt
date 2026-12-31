@@ -85,20 +85,25 @@ suspend fun googleCast(
 ): CastContext? {
     check(Looper.getMainLooper().isCurrentThread) { "Google's Cast library is for the main thread" }
     val services = playServices(context)
-    if (services != ConnectionResult.SUCCESS) return notStarted("Google Play services: $services")
+    if (services != ConnectionResult.SUCCESS) return notStarted(context, "Google Play services: $services")
     val starting = try {
         start()
     } catch (e: IllegalStateException) {
-        return notStarted(e.javaClass.simpleName)
+        return notStarted(context, e.javaClass.simpleName)
     }
-    val started = withTimeoutOrNull(START_MS) { starting.done() } ?: return notStarted("no answer in $START_MS ms")
-    return if (started.isSuccessful) started.result else notStarted("${started.exception?.javaClass?.simpleName}")
+    val started = withTimeoutOrNull(START_MS) { starting.done() } ?: return notStarted(context, "no answer in $START_MS ms")
+    return if (started.isSuccessful) started.result else notStarted(context, "${started.exception?.javaClass?.simpleName}")
 }
+
+/** Whether this phone has the Google Play services that casting needs; starts nothing. */
+fun canCast(context: Context): Boolean = playServices(context) == ConnectionResult.SUCCESS
 
 private fun playServices(context: Context): Int = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
 
-private fun notStarted(why: String): CastContext? {
-    Log.w(LOG_TAG, "cast: Google's library did not start ($why)")
+private fun notStarted(context: Context, why: String): CastContext? {
+    val line = "cast: Google's library did not start ($why)"
+    Log.w(LOG_TAG, line)
+    TvLog.of(context).google(line)
     return null
 }
 
@@ -478,8 +483,10 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
          * The one of this process, for the player's service and the screens alike: a tap must reach the one the service
          * listens to. Null on a phone without Google Play services. Making it starts nothing of Google's.
          */
-        fun of(context: Context, log: (String) -> Unit): GoogleTv? = made ?: context.applicationContext.takeIf { playServices(it) == ConnectionResult.SUCCESS }
-            ?.let { GoogleTv(GoogleCast(it, log), SystemClock::elapsedRealtime, log) }?.also { made = it }
+        fun of(context: Context): GoogleTv? = made ?: context.applicationContext.takeIf(::canCast)?.let {
+            val log = TvLog.of(it)::google
+            GoogleTv(GoogleCast(it, log), SystemClock::elapsedRealtime, log)
+        }?.also { made = it }
 
         /** A call that a later one took the place of: the later one's answer is its own. */
         private val REPLACED = setOf(CastStatusCodes.REPLACED, CastStatusCodes.CANCELED)

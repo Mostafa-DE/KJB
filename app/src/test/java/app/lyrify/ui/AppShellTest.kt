@@ -89,6 +89,7 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.addon.KjbAddons
+import app.lyrify.cast.GoogleTvTest
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
@@ -201,6 +202,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.media.CurrentTrack
 import app.lyrify.media.Player
+import com.google.android.gms.common.ConnectionResult
 
 /**
  * The shell's kept roots and the tab it opens on next time (area council u1, 2026-12-02): a dock destination's root
@@ -334,11 +336,13 @@ class AppShellTest {
     }
 
     @Test
+    @Config(shadows = [GoogleTvTest.Play::class], instrumentedPackages = ["com.google.android.gms.common"])
     fun androidsFeaturesAreAllOnSoItsAppHidesNothing() {
         // The graph MainActivity builds; read by its text, so a flag added later is checked too (IosShellTest's mirror).
         val graph = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState())
-        // Casting is the phone's: Google Play services may be missing.
-        val features = graph.features.copy(casting = true).toString()
+        // Casting is the phone's: Google Play services are there.
+        GoogleTvTest.Play.services = ConnectionResult.SUCCESS
+        val features = graph.features.toString()
         assertFalse(features, "=false" in features)
         // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
         assertSame(HuddleGraph.files(compose.activity), graph.songFiles)

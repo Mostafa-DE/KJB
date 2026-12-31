@@ -3,11 +3,16 @@ package app.lyrify.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Resources
+import android.graphics.drawable.AnimationDrawable
 import android.media.MediaRouter2
 import android.os.Build
 import android.provider.Settings as SystemSettings
+import android.widget.ImageView
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
@@ -15,10 +20,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.lifecycleScope
+import androidx.mediarouter.R as MediaRouterR
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.audio.LiveEq
@@ -28,8 +37,11 @@ import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.ChapterReader
 import app.lyrify.books.Media3Chapters
+import app.lyrify.cast.GoogleTv
 import app.lyrify.cast.Tv
+import app.lyrify.cast.TvGraph
 import app.lyrify.cast.TvState
+import app.lyrify.cast.canCast
 import app.lyrify.data.LedgerEntry
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
@@ -71,8 +83,8 @@ import app.lyrify.stats.TargetKind
 import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.tags.NameKind
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.datetime.YearMonth
 import kotlinx.datetime.toJavaYearMonth
 
@@ -83,13 +95,16 @@ class AndroidUiGraph(
     resources: Resources,
     toasts: ToastState,
 ) : UiGraph {
-    override val features: UiFeatures = UiFeatures(
-        ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
-        lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
-        books = true, newPlaylists = true, backupFiles = true, playerSound = true, mediaService = true, phoneAccess = true, crashReports = true,
-        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, wakesItself = true, tools = true, casting = false,
-    )
+    // Made at its first use: Google Play services are not asked for as the app starts.
+    override val features: UiFeatures by lazy {
+        UiFeatures(
+            ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
+            lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
+            huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
+            books = true, newPlaylists = true, backupFiles = true, playerSound = true, mediaService = true, phoneAccess = true, crashReports = true,
+            lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, wakesItself = true, tools = true, casting = canCast(context),
+        )
+    }
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
     override val settings: SettingsStore get() = Lyrify.settings(context)
@@ -275,12 +290,31 @@ class AndroidUiGraph(
 
     override val outputButton: (@Composable (Modifier, Color) -> Unit)? = null
 
-    override val tv: StateFlow<Tv?> = MutableStateFlow(null)
+    override val tv: StateFlow<Tv?> get() = TvGraph.tv
 
     @Composable
-    override fun TvIcon(state: TvState, tint: Color) = Unit
+    override fun TvIcon(state: TvState, tint: Color) {
+        val reduced = LocalReducedMotion.current
+        AndroidView(::ImageView, Modifier.fillMaxSize()) { view ->
+            // Google's own, for its sign may look no other way; the connecting one moves by itself once started.
+            view.setImageResource(
+                when (state) {
+                    is TvState.Phone -> MediaRouterR.drawable.ic_mr_button_disconnected_dark
+                    is TvState.Connecting -> MediaRouterR.drawable.mr_button_connecting_dark
+                    is TvState.On, is TvState.Lost -> MediaRouterR.drawable.ic_mr_button_connected_30_dark
+                },
+            )
+            view.imageTintList = ColorStateList.valueOf(tint.toArgb())
+            if (!reduced) (view.drawable as? AnimationDrawable)?.start()
+        }
+    }
 
-    override fun pickTv(onFailed: () -> Unit) = Unit
+    override fun pickTv(onFailed: () -> Unit) {
+        // Only MainActivity's screens have the sign.
+        val activity = context as? ComponentActivity ?: return
+        val dark = themeVariant(StartCopy.read(activity), activity.resources.configuration.isNightModeActive).dark
+        activity.lifecycleScope.launch { if (GoogleTv.of(activity)?.pick(activity, dark) != true) onFailed() }
+    }
 
     @Composable
     override fun rememberRecapDue(settings: Settings): State<RecapDue?> = app.lyrify.ui.rememberRecapDue(settings)
