@@ -105,6 +105,9 @@ interface PlaybackEngine : PlayerPort {
 
     fun setPlaybackParameters(parameters: PlaybackParameters)
 
+    /** A [seek] the person made (Next, Previous, a pick in the session): one off a song that couldn't play goes on playing. */
+    fun jump(index: Int, positionMs: Long) = seek(index, positionMs)
+
     fun setPlayWhenReady(play: Boolean)
 
     /**

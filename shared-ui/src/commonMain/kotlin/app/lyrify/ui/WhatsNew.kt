@@ -416,7 +416,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
         // Every card measured, so the sheet keeps the tallest one's height as they turn; TalkBack reaches the one shown only.
         HorizontalPager(pager, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 20.dp, beyondViewportPageCount = cards.size, verticalAlignment = Alignment.Top) { page ->
             val shown = cards[page].second
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = if (page == pager.currentPage) Modifier else Modifier.clearAndSetSemantics {}) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = if (page == at) Modifier else Modifier.clearAndSetSemantics {}) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -431,7 +431,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
             }
         }
         StepDots(
-            pager.currentPage + 1,
+            at + 1,
             cards.size,
             Modifier.align(Alignment.CenterHorizontally).clearAndSetSemantics {
                 contentDescription = count

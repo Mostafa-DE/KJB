@@ -414,7 +414,7 @@ class LyrifyPlayer(
         if (other != null) moveOf(seekCommand)?.let { core.moved(other, it) }
         seeking = true
         try {
-            engine.seek(seek.index, if (positionMs == C.TIME_UNSET) 0 else positionMs)
+            engine.jump(seek.index, if (positionMs == C.TIME_UNSET) 0 else positionMs)
         } finally {
             seeking = false
         }

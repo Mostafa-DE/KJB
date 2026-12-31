@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.books.inBook
+import app.lyrify.books.isBookPart
 import app.lyrify.cast.Tv
 import app.lyrify.cast.TvLeft
 import app.lyrify.cast.TvState
@@ -22,7 +23,6 @@ import app.lyrify.cast.TvTrouble
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.clip
 import app.lyrify.player.PlayerUi
-import app.lyrify.player.music
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.cast_cant_play
@@ -201,10 +201,12 @@ internal fun TvToasts(names: LibrarySettings) {
                 }
                 kept.last = what
                 if (next) {
-                    val ahead = graph.player.ui.value?.let { ui -> upNext(ui.queue, ui.repeat)?.let { ui.library?.song(it.song.path) } }
+                    val phoneOnly = graph.player.ui.value?.let { ui ->
+                        upNext(ui.queue, ui.repeat)?.song?.let { ref -> ui.library?.resolver?.find(ref)?.isPodcast == true || isBookPart(ref.path, ui.library) }
+                    }
                     graph.player.next()
-                    // Stuck, the player stands paused, and the next song would too. A podcast stays so, and Play would say it twice.
-                    if (ahead == null || music(ahead)) graph.player.play()
+                    // Stuck, the player stands paused, and the next song would too. A podcast or a book's part stays so, and Play would say it twice.
+                    if (phoneOnly != true) graph.player.play()
                 }
             }
         }

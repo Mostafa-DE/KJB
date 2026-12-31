@@ -22,7 +22,6 @@ import app.lyrify.crash.CrashReport
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -120,6 +119,7 @@ class CrashReportsSheetTest {
     @Test(timeout = 60_000)
     fun `Clear clears the log of a TV session too when the sheet is closed meanwhile`() {
         var open by mutableStateOf(true)
+        store.write(CrashReport(1_000, "4.7", "16", "Made up", mainThread = true, trace = "java.lang.IllegalStateException: made up"))
         log.state(TvState.Connecting("Living Room"))
         compose.waitUntil("the log is written", 10_000) { "connecting" in log.text() }
         compose.setContent { CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme {
@@ -131,22 +131,20 @@ class CrashReportsSheetTest {
         waitFor(ROW)
         tap("Clear")
         waitFor("Clear", count = 2)
-        // The phone's storage is slow: every thread for it is held.
-        val slow = CountDownLatch(1)
-        repeat(maxOf(64, Runtime.getRuntime().availableProcessors())) { CoroutineScope(Dispatchers.IO).launch { slow.await() } }
+        // The log's own writer is held, so Clear takes the crashes and waits there.
+        val held = CountDownLatch(1)
+        (TvLog::class.java.getDeclaredField("scope").apply { isAccessible = true }.get(log) as CoroutineScope).launch { held.await() }
         try {
             compose.onAllNodesWithText("Clear")[1].performClick()
-            compose.waitForIdle()
+            compose.waitUntil("the crashes are cleared", 10_000) { compose.waitForIdle(); store.list().isEmpty() }
             open = false
-            compose.waitForIdle()
+            // The row has read what is kept as the sheet closed, before Clear is through.
+            waitFor("No crashes, and a TV log")
         } finally {
-            slow.countDown()
+            held.countDown()
         }
-        // The row read what is kept as the sheet closed, before Clear was through.
-        Thread.sleep(500)
-        runCatching { compose.waitUntil(5_000) { compose.waitForIdle(); log.text().isEmpty() } }
-        assertEquals("", log.text())
         waitFor("None")
+        assertEquals("", log.text())
     }
 
     @Test(timeout = 60_000)

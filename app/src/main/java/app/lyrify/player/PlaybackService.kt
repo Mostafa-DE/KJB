@@ -227,7 +227,7 @@ class PlaybackService : MediaLibraryService() {
             val ahead = PlayerGraph.extras(this).let { extras ->
                 combine(extras.state, extras.sleep) { state, sleep -> if (state.part != null) 0 else (sleep as? SleepTimer.BySongs)?.let { it.left - 1 } ?: Int.MAX_VALUE }.distinctUntilChanged()
             }
-            TvCasting(parts, phone, ::mediaItem, { !music(it.song) || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, ahead, stayAwake(this, "KJB:tv", AWAKE_MS), scope, SystemClock::elapsedRealtime, TvLog.of(this))
+            TvCasting(parts, phone, ::mediaItem, { it.song.isPodcast || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, ahead, stayAwake(this, "KJB:tv", AWAKE_MS), scope, SystemClock::elapsedRealtime, TvLog.of(this))
         }
         engine = casting?.engine ?: phone
         TvGraph.put(casting)

@@ -25,6 +25,7 @@ import app.lyrify.Lyrify
 import app.lyrify.cast.FakeTv
 import app.lyrify.cast.FakeTvSongs
 import app.lyrify.audio.OutputKind
+import app.lyrify.books.BookMarks
 import app.lyrify.cast.GoogleTv
 import app.lyrify.cast.GoogleTvCallsTest
 import app.lyrify.cast.GoogleTvTest
@@ -36,6 +37,7 @@ import app.lyrify.cast.TvLog
 import app.lyrify.cast.TvParts
 import app.lyrify.cast.TvReport
 import app.lyrify.cast.TvState
+import app.lyrify.cast.TvStuck
 import app.lyrify.cast.TvTrouble
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
@@ -120,9 +122,9 @@ class PlaybackServiceTest {
     private val player: Player get() = checkNotNull(service.get().onGetSession(ControllerInfo.createTestOnlyControllerInfo(app.packageName, 0, 0, 0, 0, true, Bundle.EMPTY, true))).player
 
     /** The service with [songs] in its queue, paused on the first; what it tells the play counter goes to [told]. */
-    private fun queued(vararg songs: Song) {
+    private fun queued(vararg songs: Song, marks: BookMarks = BookMarks()) {
         source.result = SongsRead.Songs(songs.toList())
-        LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope, io = Dispatchers.Main, compute = Dispatchers.Main))
+        LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope, io = Dispatchers.Main, compute = Dispatchers.Main, marks = flowOf(marks)))
         forget()
         core = PlayerGraph.core(app)
         waitFor("the queues") { core.ready.value }
@@ -194,10 +196,10 @@ class PlaybackServiceTest {
     }
 
     /** A TV picked while the first song plays, the queue being [songs]. */
-    private fun onTv(vararg songs: Song, lengthOf: (Long) -> Long = { 20_000 }): FakeTv {
+    private fun onTv(vararg songs: Song, marks: BookMarks = BookMarks(), lengthOf: (Long) -> Long = { 20_000 }): FakeTv {
         val tv = FakeTv(scope, SystemClock::elapsedRealtime, lengthOf)
         TvGraph.parts = { TvParts(tv) { _, _ -> flowOf(FakeTvSongs()) } }
-        queued(*songs)
+        queued(*songs, marks = marks)
         player.play()
         passUntil { player.currentPosition > 2_000 }
         told.clear()
@@ -394,6 +396,24 @@ class PlaybackServiceTest {
     }
 
     @Test
+    fun `a stuck song whose file is gone leaves the queue, and the one after it waits for Play`() {
+        val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"), silence("Wind Chime"))
+        val tv = onTv(*songs)
+        val uids = core.book.value.current!!.items.map { it.uid }
+        tv.cantPlay = setOf(uids[1])
+        player.seekToNext()
+        waitFor("the second song to be stuck") { (TvGraph.tv.value?.state?.value as? TvState.On)?.stuck?.uid == uids[1] }
+        source.result = SongsRead.Songs(listOf(songs[0], songs[2]))
+        source.stampNow = "v1:2"
+        LibraryGraph.repository(app).refresh()
+        waitFor("the third song") { tv.uid == uids[2] && tv.doing != TvDoing.LOADING }
+        pass(2_000)
+        assertFalse("nobody asked for it", tv.aloud || player.playWhenReady)
+        player.play()
+        waitFor("its Play") { tv.aloud && tv.uid == uids[2] && player.isPlaying }
+    }
+
+    @Test
     fun `a song queued next while the TV's connection is broken plays there next, and one that ended meanwhile is a finished play`() {
         val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"), silence("Wind Chime"))
         val tv = onTv(*songs)
@@ -438,10 +458,27 @@ class PlaybackServiceTest {
         val extras = PlayerGraph.extras(app)
         waitFor("song state") { extras.readable }
         extras.change { it.withPlace(mix.ref, 1_390_000) }
-        waitFor("the mix") { finished().size == 1 && tv.aloud }
-        pass(3_000)
+        waitFor("the mix at its place") { finished().size == 1 && tv.aloud && minOf(tv.positionMs, player.currentPosition) >= 1_390_000 }
         assertTrue("${tv.positionMs}", tv.positionMs in 1_390_000L..1_396_000L)
         assertTrue("${player.currentPosition}", player.currentPosition in 1_390_000L..1_396_000L)
+    }
+
+    @Test
+    fun `a file marked Not a book goes to the TV like any song, a podcast and a book's part stay on the phone`() {
+        val mix = silence("Tide Bell").copy(isAudiobook = true)
+        val podcast = silence("Wind Chime").copy(isPodcast = true)
+        val part = silence("Night Ferry")
+        val tv = onTv(silence("Paper Lantern"), mix, podcast, part, marks = BookMarks(songs = setOf(part.path), notSongs = setOf(mix.path)))
+        val uids = core.book.value.current!!.items.map { it.uid }
+        fun stuck() = (TvGraph.tv.value?.state?.value as? TvState.On)?.stuck
+        player.seekToNext()
+        waitFor("the second song's turn") { stuck() != null || tv.aloud && tv.uid == uids[1] }
+        assertNull(stuck())
+        for (uid in uids.drop(2)) {
+            player.seekToNext()
+            waitFor("the next one's turn") { stuck()?.uid == uid || tv.aloud && tv.uid == uid }
+            assertEquals(TvStuck(uid, TvTrouble.PHONE_ONLY), stuck())
+        }
     }
 
     @Test
@@ -457,7 +494,7 @@ class PlaybackServiceTest {
     @Test
     fun `back from the TV a song plays at the speed its sheet shows, not at that of the song before`() {
         val songs = arrayOf(silence("Paper Lantern"), silence("Tide Bell"))
-        onTv(*songs)
+        val tv = onTv(*songs)
         val phone = service.get().playbackEngine
         val extras = PlayerGraph.extras(app)
         waitFor("song state") { extras.readable }
@@ -465,8 +502,9 @@ class PlaybackServiceTest {
         waitFor("the first song's speed") { phone.playbackParameters.speed == 1.5f }
         assertEquals("the TV plays it as it is", 1f, player.playbackParameters.speed)
         player.seekToNext()
-        pass(2_000)
+        waitFor("the second song") { tv.aloud && tv.uid == core.book.value.current!!.items[1].uid && player.isPlaying }
         checkNotNull(TvGraph.tv.value).leave()
+        waitFor("the queue on the phone") { phone.loaded.size == 2 }
         pass(500)
         assertEquals(1, player.currentMediaItemIndex)
         assertEquals(1f, phone.playbackParameters.speed)
@@ -608,7 +646,7 @@ class PlaybackServiceTest {
         val tv = onTv(silence("Paper Lantern"))
         passUntil { player.currentPosition > 6_000 }
         service.destroy()
-        assertEquals("leave true", tv.calls.last { it.startsWith("leave") })
+        assertEquals("leave true", tv.calls.lastOrNull { it.startsWith("leave") })
         assertNull("the port may outlive it", tv.listener)
         assertNull(TvGraph.tv.value)
         assertTrue("${core.book.value.current?.positionMs}", core.book.value.current!!.positionMs in 6_000L..7_000L)

@@ -111,6 +111,10 @@ class TvEngine(
     /** When a song failed that the TV doesn't name, since the last load. */
     private var failedAt: Long? = null
 
+    /** The TV was asked for its word on that failure by this call; the song playing going on after it, the failure is of one to come. */
+    private var failedCall = 0L
+    private var failedAhead = false
+
     /** The TV goes from the song before to the one playing by itself: it may take neither a pause nor a jump till that plays or stands paused. */
     private var changing = false
 
@@ -144,6 +148,9 @@ class TvEngine(
     private var playOwed = false
     private var seekOwed = false
 
+    /** The TV refused the last pause, and is asked for it once more. */
+    private var pausedAgain = false
+
     /** The last load was refused, or its answer lost: the TV's next word says whether it took it. */
     private var loadRefused = false
 
@@ -155,6 +162,9 @@ class TvEngine(
     private var heardAt = 0L
     private var baseMs = 0L
     private var since = 0L
+
+    /** When the connection last broke. */
+    private var lostAt = 0L
 
     /** When the connection broke while a song played, and how long it was broken, till the TV's first word after. */
     private var brokeAt: Long? = null
@@ -262,10 +272,7 @@ class TvEngine(
 
     override fun seek(index: Int, positionMs: Long) = turn {
         if (index !in queue.indices) return@turn
-        if (index != this.index) {
-            if (phase == Phase.STUCK) playWhenReady = goesOn
-            return@turn start(index, positionMs)
-        }
+        if (index != this.index) return@turn start(index, positionMs)
         val from = this.positionMs
         baseMs = positionMs
         since = clock()
@@ -280,6 +287,11 @@ class TvEngine(
         }
     }
 
+    override fun jump(index: Int, positionMs: Long) {
+        if (phase == Phase.STUCK && index != this.index && index in queue.indices) playWhenReady = goesOn
+        seek(index, positionMs)
+    }
+
     override fun setPlayWhenReady(play: Boolean) = turn {
         goesOn = false
         // After Stop, as the phone's player: it makes itself ready.
@@ -290,6 +302,7 @@ class TvEngine(
         if (play == playWhenReady) return@turn
         rest()
         playWhenReady = play
+        pausedAgain = false
         when {
             phase == Phase.IDLE || phase == Phase.ENDED || loading?.isActive == true -> Unit
             given.isEmpty() -> if (play && index >= 0) give()
@@ -349,6 +362,7 @@ class TvEngine(
     fun broken() = turn {
         lost = true
         behind = true
+        lostAt = clock()
         brokeAt = if (isPlaying) clock() else null
         stopWaiting()
         val sure = given.takeWhile { it.call <= answered }.size
@@ -361,6 +375,8 @@ class TvEngine(
 
     /** The TV takes calls: a new connection, or the one from before ([back]), where it says how it stands. */
     fun connected(back: Boolean) = turn {
+        // Nothing was heard meanwhile: a failure is as fresh as it was.
+        if (lost) failedAt = failedAt?.let { it + clock() - lostAt }
         lost = false
         if (!back) {
             holding = false
@@ -389,7 +405,13 @@ class TvEngine(
     fun refused(call: Long, code: String?) = turn {
         log.refused(call, code)
         if (lost) return@turn
-        if (call == loadCall) loadRefused = true
+        if (call == loadCall) {
+            loadRefused = true
+        } else if (call == playCall && !playWhenReady && !pausedAgain) {
+            // It was going to the next song, say: a sleep timer that is over by now asks no second time itself.
+            pausedAgain = true
+            playOwed = true
+        }
         if (given.isNotEmpty() && call in removals) {
             anew = true
             // Alone, or a TV that takes no changes would get the song playing anew without end.
@@ -403,16 +425,18 @@ class TvEngine(
     /** The TV couldn't play the song [uid] that [call] handed it; one of a load that is gone by now is no news. */
     fun failed(uid: Long?, call: Long?, code: String?) = turn {
         val at = given.indexOfFirst { it.call == call && it.item.uid == uid }
-        log.failed(uid, code)
+        // The TV went on to that song before it said so.
+        val next = at == 1 && endedItself()
+        log.failed(uid.takeIf { at == 0 || next }, code)
         when {
             // Which one it doesn't say: how it stands does.
             call == null -> {
                 failedAt = clock()
-                if (!lost) port.ask()
+                failedAhead = false
+                failedCall = if (lost) Long.MAX_VALUE else port.ask()
             }
             at == 0 -> stick(refusal())
-            // It went on to that song before it said so.
-            at == 1 && endedItself() -> {
+            next -> {
                 goOn(natural = true, 0)
                 stick(refusal())
             }
@@ -444,7 +468,8 @@ class TvEngine(
         gaveBack()
         if (loadRefused) {
             loadRefused = false
-            if (report.uid != given.first().item.uid) return turn { stick(TvTrouble.NO_ANSWER) }
+            // Idle, though on the same song: the round of Repeat one before this one.
+            if (report.doing == TvDoing.IDLE || report.uid != given.first().item.uid) return turn { stick(TvTrouble.NO_ANSWER) }
         }
         val at = when {
             report.uid != null -> given.indexOfFirst { it.item.uid == report.uid }
@@ -454,8 +479,9 @@ class TvEngine(
         // One picked with a remote that failed is loaded once more, and is then the one that is stuck.
         val picked = report.doing != TvDoing.IDLE || report.idle == TvIdle.FAILED && report.uid in loaded
         if (at < 0 && picked || given.take(at + 1).any { it.item.uid !in loaded }) return elsewhere(report)
-        // Left before its end, just after one failed: the TV couldn't play it and went past it.
-        val passed = failedAt?.let { clock() - it <= FAILED_MS } == true && (at > 1 || at == 1 && !endedItself())
+        if (at == 0 && report.answered >= failedCall && (report.doing == TvDoing.PLAYING || report.doing == TvDoing.PAUSED)) failedAhead = true
+        // Left before its end, just after one failed: the TV couldn't play it and went past it. A next song after one that had played on is the remote's.
+        val passed = failedAt?.let { clock() - it <= FAILED_MS } == true && (at > 1 || at == 1 && !failedAhead && !endedItself())
         // Songs that passed while the phone heard nothing: each is told of on its own.
         for ((hop, next) in given.drop(1).take(if (passed) at - 1 else at).withIndex()) {
             turn { goOn(natural = hop > 0 || endedItself(), if (hop == at - 1) report.positionMs ?: 0 else 0) }

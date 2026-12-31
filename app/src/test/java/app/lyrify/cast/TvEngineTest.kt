@@ -183,10 +183,13 @@ class TvEngineTest {
         val before = rig.tv.answered
         rig.engine.seek(4, 0)
         rig.told()
-        rig.tv.say(TvReport(before, TvDoing.PLAYING, 2, 50_000, 200_000))
-        rig.tv.say(TvReport(before, TvDoing.IDLE, 1, 0, idle = TvIdle.FINISHED))
-        rig.run(60)
-        rig.tv.say(TvReport(before, TvDoing.IDLE, 1, 0, idle = TvIdle.FINISHED))
+        val thrown = runCatching {
+            rig.tv.say(TvReport(before, TvDoing.PLAYING, 2, 50_000, 200_000))
+            rig.tv.say(TvReport(before, TvDoing.IDLE, 1, 0, idle = TvIdle.FINISHED))
+            rig.run(60)
+            rig.tv.say(TvReport(before, TvDoing.IDLE, 1, 0, idle = TvIdle.FINISHED))
+        }.exceptionOrNull()
+        assertNull("the old words are passed over", thrown)
         assertEquals(5L, rig.playing)
         assertEquals(0, rig.engine.positionMs)
         rig.run(2_000)
@@ -241,6 +244,23 @@ class TvEngineTest {
     }
 
     @Test
+    fun `a next round of Repeat one that the TV refuses stands stuck, no lap told after it`() = runTest {
+        for ((songs, repeat) in listOf(3 to Repeat.ONE, 1 to Repeat.ALL)) {
+            val rig = Rig(this, songs)
+            rig.engine.setRepeat(repeat)
+            rig.play(positionMs = 195_000)
+            rig.told()
+            // Past the last look at the TV before the song ends: the next call is the round's load.
+            rig.run(3_200)
+            rig.tv.next = FakeTv.Fate.REFUSED
+            rig.run(2_000)
+            assertEquals(listOf("start 1 lap natural"), rig.told())
+            assertEquals(TvStuck(1, TvTrouble.NO_ANSWER), rig.engine.stuck.value)
+            assertFalse(rig.engine.playWhenReady)
+        }
+    }
+
+    @Test
     fun `Repeat all goes round, and no song is on the TV twice`() = runTest {
         val rig = Rig(this, songs = 3)
         rig.engine.setRepeat(Repeat.ALL)
@@ -248,7 +268,7 @@ class TvEngineTest {
         assertEquals(listOf("load [2] 195000 true", "append [3]", "append [1]"), rig.asked())
         rig.run(410_000)
         assertEquals(listOf("start 2", "start 3 natural", "start 1 natural", "start 2 natural"), rig.told())
-        assertEquals(listOf(1L, 2L, 3L), rig.tv.has.map { it.uid }.takeLast(3).sorted())
+        assertEquals(listOf(2L, 3L, 1L, 2L, 3L, 1L), rig.tv.has.map { it.uid })
         // Turned off again: what comes round goes.
         rig.asked()
         rig.engine.setRepeat(Repeat.OFF)
@@ -347,7 +367,7 @@ class TvEngineTest {
             rig.run(1_000)
             assertEquals(TvStuck(2, TvTrouble.CANT_PLAY), rig.engine.stuck.value)
             if (paused == "since") rig.engine.setPlayWhenReady(false)
-            rig.engine.seek(2, 0)
+            rig.engine.jump(2, 0)
             rig.run(1_000)
             assertEquals(3L, rig.tv.uid)
             assertEquals("paused $paused", paused == "never", rig.tv.aloud && rig.engine.isPlaying)
@@ -925,9 +945,43 @@ class TvEngineTest {
         later.told()
         later.tv.events.onFailed(null, null, "one of them")
         later.run(15_000)
-        later.tv.say(TvReport(later.tv.answered, TvDoing.PLAYING, 2, 500))
-        assertEquals("Next on the remote", listOf("start 2"), later.told())
+        later.tv.say(TvReport(later.tv.answered, TvDoing.PLAYING, 3, 500))
+        assertEquals("Next twice on the remote", listOf("start 2", "start 3 natural"), later.told())
         assertNull(later.engine.stuck.value)
+    }
+
+    @Test
+    fun `a song to come that failed without a name leaves Next on the remote alone, the one playing is still said`() = runTest {
+        /** Where a failure without a name leaves the TV: on [next], the song before having played on till then or not. */
+        fun after(playedOn: Boolean, next: Long) = Rig(this).apply {
+            play(positionMs = 60_000)
+            told()
+            tv.events.onFailed(null, null, "one of them")
+            if (playedOn) run(1_000) else tv.say()
+            tv.say(TvReport(tv.answered, TvDoing.PLAYING, next, 500))
+        }
+        val skipped = after(playedOn = true, next = 2)
+        assertNull(skipped.engine.stuck.value)
+        assertEquals(listOf("start 2"), skipped.told())
+        assertTrue(skipped.engine.isPlaying)
+        assertEquals("passed by the TV", TvStuck(2, TvTrouble.CANT_PLAY), after(playedOn = true, next = 3).engine.stuck.value)
+        assertEquals("an old word of it", TvStuck(1, TvTrouble.CANT_PLAY), after(playedOn = false, next = 2).engine.stuck.value)
+    }
+
+    @Test
+    fun `a failure without a name is not forgotten while the connection is broken`() = runTest {
+        val rig = Rig(this)
+        rig.play(positionMs = 193_000)
+        rig.told()
+        rig.tv.events.onFailed(null, null, "one of them")
+        rig.tv.cut = true
+        rig.engine.broken()
+        rig.run(15_000)
+        rig.tv.cut = false
+        rig.engine.connected(back = true)
+        rig.tv.say(TvReport(rig.tv.answered, TvDoing.PLAYING, 3, 5_000))
+        assertEquals(TvStuck(2, TvTrouble.CANT_PLAY), rig.engine.stuck.value)
+        assertEquals(listOf("start 2 natural"), rig.told())
     }
 
     @Test
@@ -959,18 +1013,44 @@ class TvEngineTest {
     }
 
     @Test
-    fun `a pause the TV refused is none, one it made counts though its answer was lost`() = runTest {
-        for ((fate, plays) in listOf(FakeTv.Fate.REFUSED to true, FakeTv.Fate.ANSWER_LOST to false)) {
+    fun `a pause the TV refused is asked once more, one it made counts though its answer was lost`() = runTest {
+        for ((fate, again, plays) in listOf(
+            Triple(FakeTv.Fate.REFUSED, FakeTv.Fate.DONE, false),
+            Triple(FakeTv.Fate.REFUSED, FakeTv.Fate.REFUSED, true),
+            Triple(FakeTv.Fate.ANSWER_LOST, FakeTv.Fate.DONE, false),
+        )) {
             val rig = Rig(this)
             rig.play()
             rig.tv.next = fate
             rig.engine.setPlayWhenReady(false)
             assertFalse(rig.engine.playWhenReady)
+            rig.tv.next = again
             rig.run(500)
-            assertEquals("$fate", plays, rig.tv.aloud)
-            assertEquals("$fate", plays, rig.engine.isPlaying)
+            assertEquals("$fate, $again", plays, rig.tv.aloud)
+            assertEquals("$fate, $again", plays, rig.engine.isPlaying)
             near(rig.tv.positionMs, rig.engine.positionMs, within = 100)
         }
+    }
+
+    @Test
+    fun `a pause asked as the TV went on to the next song goes out once that plays`() = runTest {
+        val rig = Rig(this)
+        rig.play(positionMs = 197_700)
+        rig.run(700)
+        rig.told()
+        rig.engine.setPlayWhenReady(false)
+        rig.run(2_000)
+        assertEquals(listOf("start 2 natural"), rig.told())
+        assertEquals(2L, rig.tv.uid)
+        assertFalse(rig.tv.aloud || rig.engine.playWhenReady)
+        near(rig.tv.positionMs, rig.engine.positionMs)
+        // Each pause has its second time.
+        rig.engine.setPlayWhenReady(true)
+        rig.run(500)
+        rig.tv.next = FakeTv.Fate.REFUSED
+        rig.engine.setPlayWhenReady(false)
+        rig.run(500)
+        assertFalse(rig.tv.aloud)
     }
 
     @Test
@@ -1123,6 +1203,28 @@ class TvEngineTest {
         rig.run(500)
         assertFalse(rig.tv.aloud)
         assertEquals(TvStuck(2, TvTrouble.NO_FILE), rig.engine.stuck.value)
+    }
+
+    @Test
+    fun `the log ends the song playing once, when the next one fails at its turn, not before nor at an old error`() = runTest {
+        val early = Rig(this)
+        early.play()
+        early.tv.fail(2)
+        val late = Rig(this)
+        late.play(positionMs = 190_000)
+        late.run(5_000)
+        late.tv.fail(2)
+        // Told twice, the second time with the next song on the TV already.
+        val twice = Rig(this)
+        twice.play()
+        twice.engine.failed(1, 1, "refused")
+        twice.engine.report(TvReport(1, TvDoing.LOADING, 2, null))
+        twice.engine.failed(1, 1, "refused")
+        for ((rig, over) in listOf(early to 0, late to 1, twice to 1)) {
+            val log = rig.log.text()
+            assertTrue(log, "song failed" in log)
+            assertEquals(log, over, log.split("song over").size - 1)
+        }
     }
 
     @Test

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.children
 import androidx.mediarouter.R as MediaRouterR
+import app.lyrify.books.BookMarks
 import app.lyrify.cast.GoogleTv
 import app.lyrify.cast.GoogleTvCallsTest
 import app.lyrify.cast.Tv
@@ -80,6 +81,7 @@ import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlayerUiSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
@@ -432,6 +434,30 @@ class TvScreensTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun nextOntoABooksPartOrAHiddenPodcastAsksForNoPlayEither() {
+        showMessages()
+        val part = song("Audiobooks/Rook/Part 2.mp3")
+        val podcast = song("Music/Made up/Birch Harbour.mp3", isPodcast = true)
+        val mix = song("Audiobooks/Rook/Tide Bell.mp3").copy(isAudiobook = true)
+        val asked = listOf(
+            part to Library.of(listOf(lantern, part), Settings()),
+            // Its place alone says what it is.
+            part to Library.of(listOf(lantern), Settings()),
+            podcast to Library.of(listOf(lantern, podcast), Settings(library = LibrarySettings(hiddenSongs = listOf(podcast.ref)))),
+            // Marked Not a book, it is a song.
+            mix to Library.of(listOf(lantern, mix), Settings(), BookMarks(notSongs = setOf(mix.path))),
+        ).mapIndexed { at, (next, library) ->
+            loaded.value = playing(second = next)!!.copy(library = library)
+            state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY, tries = at + 1)))
+            said(at + 1)
+            compose.onNode(hasText(sharedWords("player_next")) and hasClickAction()).performClick()
+            until({ "the next one: ${loaded.value}" }) { loaded.value!!.item.uid == birchUid }
+            loaded.value!!.playing
+        }
+        assertEquals("Play asked for", listOf(false, false, false, true), asked)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun withNothingAfterItAStuckSongOffersNoNext() {
         val book = QueueBook().play(listOf(lantern.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
         loaded.value = playerUi(book, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern), Settings()), now = 0)
@@ -615,7 +641,25 @@ class TvScreensTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun aSentenceCutShortIsSaidOnTheNextScreen() {
+        showSign()
+        state(TvState.Phone(near = true, left = TvLeft.LOST))
+        said(1)
+        // The screen goes with the message still on it.
+        away { }
+        said(2)
+        assertEquals(List(2) { "The connection to the TV was lost. The music is paused on your phone." }, says)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun whatIsKeptOfWhatWasSaidHoldsNoTv() {
+        // In a list or a lambda of KJB's too.
+        fun holdsTv(kept: Any?): Boolean = when {
+            kept is Tv -> true
+            kept is Iterable<*> -> kept.any { holdsTv(it) }
+            kept == null || !kept.javaClass.name.startsWith("app.lyrify.") -> false
+            else -> kept.javaClass.declaredFields.any { !java.lang.reflect.Modifier.isStatic(it.modifiers) && holdsTv(it.apply { isAccessible = true }.get(kept)) }
+        }
         showSign()
         state(TvState.On("Living Room", TvStuck(uid, TvTrouble.CANT_PLAY)))
         said(1)
@@ -625,7 +669,7 @@ class TvScreensTest {
         service.value = null
         compose.waitForIdle()
         val held = Class.forName("app.lyrify.ui.TvScreensKt").getDeclaredField("said").apply { isAccessible = true }.get(null)!!
-        assertEquals(emptyList<Tv>(), held.javaClass.declaredFields.map { it.apply { isAccessible = true }.get(held) }.filterIsInstance<Tv>())
+        assertFalse("a TV is held", holdsTv(held))
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -666,15 +710,15 @@ class TvScreensTest {
             nav = LocalNavigator.current
             if (FullScreen.Equalizer in nav.state.views) EqualizerView()
         }
-        // From the player, then the player again, as its notification asks for it: that one stays, once.
-        val asked = listOf(FullScreen.Player, FullScreen.Equalizer, FullScreen.Player)
+        // From the player, then the player again, as its notification asks for it, and the lyrics: both stay, once.
+        val asked = listOf(FullScreen.Player, FullScreen.Equalizer, FullScreen.Player, FullScreen.FullLyrics)
         for (view in asked) {
             compose.runOnIdle { nav.show(view) }
             compose.waitForIdle()
         }
         assertEquals(asked, nav.state.views)
         state(TvState.On("Living Room"))
-        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        assertEquals(listOf<FullScreen>(FullScreen.Player, FullScreen.FullLyrics), nav.state.views)
     }
 
     /** Set-up comes before the player's service, so no [UiGraph.tv] is there yet. */

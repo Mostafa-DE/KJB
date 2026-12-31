@@ -99,6 +99,8 @@ class SwitchEngine(private val phone: PlaybackEngine, private val tv: PlaybackEn
 
     override fun jumpAfterEdit(index: Int) = now.jumpAfterEdit(index)
 
+    override fun jump(index: Int, positionMs: Long) = now.jump(index, positionMs)
+
     override fun setPlayWhenReady(play: Boolean) = now.setPlayWhenReady(play)
 
     override fun pauseAtQueueEnd() = now.pauseAtQueueEnd()
