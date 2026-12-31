@@ -91,10 +91,13 @@ Third-party software and assets built into the app (player, screens and storage)
   firebase-common, firebase-components, firebase-installations, firebase-datatransport, firebase-encoders and
   firebase-annotations, with com.google.android.datatransport 5.0.0 (transport-api, transport-backend-cct,
   transport-runtime), Apache License 2.0, Copyright Google LLC. Huddle's wake-ups.
-- Google Play services client libraries (play-services-base 18.9.0, play-services-basement, play-services-cloud-messaging
+- Google Play services client libraries (play-services-base 18.11.0, play-services-basement, play-services-cloud-messaging
   17.4.0, play-services-stats, play-services-tasks) and firebase-iid-interop and firebase-measurement-connector, under
   the Android Software Development Kit License (android-sdk-license.txt, https://developer.android.com/studio/terms),
-  Copyright Google LLC. Brought in by Firebase.
+  Copyright Google LLC. Brought in by Firebase and Google Cast.
+- Google Cast sender libraries (play-services-cast-framework 23.0.0, play-services-cast 23.0.0, play-services-flags
+  18.1.0), under the Android Software Development Kit License (android-sdk-license.txt,
+  https://developer.android.com/studio/terms), Copyright Google LLC. Playing on a TV.
 - javax.inject 1 (https://github.com/javax-inject/javax-inject), Apache License 2.0, Copyright The JSR-330 Expert
   Group. Brought in by Firebase.
 - Guava 33.3.1-android and failureaccess 1.0.2 (https://github.com/google/guava), Apache License 2.0, Copyright The

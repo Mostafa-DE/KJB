@@ -31,11 +31,14 @@ private const val NOTICES_TEXT: String = "third-party-notices.txt"
 val THIRD_PARTY: List<Shipped> = listOf(
     Shipped(
         "AndroidX",
-        "androidx.activity, androidx.annotation, androidx.appcompat (resources), androidx.arch.core, androidx.autofill, " +
-            "androidx.collection, androidx.concurrent, androidx.core, androidx.customview, androidx.datastore, androidx.emoji2, " +
-            "androidx.exifinterface, androidx.graphics, androidx.interpolator, androidx.lifecycle, androidx.media, " +
-            "androidx.navigationevent, androidx.profileinstaller, androidx.room, androidx.savedstate, androidx.sqlite, " +
-            "androidx.startup, androidx.tracing, androidx.vectordrawable, androidx.versionedparcelable, androidx.window, androidx.work",
+        "androidx.activity, androidx.annotation, androidx.appcompat, androidx.arch.core, androidx.autofill, androidx.collection, " +
+            "androidx.concurrent, androidx.core, androidx.cursoradapter, androidx.customview, androidx.datastore, " +
+            "androidx.documentfile, androidx.drawerlayout, androidx.emoji2, androidx.exifinterface, androidx.fragment, " +
+            "androidx.graphics, androidx.interpolator, androidx.legacy, androidx.lifecycle, androidx.loader, " +
+            "androidx.localbroadcastmanager, androidx.media, androidx.mediarouter, androidx.navigationevent, androidx.palette, " +
+            "androidx.print, androidx.profileinstaller, androidx.recyclerview, androidx.room, androidx.savedstate, " +
+            "androidx.sqlite, androidx.startup, androidx.tracing, androidx.vectordrawable, androidx.versionedparcelable, " +
+            "androidx.viewpager, androidx.window, androidx.work",
         APACHE, AOSP, listOf(APACHE_TEXT),
     ),
     Shipped(
@@ -75,9 +78,14 @@ val THIRD_PARTY: List<Shipped> = listOf(
     ),
     Shipped(
         "Google Play services",
-        "com.google.android.gms: play-services-base 18.9.0, play-services-basement, play-services-cloud-messaging 17.4.0, " +
+        "com.google.android.gms: play-services-base 18.11.0, play-services-basement, play-services-cloud-messaging 17.4.0, " +
             "play-services-stats, play-services-tasks; com.google.firebase: firebase-iid-interop, " +
-            "firebase-measurement-connector. Brought in by Firebase",
+            "firebase-measurement-connector. Brought in by Firebase and Google Cast",
+        "Android SDK License", "Google LLC", listOf("android-sdk-license.txt"),
+    ),
+    Shipped(
+        "Google Cast",
+        "com.google.android.gms: play-services-cast-framework 23.0.0, play-services-cast 23.0.0, play-services-flags 18.1.0. Playing on a TV",
         "Android SDK License", "Google LLC", listOf("android-sdk-license.txt"),
     ),
     Shipped("javax.inject", "javax.inject: javax.inject 1, brought in by Firebase", APACHE, "The JSR-330 Expert Group", listOf(APACHE_TEXT)),

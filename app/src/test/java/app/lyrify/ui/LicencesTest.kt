@@ -193,6 +193,20 @@ class LicencesTest {
         listOf("TagLib", "Kyant0/taglib", "utfcpp", "LLVM libc++").forEach { name -> assertTrue(name, THIRD_PARTY.any { it.name == name }) }
     }
 
+    @Test
+    fun `Google Cast's row and its item in the NOTICE say its licence and the version KJB is built with`() {
+        val built = Regex("""(?m)^playServicesCast = "([^"]+)"""").find(File("../gradle/libs.versions.toml").readText())?.groupValues?.get(1)
+        val said = mapOf(
+            "row" to THIRD_PARTY.filter { it.name == "Google Cast" }.joinToString { "${it.parts} ${it.licence} ${it.texts}" },
+            "NOTICE" to items(File(folder, "NOTICE.txt").readText()).filter { isFor(it, "Google Cast") }.joinToString(),
+        )
+        for ((where, words) in said) {
+            for (part in listOf("play-services-cast-framework $built", "play-services-cast $built", "play-services-flags", "android-sdk-license.txt")) {
+                assertTrue("$where, $part: $words", part in words)
+            }
+        }
+    }
+
     /** The iPhone's list is iosMain's, which no test here compiles: its rows' names and texts are read from the source. */
     @Test
     fun `the iPhone's list has a row for each library it is built with, and its texts are the ones it ships`() {

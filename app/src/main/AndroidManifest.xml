@@ -447,6 +447,13 @@
             android:name=".huddle.SongAskReceiver"
             android:exported="false" />
 
+        <!-- cast: playing on a TV through Google's Cast library (cast/GoogleTv.kt), which makes KJB's options by the name
+             given here. It starts on KJB's first call, never with KJB and never without Google Play services: it brings no
+             ContentProvider and no startup initializer. -->
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="app.lyrify.cast.GoogleTvOptions" />
+
         <!-- WorkManager starts on its first use (LyrifyApplication is its Configuration.Provider), off the main thread
              when that is the similar artists' schedule, instead of on the main thread before every process start's
              first line of KJB (PW1). The other initializers stay. -->

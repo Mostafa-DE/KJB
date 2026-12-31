@@ -617,6 +617,9 @@ dependencies {
     // Huddle's wake-ups (huddle/HuddlePush.kt).
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+    // Playing on a TV (cast/GoogleTv.kt).
+    implementation(libs.play.services.cast.framework)
+    implementation(libs.androidx.mediarouter)
     // The rules that :baselineprofile records on the phone, saved in src/release/generated/baselineProfiles/.
     baselineProfile(project(":baselineprofile"))
 

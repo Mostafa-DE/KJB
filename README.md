@@ -172,6 +172,12 @@ gets covers from the Cover Art Archive and archive.org.
   iPhone, its model, iOS version, language and time zone, whether KJB came from the App Store, and the address Apple
   gives your phone for wake-ups. Like any server your phone talks to, Google also sees its internet address.
   On iPhone Apple sees it too: the phone stays connected to Apple for every app's notifications.
+- To play on a TV, KJB uses Google's Cast library, on phones with Google Play services. KJB starts it when you pick a
+  TV, not before. The TV gets each song, its cover, title, artist and album from your phone, over your home network.
+  From then on the library tells Google, encrypted, about its search for TVs and its connection to one, about your phone,
+  and about the app and the version of the library in it. Google says that this holds nothing that can be traced back to
+  you, is kept for a short time, and is used to see how the library is used and to improve it. Neither you nor KJB can
+  switch it off or delete it. Like any server your phone talks to, Google also sees its internet address.
 - When a friend taps Get your copy on a song, KJB asks you before it sends it, unless you set Settings > Huddle > Song
   requests from friends to Send automatically. If you don't have the song, or KJB can't send it, your phone tells them
   by itself that they can't get it from you. It also tells a friend who sends you a song file whether you already have
@@ -187,7 +193,8 @@ gets covers from the Cover Art Archive and archive.org.
   each result's picture from YouTube.
 - Crash reports stay on your phone: the last 10, without song names, paths or lyrics. Nothing is sent unless you share
   one.
-- No account, no ads, no analytics. ONNX Runtime's telemetry is switched off.
+- No account, no ads, and no analytics but what Google's Cast library sends once you play on a TV. ONNX Runtime's
+  telemetry is switched off.
 - Backups hold no songs, no `.lrc` files, no Bluetooth addresses and no sound analysis (after a restore it runs again,
   once, while the phone charges). Without a backup passphrase they hold your Huddle friends and their keys as they
   are, so anyone with the file can read them. Past Camps aren't in them, but what a Camp left in your
@@ -347,6 +354,8 @@ Program grant you additional permission to convey the resulting work.
   [Kyant0/taglib](https://github.com/Kyant0/taglib) (Apache 2.0).
 - Playback is [Media3](https://github.com/androidx/media); the AI add-on uses [ONNX Runtime](https://onnxruntime.ai),
   Qualcomm AI Hub's Whisper, UVR's MDX-Net and wav2vec2 models (see `NOTICE`).
+- Playing on a TV goes through [Google's Cast library](https://developers.google.com/cast), which isn't free software:
+  the build gets it from Google's Maven under the Android SDK License (see `NOTICE`).
 - Keep this mood's sound analysis runs [Essentia](https://essentia.upf.edu/models.html)'s Discogs-EffNet and
   MSD-MusiCNN models with the DEAM and emoMusic heads, by the Music Technology Group, Universitat Pompeu Fabra, under
   [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): non-commercial use only (see `NOTICE`), on

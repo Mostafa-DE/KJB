@@ -190,7 +190,7 @@ private fun startFirebase(context: Context): Boolean {
 }
 
 /** This task once it completed, well or not. */
-private suspend fun <T> Task<T>.done(): Task<T> = suspendCancellableCoroutine { done -> addOnCompleteListener { done.resume(it) } }
+internal suspend fun <T> Task<T>.done(): Task<T> = suspendCancellableCoroutine { done -> addOnCompleteListener { done.resume(it) } }
 
 /**
  * Firebase Cloud Messaging's registration token as the wake-up address: the server sends to it (spec 4). The newer
