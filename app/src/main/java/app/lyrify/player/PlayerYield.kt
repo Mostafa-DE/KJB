@@ -32,7 +32,7 @@ class PlayerYield(private val main: CoroutineContext = Dispatchers.Main.immediat
 
     override fun start(service: PlaybackService, session: MediaLibraryService.MediaLibrarySession) {
         val core = PlayerGraph.core(service)
-        attach(service.playbackEngine) { uid -> core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song?.path }
+        attach(service.musicEngine) { uid -> core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song?.path }
         TagsGraph.player = this
     }
 

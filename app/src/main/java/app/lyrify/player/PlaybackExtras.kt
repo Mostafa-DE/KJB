@@ -55,7 +55,7 @@ class ExtrasPart : ServicePart {
 
     override fun start(service: PlaybackService, session: MediaLibraryService.MediaLibrarySession) {
         val scope = partScope().also { scope = it }
-        val engine = service.playbackEngine
+        val engine = service.musicEngine
         val core = PlayerGraph.core(service)
         val library = LibraryGraph.repository(service).state
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
