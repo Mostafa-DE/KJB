@@ -32,7 +32,7 @@ import java.io.File
 @kotlin.OptIn(ExperimentalCoroutinesApi::class)
 class StartWhenConnectedTest {
     /** Every condition met. */
-    private val ready = ConnectMoment(hasQueue = true, kjbPlaying = false, otherPlaying = false, inCall = false, deviceIsOutput = true)
+    private val ready = ConnectMoment(hasQueue = true, kjbPlaying = false, onTv = false, otherPlaying = false, inCall = false, deviceIsOutput = true)
 
     // The start rule
 
@@ -44,6 +44,11 @@ class StartWhenConnectedTest {
     @Test
     fun `KJB playing already is left as it is`() {
         assertFalse(startsOnConnect(ready.copy(kjbPlaying = true)))
+    }
+
+    @Test
+    fun `music on a TV is left as it is`() {
+        assertFalse(startsOnConnect(ready.copy(onTv = true)))
     }
 
     @Test
@@ -224,7 +229,7 @@ class StartWhenConnectedTest {
         }
 
         override fun moment(device: DeviceMatch, hasQueue: Boolean): ConnectMoment =
-            ConnectMoment(hasQueue, kjbPlaying = false, otherPlaying = false, inCall = false, deviceIsOutput = output == device)
+            ConnectMoment(hasQueue, kjbPlaying = false, onTv = false, otherPlaying = false, inCall = false, deviceIsOutput = output == device)
 
         override suspend fun hasQueue(): Boolean {
             delay(queueReadMs)

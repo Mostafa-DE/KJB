@@ -17,6 +17,7 @@
     <string name="cast_cant_play">The TV can't play “%1$s”.</string>
     <string name="cast_cant_reach">“%1$s” didn't reach the TV. A VPN or guest Wi-Fi may be in the way.</string>
     <string name="cast_no_answer">The TV isn't answering, so “%1$s” is paused.</string>
+    <string name="cast_no_file">“%1$s” isn't on your phone, so the TV can't play it.</string>
     <string name="cast_phone_only">“%1$s” plays on your phone only, like all podcasts and audiobooks.</string>
 
     <!-- The music is the phone's again, or never left it. -->

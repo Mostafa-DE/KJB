@@ -36,6 +36,7 @@ import app.lyrify.sharedui.cast_left_lost
 import app.lyrify.sharedui.cast_left_taken
 import app.lyrify.sharedui.cast_lost
 import app.lyrify.sharedui.cast_no_answer
+import app.lyrify.sharedui.cast_no_file
 import app.lyrify.sharedui.cast_no_home_network
 import app.lyrify.sharedui.cast_not_connected
 import app.lyrify.sharedui.cast_not_in_camp
@@ -228,6 +229,7 @@ private val TvTrouble.words: StringResource
         TvTrouble.CANT_PLAY -> Res.string.cast_cant_play
         TvTrouble.CANT_REACH -> Res.string.cast_cant_reach
         TvTrouble.NO_ANSWER -> Res.string.cast_no_answer
+        TvTrouble.NO_FILE -> Res.string.cast_no_file
         TvTrouble.PHONE_ONLY -> Res.string.cast_phone_only
     }
 

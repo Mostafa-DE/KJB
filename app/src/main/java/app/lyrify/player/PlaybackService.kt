@@ -223,7 +223,11 @@ class PlaybackService : MediaLibraryService() {
             later = { task -> main.post(task) },
         )
         casting = TvGraph.parts(this)?.let { parts ->
-            TvCasting(parts, phone, ::mediaItem, { !music(it.song) || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, stayAwake(this, "KJB:tv", AWAKE_MS), scope, SystemClock::elapsedRealtime, TvLog.of(this))
+            // A song that repeats a part, and the last one before the sleep timer's end, are not gone on from.
+            val ahead = PlayerGraph.extras(this).let { extras ->
+                combine(extras.state, extras.sleep) { state, sleep -> if (state.part != null) 0 else (sleep as? SleepTimer.BySongs)?.let { it.left - 1 } ?: Int.MAX_VALUE }.distinctUntilChanged()
+            }
+            TvCasting(parts, phone, ::mediaItem, { !music(it.song) || isBookPart(it.song.path, library.value) }, ::keepPlace, ::sync, CampPart.live, ahead, stayAwake(this, "KJB:tv", AWAKE_MS), scope, SystemClock::elapsedRealtime, TvLog.of(this))
         }
         engine = casting?.engine ?: phone
         TvGraph.put(casting)

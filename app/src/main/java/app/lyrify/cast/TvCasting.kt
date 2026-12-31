@@ -1,6 +1,7 @@
 package app.lyrify.cast
 
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import app.lyrify.player.EngineListener
 import app.lyrify.player.PlaybackEngine
 import app.lyrify.player.Projected
@@ -28,7 +29,7 @@ class TvParts(val port: TvPort, val songs: (tv: Inet4Address, fetched: () -> Uni
 
 /**
  * The service's casting: what the TV's connection says moves the music to the TV and back ([engine]) and is what the
- * screens see ([state]). [live] is whether a Camp is on, which never plays on a TV. The phone is kept [awake] while the TV
+ * screens see ([state]). [live] is whether a Camp is on, which never plays on a TV; [ahead] how many songs may play after the one playing. The phone is kept [awake] while the TV
  * plays, as it reads the songs from it. Main thread.
  */
 class TvCasting(
@@ -39,6 +40,7 @@ class TvCasting(
     keep: () -> Unit,
     sync: () -> Unit,
     private val live: StateFlow<Boolean>,
+    ahead: Flow<Int>,
     private val awake: (Boolean) -> Unit,
     private val scope: CoroutineScope,
     clock: () -> Long,
@@ -70,7 +72,7 @@ class TvCasting(
         parts.port.listen(this)
         switch.addListener(object : EngineListener {
             override fun onChanged() {
-                awake(!_state.value.onPhone && engine.playWhenReady)
+                awake(!_state.value.onPhone && engine.playWhenReady && engine.playbackState != Player.STATE_IDLE)
                 // Played on the phone since: what counts is how it stands there.
                 if (_state.value.onPhone && engine.playWhenReady) follows = false
             }
@@ -83,6 +85,7 @@ class TvCasting(
         scope.launch {
             tv.stuck.collect { stuck -> _state.value.let { if (it is TvState.On) turnTo(it.copy(stuck = stuck)) } }
         }
+        scope.launch { ahead.collect(tv::handAhead) }
         scope.launch { live.collect { if (it) back(TvLeft.CAMP) } }
     }
 
@@ -96,7 +99,7 @@ class TvCasting(
     /** The service ends: the TV stops with it. */
     fun stop() {
         if (_state.value !is TvState.Phone) {
-            parts.port.leave(stop = !tv.theirs)
+            parts.port.leave(stop = tv.ours)
             log.state(TvState.Phone())
         }
         parts.port.listen(null)
@@ -115,6 +118,7 @@ class TvCasting(
     }
 
     override fun onConnected(name: String?, address: Inet4Address?, back: Boolean) {
+        tv.connected(back)
         if (live.value) {
             turnTo(TvState.Connecting(name))
             return back(TvLeft.CAMP)
@@ -133,15 +137,24 @@ class TvCasting(
             },
         )
         if (was is TvState.Lost) waiting?.cancel()
-        tv.connected(back)
         if (!same || serving == null) serve(address)
     }
 
     override fun onBroken() {
-        val on = _state.value as? TvState.On ?: return
-        tv.broken()
-        turnTo(TvState.Lost(on.name))
-        waitFor(LOST_MS, TvLeft.LOST)
+        when (val was = _state.value) {
+            is TvState.On -> {
+                tv.broken()
+                turnTo(TvState.Lost(was.name))
+                waitFor(LOST_MS, TvLeft.LOST)
+            }
+            // The music hasn't gone over yet: it stays till the TV is there again.
+            is TvState.Connecting -> {
+                serving?.cancel()
+                serving = null
+                waitFor(LOST_MS, TvLeft.NOT_CONNECTED)
+            }
+            else -> Unit
+        }
     }
 
     override fun onEnded(asked: Boolean) {
@@ -203,7 +216,7 @@ class TvCasting(
         }
     }
 
-    /** The music back on the phone, paused, and the TV let go of while [connected]: its music ends too, unless it is somebody else's. */
+    /** The music back on the phone, paused, and the TV let go of while [connected]: its music ends too where it is KJB's. */
     private fun back(left: TvLeft?, connected: Boolean = true) {
         if (_state.value is TvState.Phone) return
         switch.toPhone()
@@ -215,6 +228,6 @@ class TvCasting(
         waiting?.cancel()
         tv.serve(null)
         follows = false
-        if (connected) parts.port.leave(stop = !tv.theirs)
+        if (connected) parts.port.leave(stop = tv.ours)
     }
 }
