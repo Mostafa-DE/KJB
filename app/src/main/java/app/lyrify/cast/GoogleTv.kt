@@ -146,6 +146,9 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     private val answered: Long get() = open.firstOrNull()?.let { it.number - 1 } ?: calls
     private var handed = emptyMap<String, Handed>()
 
+    /** A load was under way as the connection broke or was given up, and the TV hasn't said since what it plays. */
+    private var adrift = false
+
     /** What came after a load not answered yet, in its order. */
     private var held = emptyList<Waiting>()
 
@@ -270,11 +273,13 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     override fun leave(stop: Boolean) {
         if (!picked || leaving) return
         leaving = true
-        // KJB's: a load under way, whatever the TV still shows, and a TV that got songs of KJB's and shows nobody else's.
-        stops = stop && (open.any { it.song != null && it.outcome in LIVE } || handed.isNotEmpty() && !reportOf(tv.status()).theirs)
         drop()
+        stops = stop && ours
         tv.leave(stops)
     }
+
+    /** What the TV plays is KJB's: a load cut off, whatever the TV still shows, or songs it got, unless it shows somebody else's. */
+    private val ours: Boolean get() = adrift || handed.isNotEmpty() && !reportOf(tv.status()).theirs
 
     /** Whether the TV takes calls. */
     private val up: Boolean get() = connected && !broken && !leaving
@@ -440,7 +445,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         val status = tv.status()
         val all = there.isNotEmpty() && null !in there.values
         if (!urls.all { it in ids || it !in handed || all && it in numbered }) return false
-        val out = (urls - setOfNotNull(status?.content, current(status))).mapNotNull(ids::get)
+        val on = if (status == null) setOfNotNull(lastUrl) else setOfNotNull(status.content, current(status))
+        val out = (urls - on).mapNotNull(ids::get)
         if (out.isEmpty()) ask(call) else tv.remove(out) { answered(call, it) }
         return true
     }
@@ -538,7 +544,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         // Of an earlier run of KJB.
         if (!picked) return tv.leave(stop = false)
         // Given up while it was gone.
-        if (leaving) return tv.leave(stops && !reportOf(tv.status()).theirs)
+        if (leaving) return tv.leave(stops && ours)
         log("cast: connection back after ${clock() - brokeAt} ms")
         broken = false
         events?.onConnected(name, address, back = true)
@@ -564,6 +570,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     /** Of the calls under way nothing more is told. */
     private fun drop() {
+        adrift = adrift || open.any { it.song != null && it.outcome in LIVE }
         open = emptyList()
         held = emptyList()
         waiting = emptyList()
@@ -579,6 +586,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         handed = emptyMap()
         numbered = emptySet()
         emptied = false
+        adrift = false
         last = null
         lastUrl = null
         failedUrl = null
@@ -588,6 +596,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     override fun onStatus() {
         if (!up) return
+        adrift = false
         open.forEach { it.heard = true }
         settle()
         when (tv.status()?.state) {

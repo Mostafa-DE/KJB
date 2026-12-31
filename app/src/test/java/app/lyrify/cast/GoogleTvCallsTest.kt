@@ -396,6 +396,15 @@ class GoogleTvCallsTest {
     }
 
     @Test
+    fun `the song last told of stays when a removal goes to a TV that doesn't say how it stands`() {
+        connected("a", "b")
+        tv.items = mapOf(11 to "a", 12 to "b")
+        tv.status = null
+        port.remove(listOf(1, 2))
+        assertEquals(listOf(listOf(12)), tv.removed)
+    }
+
+    @Test
     fun `a song that perhaps never reached the TV holds up no removal, nor does a new load`() {
         connected("a")
         tv.items = mapOf(11 to "a")
@@ -502,6 +511,51 @@ class GoogleTvCallsTest {
         port.clear()
         port.leave(stop = true)
         assertEquals(listOf(true), tv.left)
+    }
+
+    @Test
+    fun `a TV given up after the connection broke under KJB's load is stopped, whatever it showed`() {
+        connect()
+        tv.shows(PLAYING, "somebody's")
+        port.load(listOf(song(1, "a")), 0, true)
+        tv.told.onBroken(2016)
+        port.leave(stop = true)
+        tv.told.onBack("Den", ADDRESS)
+        assertEquals(listOf(true, true), tv.left)
+    }
+
+    @Test
+    fun `a TV given up under KJB's load is stopped once more when the connection broke and came back`() {
+        connect()
+        tv.shows(PLAYING, "somebody's")
+        port.load(listOf(song(1, "a")), 0, true)
+        port.leave(stop = true)
+        tv.told.onBroken(2016)
+        tv.told.onBack("Den", ADDRESS)
+        assertEquals(listOf(true, true), tv.left)
+    }
+
+    @Test
+    fun `a load cut off by a break makes nothing KJB's once the TV has said what it plays, nor on the next connection`() {
+        connect()
+        tv.shows(PLAYING, "somebody's")
+        port.load(listOf(song(1, "a")), 0, true)
+        tv.told.onBroken(2016)
+        tv.told.onBack("Den", ADDRESS)
+        tv.shows(PLAYING, "somebody's")
+        port.leave(stop = true)
+        assertEquals("somebody else's music", listOf(false), tv.left)
+        tv.told.onEnded(0, 0)
+
+        tv.status = null
+        connect()
+        port.load(listOf(song(1, "a")), 0, true)
+        tv.told.onBroken(2016)
+        tv.told.onEnded(7, CastReasonCodes.NETWORK_ERROR)
+        tv.told.onStarting("Den")
+        tv.told.onStarted("Den", ADDRESS)
+        port.leave(stop = true)
+        assertEquals("the next connection", listOf(false, false), tv.left)
     }
 
     @Test
@@ -617,7 +671,7 @@ class GoogleTvCallsTest {
         runCurrent()
         screen.pause().stop()
         tv.started.complete(true)
-        assertEquals("told as a failure", true, tap.await())
+        assertEquals("the library started", true, tap.await())
         assertEquals(0, tv.chosen.size)
         screen.start().resume()
         port.pick(screen.get(), dark = true)
@@ -803,11 +857,14 @@ class GoogleTvCallsTest {
     fun `a seek in a song that takes twelve seconds to begin goes out when it does`() {
         connected("a", "b")
         tv.shows(MediaStatus.PLAYER_STATE_LOADING, "a", loading = "b")
-        port.seek(2, 1_390_000)
+        val seek = port.seek(2, 1_390_000)
         tv.runLate(12_000)
         assertEquals("given up", emptyList<Any>(), told.refused)
         tv.shows(PLAYING, "b")
         assertEquals(listOf(1_390_000L), tv.sought)
+        tv.shows(PLAYING, "b", positionMs = 1_390_000)
+        tv.answerAll()
+        assertEquals(TvReport(seek, TvDoing.PLAYING, 2, 1_390_000), told.reports.lastOrNull())
     }
 
     @Test
