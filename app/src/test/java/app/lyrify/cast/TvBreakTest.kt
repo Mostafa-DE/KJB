@@ -566,6 +566,7 @@ class TvBreakTest {
         rig.wifiOn()
         rig.tv.found()
         rig.casting.leave()
+        rig.run(1)
         rig.tv.status = null
         rig.tv.told.onStarting("Den", same = true)
         assertEquals(TvState.Connecting("Den"), rig.state)
@@ -574,6 +575,52 @@ class TvBreakTest {
         rig.run(3_000)
         assertEquals(TvState.On("Den"), rig.state)
         assertFalse(rig.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a TV found and given up before its connection has begun stays given up, and the person's own pick right after works`() = runTest {
+        for (how in listOf("the person", "the minute", "a Camp")) {
+            val rig = Rig(this)
+            rig.lost()
+            rig.run(50_000)
+            rig.wifiOn()
+            rig.tv.found(starts = false)
+            when (how) {
+                "the person" -> rig.casting.leave()
+                // To the millisecond: what the leave has put off is not done yet.
+                "the minute" -> rig.run(9_999)
+                else -> rig.live.value = true
+            }
+            val left = rig.state
+            assertTrue("$how: $left", left is TvState.Phone && rig.tv.left.size == 1)
+            rig.tv.told.onStarting("Den", same = true, own = true)
+            assertEquals("$how: taken for a new pick", left, rig.state)
+            rig.tv.told.onStarted("Den", HOME)
+            assertEquals("$how: let go of", 2 to false, rig.tv.left.size to rig.tv.left.last())
+            rig.run(3_000)
+            assertEquals(how, left, rig.state)
+            assertFalse("$how: aloud by itself", rig.phone.isPlaying || rig.engine.playWhenReady)
+            assertEquals("$how: the music went over", 0, rig.loads)
+            rig.live.value = false
+            rig.pick("Den")
+            assertEquals("$how: the person's own pick", TvState.On("Den"), rig.state)
+        }
+
+        // Picked before the end of the one given up is told.
+        val rig = Rig(this)
+        rig.lost()
+        rig.wifiOn()
+        rig.tv.found(starts = false)
+        rig.casting.leave()
+        rig.tv.told.onStarting("Den", same = true, own = true)
+        rig.run(1)
+        rig.tv.told.onStarting("Den", same = true)
+        assertEquals(TvState.Connecting("Den"), rig.state)
+        rig.cut = false
+        rig.tv.status = null
+        rig.tv.told.onStarted("Den", HOME)
+        rig.run(3_000)
+        assertEquals(TvState.On("Den"), rig.state)
     }
 
     @Test

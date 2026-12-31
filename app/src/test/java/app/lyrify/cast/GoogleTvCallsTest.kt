@@ -1106,6 +1106,13 @@ class GoogleTvCallsTest {
     }
 
     @Test
+    fun `a connection that comes about with no TV picked any more is let go of, and never told`() {
+        tv.told.onStarted("Den", ADDRESS)
+        assertEquals(listOf(false), tv.left)
+        assertEquals(emptyList<String>(), told.connection)
+    }
+
+    @Test
     fun `somebody else's music is never stopped`() {
         connect()
         tv.shows(PLAYING, "somebody's")
@@ -1249,6 +1256,7 @@ class GoogleTvCallsTest {
         val left = mutableListOf<Boolean>()
         val started = CompletableDeferred<Boolean>()
         var starts = 0
+        private var picks = 0
 
         /** Over what each list or card opened, and whether in the dark. */
         val chosen = mutableListOf<Pair<ComponentActivity, Boolean>>()
@@ -1286,7 +1294,12 @@ class GoogleTvCallsTest {
         private fun runDue(due: (Long) -> Boolean) = posted.filter { due(it.first) }.also { posted -= it.toSet() }.forEach { it.second() }
 
         override fun listen(told: CastTold) {
-            this.told = told
+            this.told = object : CastTold by told {
+                override fun onStarting(name: String?, same: Boolean, own: Boolean) {
+                    picks++
+                    told.onStarting(name, same, own)
+                }
+            }
         }
 
         override suspend fun start(): Boolean {
@@ -1334,8 +1347,13 @@ class GoogleTvCallsTest {
             sent += "volume $volume"
         }
 
+        /** Its end comes later, unless another TV was picked by then. */
         override fun leave(stop: Boolean) {
             left += stop
+            post {
+                val of = picks
+                post(50) { if (picks == of) told.onEnded(CastStatusCodes.CANCELED, CastReasonCodes.CAST_CANCELLED) }
+            }
         }
 
         override fun post(delayMs: Long, run: () -> Unit) {
@@ -1346,12 +1364,12 @@ class GoogleTvCallsTest {
             searching = on
         }
 
-        /** The TV searched for is there and gets connected. */
-        fun found() {
+        /** The TV searched for is there and gets connected, or is only picked so far. */
+        fun found(starts: Boolean = true) {
             assertEquals("searched for", true, searching)
             searching = false
             told.onFound()
-            told.onStarting("Den", same = true)
+            if (starts) told.onStarting("Den", same = true, own = true)
         }
 
         /** A call for what it has loaded: refused before it has loaded or shown anything. */

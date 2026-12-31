@@ -533,9 +533,9 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         if (connected && !missed) closedAt = clock()
     }
 
-    override fun onStarting(name: String?, same: Boolean) {
-        if (missed && same && !leaving) {
-            // Found, or picked in Google's list by the person.
+    override fun onStarting(name: String?, same: Boolean, own: Boolean) {
+        if (missed && same && (own || !leaving)) {
+            // Found, or picked in Google's list by the person. One found and given up since stays given up.
             coming = true
             return tv.search(false)
         }
@@ -548,8 +548,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
     }
 
     override fun onStarted(name: String?, address: Inet4Address?) {
-        // Left while it was still connecting; what plays there isn't KJB's, or nobody knows yet.
-        if (leaving) return tv.leave(stop = false)
+        // Left while it was still connecting, or before that; what plays there isn't KJB's, or nobody knows yet.
+        if (leaving || !picked) return tv.leave(stop = false)
         if (missed) return onBack(name, address)
         picked = true
         connected = true
@@ -605,6 +605,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
         if (leaving) return tv.leave(stops && ours)
         if (missed) tv.search(false)
         missed = false
+        coming = false
         log("cast: connection back after ${clock() - brokeAt} ms")
         broken = false
         events?.onConnected(name, address, back = true)
@@ -822,8 +823,8 @@ internal interface CastTold {
     /** The TV that [CastSide.search] was for: [onStarting] follows. */
     fun onFound()
 
-    /** [same] is the TV connected last. */
-    fun onStarting(name: String?, same: Boolean = false)
+    /** [same] is the TV connected last, [own] KJB's pick of it after [onFound]. */
+    fun onStarting(name: String?, same: Boolean = false, own: Boolean = false)
     fun onStarted(name: String?, address: Inet4Address?)
     fun onBroken(reason: Int)
     fun onBack(name: String?, address: Inet4Address?)
@@ -854,13 +855,21 @@ internal class GoogleCast(private val context: Context, private val log: (String
     private var route: String? = null
     private var searching: MediaRouter.Callback? = null
 
+    /** KJB picked the TV it searched for, and the library hasn't begun a connection since. */
+    private var own = false
+
     /** Addresses by the TV's own numbers of its queue's songs. */
     private var addresses = emptyMap<Int, String>()
 
     internal val sessions = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) {
             latest = session
-            told?.onStarting(session.castDevice?.friendlyName, same = MediaRouter.getInstance(context).selectedRoute.id == route)
+            val own = own
+            this@GoogleCast.own = false
+            val picked = MediaRouter.getInstance(context).selectedRoute
+            // Given up and unselected before the library began it.
+            if (own && !picked.matchesSelector(selector)) return
+            told?.onStarting(session.castDevice?.friendlyName, same = picked.id == route, own)
         }
 
         override fun onSessionStarted(session: CastSession, sessionId: String) {
@@ -989,6 +998,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
     private fun seen(router: MediaRouter, found: MediaRouter.RouteInfo) {
         if (searching == null || found.id != route || !found.isEnabled || !found.matchesSelector(selector)) return
         search(false)
+        own = true
         told?.onFound()
         // Still picked from before, it would not be connected anew.
         if (found.isSelected) router.unselect(MediaRouter.UNSELECT_REASON_DISCONNECTED)

@@ -759,15 +759,14 @@ class PlaybackServiceTest {
     fun `the service is in the foreground at once as a TV is picked, and no longer when that one doesn't connect`() {
         val tv = neverPlayed()
         tv.events.onConnecting("Rook's TV")
+        waitFor("the foreground, while KJB shows") { inForeground }
         pass(100)
-        assertTrue("not while KJB shows", inForeground)
         assertEquals("one update as it begins", 1, posts())
         leaveKjb()
         assertTrue(inForeground)
         tv.events.onEnded(asked = false)
-        pass(100)
+        waitFor("the foreground's end, with no TV") { !inForeground }
         assertEquals(TvLeft.NOT_CONNECTED, (TvGraph.tv.value?.state?.value as? TvState.Phone)?.left)
-        assertFalse("held with no TV", inForeground)
     }
 
     @Test

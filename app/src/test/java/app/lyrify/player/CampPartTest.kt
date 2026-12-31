@@ -2292,7 +2292,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `while a Camp is live a cover read late is posted again through Media3's update hook once per cover, which keeps the service in the foreground (16_2, 14_9, tl2b)`() {
+    fun `while a Camp or a TV holds the service in the foreground a cover read late is posted again through Media3's update hook once per cover, which keeps it there (16_2, 14_9, tl2b)`() {
         var cover = Uri.parse("content://app.lyrify/covers/1")
         val player = object : SimpleBasePlayer(Looper.getMainLooper()) {
             override fun getState(): State = State.Builder()
@@ -2344,7 +2344,7 @@ class CampPartTest {
         assertTrue(notifications.foreground(false))
         live = false
         coverRead()
-        assertEquals("outside a Camp, as Media3 posts it", 1, posted.size)
+        assertEquals("with neither, as Media3 posts it", 1, posted.size)
         assertFalse(notifications.foreground(false))
         assertTrue(notifications.foreground(true))
         session.release()

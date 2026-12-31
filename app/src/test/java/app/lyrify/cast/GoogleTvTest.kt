@@ -41,6 +41,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -239,7 +240,7 @@ class GoogleTvTest {
         val told = mutableListOf<String>()
         val google = GoogleCast(app) {}
         fun pick(tv: String) = router.routes.single { it.name == tv }.select()
-        fun same() = told.last { it.startsWith("onStarting") }
+        fun same() = told.last { it.startsWith("onStarting") }.substringBefore(",")
         try {
             router.addProvider(home)
             home.has("Den", "Hall")
@@ -261,6 +262,12 @@ class GoogleTvTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("a tap on it would do nothing", true, router.selectedRoute.isDefault)
             assertEquals("its end", 1, told.count { it.startsWith("onEnded") })
+
+            google.session()
+            assertFalse("the library began it too late", told.any { it.startsWith("onStarting") })
+            pick("Den")
+            google.session()
+            assertEquals("the person's own pick after it, not KJB's", listOf("false"), told.filter { it.startsWith("onStarting") }.map { it.substringAfter(", ") })
         } finally {
             google.search(false)
             router.removeProvider(home)
