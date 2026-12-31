@@ -729,10 +729,10 @@ class TvEngineTest {
     }
 
     @Test
-    fun `the last song taken out while the TV plays it unheard ends the queue, but where another round or the song before is still to come`() = runTest {
-        /** The second song of three from [positionMs]; the connection breaks, the third is taken out, and the TV, on it after [ms], tells how it stands. */
-        fun back(repeat: Repeat = Repeat.OFF, idle: TvIdle? = null, positionMs: Long = 190_000, ms: Long = 15_000) =
-            Rig(this, songs = 3, lengthOf = { if (it == 3L) 20_000 else 200_000 }).apply {
+    fun `the last song taken out while the TV plays it unheard ends the queue, or waits where the song before was left, and a round goes on`() = runTest {
+        /** The second song of three from [positionMs]; the connection breaks, the TV goes on to the third by itself or its remote's Next, that one is taken out, and the TV tells after [ms] how it stands. */
+        fun back(repeat: Repeat = Repeat.OFF, idle: TvIdle? = null, positionMs: Long = 190_000, ms: Long = 15_000, remote: Boolean = false) =
+            Rig(this, songs = 3, lengthOf = { if (it == 3L && !remote) 20_000 else 200_000 }).apply {
                 engine.addListener(object : EngineListener {
                     override fun onEnded() {
                         heard += "at ${engine.positionMs}"
@@ -743,28 +743,46 @@ class TvEngineTest {
                 play(index = 1, positionMs = positionMs)
                 tv.cut = true
                 engine.broken()
+                if (remote) tv.remoteNext()
                 engine.apply(Edit.Remove(2, 1))
                 engine.setRepeat(repeat)
                 run(ms)
                 tv.cut = false
                 asked()
                 told()
+                assertEquals(3L to if (idle == null) TvDoing.PLAYING else TvDoing.IDLE, tv.uid to tv.doing)
                 engine.connected(back = true)
-                tv.say(TvReport(tv.answered, if (idle == null) TvDoing.PLAYING else TvDoing.IDLE, 3, 0, 20_000, idle))
+                tv.say()
                 run(1_000)
             }
         val words = listOf(null, TvIdle.FINISHED, TvIdle.FAILED)
-        val over = words.associateWith { back(idle = it, ms = if (it == TvIdle.FINISHED) 40_000 else 15_000) }
-        assertEquals(words.associateWith { listOf("ended", "at 200000", "start 1") }, over.mapValues { it.value.told() })
+        val over = words.associate { "$it" to back(idle = it, ms = if (it == TvIdle.FINISHED) 40_000 else 15_000) } +
+            ("left where it may have ended since" to back(positionMs = 150_000, ms = 50_000, remote = true))
+        assertEquals(over.mapValues { listOf("ended", "at 200000", "start 1") }, over.mapValues { it.value.told() })
         for ((word, rig) in over) {
-            assertEquals("$word", "load [1] 0 false", rig.asked().single { it.startsWith("load") })
-            assertFalse("$word", rig.tv.aloud || rig.engine.playWhenReady)
-            assertNull("$word", rig.engine.stuck.value)
+            assertEquals(word, "load [1] 0 false", rig.asked().single { it.startsWith("load") })
+            assertFalse(word, rig.tv.aloud || rig.engine.playWhenReady)
+            assertNull(word, rig.engine.stuck.value)
         }
-        assertEquals("the round goes on", listOf("start 1 natural"), back(Repeat.ALL).told())
-        for (rig in listOf(back(Repeat.ONE), back(positionMs = 60_000))) {
-            assertEquals("Repeat one, or left with the remote", listOf("start 2"), rig.told())
-            assertTrue(rig.engine.isPlaying && rig.tv.uid == 2L)
+        val on = listOf(back(Repeat.ALL), back(Repeat.ALL, positionMs = 60_000, remote = true), back(Repeat.ONE))
+        assertEquals("a round goes on", listOf("start 1 natural", "start 1", "start 2"), on.map { it.told().single() })
+        assertEquals(listOf(1L, 1L, 2L), on.map { rig -> rig.tv.uid.takeIf { rig.engine.isPlaying && rig.tv.aloud } })
+
+        val live = Rig(this, songs = 3)
+        live.play(index = 1, positionMs = 60_000)
+        live.told()
+        live.engine.apply(Edit.Remove(2, 1))
+        live.tv.remoteNext()
+        live.run(1_000)
+        for (rig in listOf(back(positionMs = 60_000, remote = true), live)) {
+            assertEquals("no song starts or ends", emptyList<String>(), rig.told())
+            assertEquals(2L to TvDoing.PAUSED, rig.tv.uid to rig.tv.doing)
+            assertFalse(rig.engine.playWhenReady)
+            near(61_550, rig.engine.positionMs)
+            rig.engine.setPlayWhenReady(true)
+            rig.run(1_000)
+            assertTrue("its Play", rig.tv.aloud && rig.tv.uid == 2L && rig.engine.isPlaying)
+            near(62_500, rig.tv.positionMs)
         }
     }
 

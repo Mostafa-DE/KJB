@@ -555,15 +555,22 @@ class TvEngine(
     /**
      * The TV is on a song KJB doesn't have there any more: one of the queue picked with a remote, or one taken out as it
      * began. One that failed before its turn and was passed now comes first: tried once more, it's the one that is stuck.
-     * One that ended there unheard by the phone plays from its start. With nothing left to go on with, the queue ends as the
-     * song playing did; one left before its end, or on Repeat one, plays again.
+     * One that ended there unheard by the phone plays from its start. With nothing to come after the song playing, it plays
+     * again on Repeat one; else the queue ends, or where that song can't have reached its end, it waits paused at its place.
      */
     private fun elsewhere(report: TvReport) = turn {
         val next = nextIndexFor(index, queue.size, repeat)
         val after = nextIndexFor(loaded.indexOf(given.last().item.uid), queue.size, repeat)
-        val at = after?.takeIf { loaded[it] in bad } ?: loaded.indexOf(report.uid).takeIf { it >= 0 } ?: next
-            ?: if (repeat == Repeat.OFF && endedItself()) return@turn ended(lengthMs ?: positionMs) else index
-        start(at, if (loaded[at] == report.uid && report.idle != TvIdle.FINISHED) report.positionMs ?: 0 else 0, natural = at == next && endedItself())
+        val at = after?.takeIf { loaded[it] in bad } ?: loaded.indexOf(report.uid).takeIf { it >= 0 } ?: next ?: index.takeIf { repeat != Repeat.OFF }
+        when {
+            at != null -> start(at, if (loaded[at] == report.uid && report.idle != TvIdle.FINISHED) report.positionMs ?: 0 else 0, natural = at == next && endedItself())
+            endedItself() -> ended(lengthMs ?: positionMs)
+            else -> {
+                rest()
+                playWhenReady = false
+                give()
+            }
+        }
     }
 
     private fun finished() {
