@@ -12,6 +12,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -60,6 +61,8 @@ class GoogleTvCallsTest {
         tv.shows(IDLE, "a", idle = MediaStatus.IDLE_REASON_FINISHED)
         tv.answer()
         assertEquals("an old end, of before the call", first, told.reports.lastOrNull()?.answered)
+        tv.shows(IDLE, "a", idle = MediaStatus.IDLE_REASON_FINISHED)
+        assertEquals("told once more after the answer", TvReport(first, TvDoing.IDLE, 1, 900, idle = TvIdle.FINISHED), told.reports.lastOrNull())
         tv.shows(PAUSED, "b", positionMs = 5_000, durationMs = 60_000)
         assertEquals(TvReport(second, TvDoing.PAUSED, 2, 5_000, durationMs = 60_000), told.reports.lastOrNull())
         assertEquals(emptyList<Any>(), told.refused)
@@ -173,6 +176,15 @@ class GoogleTvCallsTest {
     fun `a TV that stands idle for a failed song without saying more is told as that song's failure, once`() {
         connected("a")
         repeat(2) { tv.shows(IDLE, "a", idle = MediaStatus.IDLE_REASON_ERROR) }
+        assertEquals(listOf(Triple(1L, 1L, "IDLE_REASON_ERROR")), told.failed)
+    }
+
+    @Test
+    fun `an error while a new load is under way isn't put on the song that broke before it`() {
+        connected("a")
+        tv.shows(IDLE, "a", idle = MediaStatus.IDLE_REASON_ERROR)
+        port.load(listOf(song(2, "b")), 0, true)
+        tv.told.onError(MediaError.ERROR_TYPE_ERROR, "ERROR 104")
         assertEquals(listOf(Triple(1L, 1L, "IDLE_REASON_ERROR")), told.failed)
     }
 
@@ -399,9 +411,10 @@ class GoogleTvCallsTest {
     fun `the song last told of stays when a removal goes to a TV that doesn't say how it stands`() {
         connected("a", "b")
         tv.items = mapOf(11 to "a", 12 to "b")
+        tv.shows(PLAYING, "b")
         tv.status = null
         port.remove(listOf(1, 2))
-        assertEquals(listOf(listOf(12)), tv.removed)
+        assertEquals(listOf(listOf(11)), tv.removed)
     }
 
     @Test
@@ -519,6 +532,7 @@ class GoogleTvCallsTest {
         tv.shows(PLAYING, "somebody's")
         port.load(listOf(song(1, "a")), 0, true)
         tv.told.onBroken(2016)
+        tv.told.onStatus()
         port.leave(stop = true)
         tv.told.onBack("Den", ADDRESS)
         assertEquals(listOf(true, true), tv.left)
@@ -652,7 +666,7 @@ class GoogleTvCallsTest {
         val tap = async { port.pick(screen().get(), dark = true) }
         runCurrent()
         assertEquals(1 to 0, tv.starts to tv.chosen.size)
-        assertEquals("a second tap is no failure", true, port.pick(screen().get(), dark = true))
+        assertEquals("a second tap is no failure, and waits for nothing", true, withTimeoutOrNull(1_000) { port.pick(screen().get(), dark = true) })
         assertEquals(1 to 0, tv.starts to tv.chosen.size)
         tv.started.complete(true)
         assertEquals(true, tap.await())
