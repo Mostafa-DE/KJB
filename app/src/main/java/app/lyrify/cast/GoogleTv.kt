@@ -737,7 +737,7 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
         /**
          * The one of this process, for the player's service and the screens alike: a tap must reach the one the service
-         * listens to. Null on a phone without Google Play services. Making it starts nothing of Google's.
+         * listens to. Null on a phone that has no Google Play services ([canCast]). Making it starts nothing of Google's.
          */
         fun of(context: Context): GoogleTv? = made ?: context.applicationContext.takeIf(::canCast)?.let {
             val log = TvLog.of(it)::google
@@ -851,7 +851,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
     private var cast: CastContext? = null
     private var session: CastSession? = null
 
-    /** The one begun last: neither the start nor the end of one before it is news. */
+    /** The one begun last: one before it gets no connection any more, and its end is no news. */
     private var latest: CastSession? = null
     private var dialog: Dialog? = null
 

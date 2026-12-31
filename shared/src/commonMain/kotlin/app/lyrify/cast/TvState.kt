@@ -12,7 +12,7 @@ sealed interface TvState {
     val onPhone: Boolean get() = this is Phone || this is Connecting
 
     /**
-     * On the phone. [near] when a TV can be picked: Wi-Fi is on, and nothing is searched for before the person taps. [left]
+     * On the phone. [near] when a TV can be picked: on Wi-Fi with casting ready, and nothing is searched for before the person taps. [left]
      * when a TV was left, or never got the music, without the person asking: till the phone starts to play again, but for a
      * Camp's own music, or a TV is picked.
      */

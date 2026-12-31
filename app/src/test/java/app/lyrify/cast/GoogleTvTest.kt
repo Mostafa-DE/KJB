@@ -179,7 +179,9 @@ class GoogleTvTest {
     @Config(shadows = [Play::class], instrumentedPackages = ["com.google.android.gms.common"])
     fun `a phone whose Google Play services are updating or too old can cast all the same`() {
         for (services in listOf(ConnectionResult.SERVICE_UPDATING, ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED)) {
+            forget()
             Play.services = services
+            assertNotNull("no TV with $services", GoogleTv.of(app))
             assertEquals("with $services", true, AndroidUiGraph(app, app.resources, ToastState.Detached).features.casting)
         }
     }
@@ -395,6 +397,7 @@ class GoogleTvTest {
             assertEquals("onStarting true, false", told.single())
             google.sessions.onSessionStarted(hall, "")
             assertEquals("told of Hall", 1, told.size)
+            assertFalse("Hall attached", Shadow.extract<NoSession>(hall).heard)
             google.sessions.onSessionStarted(den, "")
             assertTrue("theirs", Shadow.extract<NoSession>(den).heard && told.count { it.startsWith("onStarted") } == 1)
         } finally {
