@@ -634,14 +634,16 @@ class TvBreakTest {
     }
 
     @Test
-    fun `Google's list closed during a break is no Stop for the next one`() = runTest {
-        val rig = Rig(this)
-        rig.lost()
-        rig.wifiOn()
-        rig.tv.told.onClosed()
-        rig.back()
-        assertEquals(TvState.On("Den"), rig.state)
-        rig.lost()
+    fun `Google's list or card closed during a break is no Stop for the next one`() = runTest {
+        for (card in listOf(false, true)) {
+            val rig = Rig(this)
+            rig.lost()
+            rig.wifiOn()
+            rig.tv.told.onClosed(card)
+            rig.back()
+            assertEquals("card $card", TvState.On("Den"), rig.state)
+            rig.lost()
+        }
     }
 
     @Test
@@ -736,7 +738,7 @@ class TvBreakTest {
             val rig = Rig(this)
             rig.run(10_000)
             val place = rig.there
-            if (open) rig.tv.choosing = true else rig.tv.told.onClosed()
+            if (open) rig.tv.choosing = true else rig.tv.told.onClosed(card = true)
             rig.run(400)
             rig.ended()
             assertEquals("open $open", TvState.Phone(near = true), rig.state)
@@ -745,6 +747,29 @@ class TvBreakTest {
             assertEquals(TvState.On("Hall"), rig.state)
             assertTrue("open $open", rig.engine.isPlaying)
             assertTrue("${rig.there}", rig.there in place..place + 5_000)
+        }
+    }
+
+    @Test
+    fun `Google's list has no Stop, so a connection that ends under it in a break is said as lost, and Stop on the card in a break is the person's`() = runTest {
+        for (at in listOf("the list", "the list just closed", "the list, the TV picked again", "the card")) {
+            val rig = Rig(this)
+            rig.run(10_000)
+            val again = at == "the list, the TV picked again"
+            if (again) rig.ended(status = 2154) else rig.tv.told.onBroken(2016)
+            rig.cut = true
+            rig.run(500)
+            assertEquals(at, TvState.Lost("Den"), rig.state)
+            if (again) rig.tv.told.onStarting("Den", same = true)
+            if (at == "the list just closed") {
+                rig.tv.told.onClosed(card = false)
+            } else {
+                rig.tv.choosing = true
+                rig.tv.list = at != "the card"
+            }
+            rig.ended()
+            rig.run(2_100)
+            assertEquals(at, TvState.Phone(near = true, left = if (at == "the card") null else TvLeft.LOST), rig.state)
         }
     }
 

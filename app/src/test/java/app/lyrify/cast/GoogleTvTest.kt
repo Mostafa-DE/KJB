@@ -34,6 +34,7 @@ import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastReasonCodes
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
@@ -562,7 +563,7 @@ class GoogleTvTest {
         }
     }
 
-    /** A connection of the library's, by its public side alone: it knows no TV and does nothing. */
+    /** A connection of the library's, by its public side alone: it knows no TV and does nothing but keep its volume. */
     @Implements(CastSession::class)
     class NoSession {
         @Implementation
@@ -581,11 +582,13 @@ class GoogleTvTest {
         @Implementation
         fun removeCastListener(listener: Cast.Listener) = Unit
 
-        @Implementation
-        fun getVolume(): Double = 0.0
+        @get:Implementation
+        @set:Implementation
+        var volume = 0.0
 
-        @Implementation
-        fun isMute(): Boolean = false
+        @get:Implementation
+        @set:Implementation
+        var isMute = false
     }
 
     /** The session the library makes for the TV picked, from its start to its end. */
@@ -841,6 +844,73 @@ class GoogleTvTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(false, google.choosing)
         assertEquals("told as closed", 1, told.count { it == "onClosed" })
+    }
+
+    @Test
+    @Config(shadows = [NoSession::class], instrumentedPackages = ["com.google.android.gms.cast.framework"])
+    fun `volume down on a muted Cast TV leaves it the volume it had, and a key above 0 ends its mute`() {
+        val told = mutableListOf<Any?>()
+        val google = GoogleCast(app) {}
+        val port = GoogleTv(google, { 0 }) {}
+        port.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TvEvents::class.java)) { _, call, with -> if (call.name == "onVolume") told += with[0] } as TvEvents)
+        val session = Shadow.newInstanceOf(CastSession::class.java)
+        val tv = Shadow.extract<NoSession>(session)
+        tv.volume = 0.5
+        tv.isMute = true
+        google.sessions.onSessionStarting(session)
+        google.sessions.onSessionStarted(session, "")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("as the phone shows it", 0f, told.last())
+        port.setVolume(0f)
+        assertEquals("down", 0.5 to true, tv.volume to tv.isMute)
+        port.setVolume(0.25f)
+        assertEquals("up", 0.25 to false, tv.volume to tv.isMute)
+        port.setVolume(0f)
+        assertEquals("down with the sound on", 0.0 to false, tv.volume to tv.isMute)
+        google.sessions.onSessionEnded(session, CastStatusCodes.NETWORK_ERROR)
+    }
+
+    @Test
+    @Config(shadows = [NoSession::class], instrumentedPackages = ["com.google.android.gms.cast.framework"])
+    fun `a list opened while the TV is still connecting stays open once it is, and only the card counts as a place with a Stop`() {
+        val router = MediaRouter.getInstance(app)
+        val home = Home(app)
+        val told = mutableListOf<String>()
+        var now = 0L
+        val google = GoogleCast(app) {}
+        val port = GoogleTv(google, { now }) {}
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        fun idle() = shadowOf(Looper.getMainLooper()).idle()
+        try {
+            router.addProvider(home)
+            home.has("Den")
+            port.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TvEvents::class.java)) { _, call, with -> told += call.name + with.orEmpty().joinToString(prefix = " ") } as TvEvents)
+            for (card in listOf(false, true)) {
+                for (closed in listOf(false, true)) {
+                    router.routes.single { it.name == "Den" }.select()
+                    val session = Shadow.newInstanceOf(CastSession::class.java)
+                    google.sessions.onSessionStarting(session)
+                    if (!card) google.choose(screen, dark = true)
+                    google.sessions.onSessionStarted(session, "")
+                    if (card) google.choose(screen, dark = true)
+                    idle()
+                    assertEquals("card $card: open", true to card, google.choosing to google.card)
+                    if (closed) ShadowDialog.getLatestDialog().dismiss()
+                    idle()
+                    now += 4_000
+                    google.sessions.onSessionSuspended(session, 1)
+                    port.onEnded(2156, CastReasonCodes.CASTING_STOPPED)
+                    assertEquals("card $card, closed $closed", listOf("onBroken ", "onEnded $card"), told.takeLast(2))
+                    google.sessions.onSessionEnded(session, CastStatusCodes.NETWORK_ERROR)
+                    ShadowDialog.getLatestDialog().dismiss()
+                    idle()
+                    router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+                    idle()
+                }
+            }
+        } finally {
+            router.removeProvider(home)
+        }
     }
 
     @Test

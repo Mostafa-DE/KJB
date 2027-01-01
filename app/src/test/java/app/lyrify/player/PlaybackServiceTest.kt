@@ -52,6 +52,8 @@ import app.lyrify.books.bookSource
 import app.lyrify.cast.AWAKE_MS
 import app.lyrify.cast.BothTvs
 import app.lyrify.cast.CastAnswer
+import app.lyrify.cast.CastSide
+import app.lyrify.cast.CastTold
 import app.lyrify.cast.DLNA_CATEGORY
 import app.lyrify.cast.DlnaCard
 import app.lyrify.cast.DlnaHttp
@@ -61,6 +63,7 @@ import app.lyrify.cast.DlnaSide
 import app.lyrify.cast.DlnaTv
 import app.lyrify.cast.FakeTv
 import app.lyrify.cast.FakeTvSongs
+import app.lyrify.cast.GoogleCast
 import app.lyrify.cast.GoogleTv
 import app.lyrify.cast.GoogleTvCallsTest
 import app.lyrify.cast.GoogleTvTest
@@ -124,6 +127,7 @@ import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.framework.CastReasonCodes
+import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.common.ConnectionResult
 import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.CoroutineDispatcher
@@ -480,7 +484,8 @@ class PlaybackServiceTest {
             networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
             inStep(500)
             core.change { it.playNext(listOf(songs[0].ref), QueueSource(SourceKind.SONGS, "songs", ""), now = 2)!!.book }
-            passUntil(inStep) { finished().size == 3 && !player.playWhenReady }
+            // Cut short by a slow computer, an evening would only be unlike the others.
+            waitFor("the evening's three songs", { "${finished().size} finished" }, inStep) { finished().size == 3 && !player.playWhenReady }
             core.change { QueueBook().play(songs.takeLast(2).map { it.ref }, 1, QueueSource(SourceKind.SONGS, "songs", ""), now = 3).book }
             inStep(1_000)
             player.stop()
@@ -963,6 +968,36 @@ class PlaybackServiceTest {
         pass(100)
         assertEquals(DeviceInfo.PLAYBACK_TYPE_LOCAL, player.deviceInfo.playbackType)
         assertFalse(player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS))
+    }
+
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class, GoogleTvTest.NoSession::class, HomeAddressTest.Networks::class], instrumentedPackages = ["com.google.android.gms.common", "com.google.android.gms.cast.framework"])
+    fun `the volume keys leave a muted Cast TV the volume it had, end its mute on the way up and then move it`() {
+        GoogleTvTest.Play.services = ConnectionResult.SUCCESS
+        val google = GoogleCast(app) {}
+        // The stand-in for the library's connection knows no TV: its address is put in here.
+        val side = object : CastSide by google {
+            override fun listen(told: CastTold) = google.listen(object : CastTold by told {
+                override fun onStarted(name: String?, address: Inet4Address?) = told.onStarted("Den", LOOPBACK)
+            })
+        }
+        googleTv(GoogleTv(side, SystemClock::elapsedRealtime) {})
+        Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java)).join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.2")
+        queued(real("Paper Lantern"))
+        val session = Shadow.newInstanceOf(CastSession::class.java)
+        val tv = Shadow.extract<GoogleTvTest.NoSession>(session)
+        tv.volume = 0.5
+        tv.isMute = true
+        google.sessions.onSessionStarting(session)
+        google.sessions.onSessionStarted(session, "")
+        waitFor("the TV's volume", { "${TvGraph.tv.value?.state?.value}" }, ::slowly) { player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS) }
+        assertEquals("as the phone shows it", 0, player.deviceVolume)
+        player.decreaseDeviceVolume(0)
+        assertEquals("down", 0.5 to true, tv.volume to tv.isMute)
+        player.increaseDeviceVolume(0)
+        assertEquals("up", 0.05f.toDouble() to false, tv.volume to tv.isMute)
+        player.decreaseDeviceVolume(0)
+        assertEquals("down with the sound on", 0.0 to false, tv.volume to tv.isMute)
     }
 
     @Test

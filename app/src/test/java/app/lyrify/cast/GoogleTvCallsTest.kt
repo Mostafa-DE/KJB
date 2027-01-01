@@ -551,7 +551,7 @@ class GoogleTvCallsTest {
             return told.connection.lastOrNull()
         }
         fun closed(ms: Long) = ended {
-            tv.told.onClosed()
+            tv.told.onClosed(card = true)
             now += ms
         }
         assertEquals("nobody stopped it", "ended false", ended())
@@ -568,7 +568,7 @@ class GoogleTvCallsTest {
     fun `the list a TV was picked in has no Stop, so an end soon after it closed is not the person's`() {
         tv.told.onNear(true)
         tv.told.onStarting("Den")
-        tv.told.onClosed()
+        tv.told.onClosed(card = false)
         tv.told.onStarted("Den", ADDRESS)
         tv.answer()
         load("a")
@@ -1290,6 +1290,10 @@ class GoogleTvCallsTest {
         val chosen = mutableListOf<Pair<ComponentActivity, Boolean>>()
         val loaded = mutableListOf<List<TvSong>>()
         override var choosing = false
+
+        /** What is open is the list. */
+        var list = false
+        override val card get() = choosing && !list
         var searching = false
             private set
 
