@@ -1337,7 +1337,7 @@ class ReasonLinesTest {
     @Config(qualifiers = "w320dp-h640dp-xhdpi")
     fun aSongWithALongTitleItIsPlayedAfterOnANarrowPhone() {
         val long = made("The Long Way Home Through Every Harbour We Ever Slept In Before the Winter Came", artist = "Mira Solen", genre = "Indie folk")
-        libraryNow(listOf(seed, said, quiet, long))
+        libraryIs(listOf(seed, said, quiet, long))
         assertWholeOnANarrowPhone(pickedAfterSeed(quiet, long), listOf(1f))
     }
 
@@ -1748,8 +1748,11 @@ class ReasonLinesTest {
     private fun madeAt(): Long? {
         Snapshot.sendApplyNotifications()
         compose.waitForIdle()
-        return Regex(""""at":(\d+)""").find(forYouFile.readText())?.groupValues?.get(1)?.toLong()
+        return keptAt()
     }
+
+    /** The same with nothing on screen yet, where Compose would wait 2 seconds for a screen. */
+    private fun keptAt(): Long? = Regex(""""at":(\d+)""").find(forYouFile.readText())?.groupValues?.get(1)?.toLong()
 
     /** The paths of the list kept now. */
     private fun listed(): List<String> = Regex(""""path":"([^"]+)"""").findAll(forYouFile.readText().substringBefore(""""before"""")).map { it.groupValues[1] }.toList()
@@ -1836,7 +1839,7 @@ class ReasonLinesTest {
             """{"day":"${LocalDate.now()}","said":true,"at":${now - 7_200_000},"by":"MIX","songs":[{"path":"${said.path}","bucket":"DISCOVER","why":{"type":"new_from","artist":"Kestrel"}},{"path":"${quiet.path}","bucket":"DISCOVER"}$old]}""",
         )
         runBlocking { SuggestionsGraph.suggestions(compose.activity).forYou() }
-        assertEquals(now - 7_200_000, madeAt())
+        assertEquals(now - 7_200_000, keptAt())
         hear(since, from = now - 3_600_000)
     }
 
@@ -2019,7 +2022,7 @@ class ReasonLinesTest {
         },
     )
 
-    /** The library read again with [songs]. */
+    /** The library read again with [songs], over what is on screen; before that it is [libraryIs], as Compose waits 2 seconds in each of [settle]'s looks for a screen. */
     private fun libraryNow(songs: List<Song>) {
         source.result = SongsRead.Songs(songs)
         source.stampNow = "v1:3"
@@ -3078,7 +3081,7 @@ class ReasonLinesTest {
         File(folder.root, "queue-reasons.json").writeText(
             """{"queues":[{"id":"made-up queue","songs":[{"path":"${said.path}","why":{"type":"same_artist_as","song":"${led.path}"}}]}]}""",
         )
-        libraryNow(listOf(seed, said, quiet, led))
+        libraryIs(listOf(seed, said, quiet, led))
         upNext(Suggested.AUTOPLAY)
         assertLines("Same artist as Harbour Walk")
         assertSheetSays("Same artist as Harbour Walk", "queue_song_more")
@@ -3096,7 +3099,7 @@ class ReasonLinesTest {
         File(folder.root, "queue-reasons.json").writeText(
             """{"queues":[{"id":"made-up queue","songs":[{"path":"${said.path}","why":${soundsLike(led.path)}},{"path":"${quiet.path}","why":${soundsLike(led.path)}}]}]}""",
         )
-        libraryNow(listOf(seed, said, quiet, led) + others)
+        libraryIs(listOf(seed, said, quiet, led) + others)
         upNext(Suggested.AUTOPLAY)
     }
 
