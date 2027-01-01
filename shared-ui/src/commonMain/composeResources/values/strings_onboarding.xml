@@ -172,7 +172,7 @@
     <string name="whats_new_tv_text_no_google">On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up 🤘 Your phone is the remote. Works with many TVs. Podcasts, audiobooks and Camps play on phones only.</string>
     <!-- KJB 4.7.2's cards. -->
     <string name="whats_new_fits_title">Skip till it fits</string>
-    <string name="whats_new_fits_text">Autoplay follows the songs you stay with. Skip a few, stay with one, and it goes on with songs like that one. A song you skip isn't disliked. KJB just doesn't suggest it for a while.</string>
+    <string name="whats_new_fits_text">Autoplay follows the songs you stay with. Skip a few, stay with one, and it goes on with songs like that one. A quick skip isn't a dislike. KJB just gives the song a rest.</string>
     <string name="whats_new_far_title">How far out tonight?</string>
     <string name="whats_new_far_text">Familiar stays close to home. Discover heads further out, with more new and less familiar songs. Mix is the middle of the road. Pick one in Settings, Suggestions, and the songs Autoplay and Smart shuffle have lined up in your queue change with it.</string>
     <string name="whats_new_reason_title">The real reason</string>

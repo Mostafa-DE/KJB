@@ -119,7 +119,7 @@ class WhatsNewTest {
         assertEquals(listOf(TryIt.PLAYER, null, null, TryIt.FOR_YOU, null), new.cards.map { it.tryIt })
         assertEquals(
             listOf(
-                "Autoplay follows the songs you stay with. Skip a few, stay with one, and it goes on with songs like that one. A song you skip isn't disliked. KJB just doesn't suggest it for a while.",
+                "Autoplay follows the songs you stay with. Skip a few, stay with one, and it goes on with songs like that one. A quick skip isn't a dislike. KJB just gives the song a rest.",
                 "Familiar stays close to home. Discover heads further out, with more new and less familiar songs. Mix is the middle of the road. Pick one in Settings, Suggestions, and the songs Autoplay and Smart shuffle have lined up in your queue change with it.",
                 "Why this? tells you what really brought a song up. When it has no clear reason to show, it says so. In For you, a song you haven't heard in a while may also say \"You played this 9 times, last in June\". No playing to the crowd.",
                 "After about 20 songs, For you has a new set waiting. You'll find it in Insights, even when its card has left Library for the day. No need to wait for tomorrow's show.",
