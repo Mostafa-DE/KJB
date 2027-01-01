@@ -19,12 +19,26 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SqlHuddleLog
 import app.lyrify.huddle.bell
 import app.lyrify.huddle.lantern
+import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
+import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
+import app.lyrify.player.QueueSource
+import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
+import app.lyrify.suggestions.AUTOPLAY_SONGS
+import app.lyrify.suggestions.FOR_YOU_SONGS
+import app.lyrify.suggestions.Suggestions
+import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -252,6 +266,38 @@ class PlaysDbRowsTest {
             assertEquals(listOf("/a", "/b"), log.all()!!.map { it.song.path })
             val offers = db.readableDatabase.rawQuery("SELECT s.path || ' ' || coalesce(outcome, 'none') || ' ' || coalesce(played_at, 0) FROM offers AS o LEFT JOIN offer_songs AS s ON s.batch = o.batch AND s.n = o.n ORDER BY s.path", null)
             assertEquals(listOf("/a none 0", "/b played ${T0 + 10}"), offers.use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } })
+        }
+    }
+
+    @Test
+    fun `the suggestions start on the history 4_7_0 left, note what they gave in it and leave its plays as they were`() = runBlocking {
+        val songs = List(60) { song("Music/Wren ${it % 12}/Tide $it.mp3", artist = "Wren ${it % 12}", album = "Harbour ${it % 12}", id = it + 1L) }
+        val library = Library.of(songs, Settings())
+        val now = T0 + 30 * DAY
+        as470("plays-470-heard.db") { db ->
+            songs.take(30).forEachIndexed { at, song ->
+                db.execSQL("INSERT INTO plays (path, started_at, heard_ms, counted, started_by, ended_how, ended_at_ms) VALUES ('${song.path}', ${now - (at % 20 + 2) * DAY}, 200000, 1, 'picked', 'finished', 200000)")
+            }
+        }
+        val settings = object : SettingsStore {
+            override val settings = flowOf(Settings())
+            override suspend fun update(change: (Settings) -> Settings) = true
+        }
+        updated("plays-470-heard.db") { log ->
+            val before = log.all()
+            val suggestions = Suggestions(log, { library }, { emptyMap() }, settings, forYouFile = null, clock = { now }, compute = Dispatchers.Unconfined, random = Random(7))
+            val forYou = suggestions.forYou()
+            assertEquals(FOR_YOU_SONGS, forYou.size)
+            assertEquals("those just heard are left out", emptySet<String>(), forYou.map { it.song.path }.intersect(before!!.map { it.song.path }.toSet()))
+            suggestions.looked(weekly = false, forYou.picks)
+            val book = QueueBook(listOf(Queue("q1", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(QueueItem(1, songs[0].ref)))), currentId = "q1", nextUid = 2)
+            val feeds = suggestions.feed(book.current!!, Repeat.OFF, autoplay = true)
+            val fed = feeds.fold(book) { to, feed -> to.suggest(feed.queueId, feed.songs, feed.by) }
+            assertEquals(List(AUTOPLAY_SONGS) { Suggested.AUTOPLAY }, fed.current!!.items.drop(1).map { it.suggested })
+            assertTrue(suggestions.offered(feeds, book.current!!, fed.current!!))
+            assertEquals(listOf(forYou.map { it.song.path }.toSet()), log.looks(LocalDate(2027, 1, 1))!!.map { it.songs })
+            assertEquals(30, before.size)
+            assertEquals(before, log.all())
         }
     }
 
