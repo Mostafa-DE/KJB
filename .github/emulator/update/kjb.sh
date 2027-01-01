@@ -4,7 +4,8 @@ T="$RUNNER_TEMP"; app=app.lyrify.bench; data=/data/data/$app; card=/storage/emul
 # The version the phone has first, as its own build says it (build.sh).
 export WAS WAS_CODE
 WAS=$(sed -nE "s/^package.* versionName='([0-9.]*[0-9]).*/\1/p" "$T/old.txt") WAS_CODE=$(sed -nE "s/^package.* versionCode='([0-9]+)'.*/\1/p" "$T/old.txt")
-was=$WAS
+# With the code, as the test build 29 has the new version's name.
+was="$WAS ($WAS_CODE)"
 step() { now_at="$*"; echo "== $*  (${SECONDS} s)"; }
 fail() { said_why=1; echo "RED at \"$now_at\": $1"; exit 1; }
 one() { phone shell "$@" | tr -d '\r'; }

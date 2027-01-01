@@ -80,7 +80,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * For the tree of 4.7.0 or 4.7.1 alone (release checks 2 and 3): its real stores write a made-up phone, copied to
+ * For the tree of 4.7.0 or 4.7.1's test build 29 alone (release checks 2 and 3): its real stores write a made-up phone, copied to
  * PHONE_DIR. IDS is the emulator's MediaStore, a line each of a path, a tab and an id. With EMPTY set, a phone set up and nothing more; with
  * PASSPHRASE, that one is set for its backups; with BOOK_QUEUE, the half-heard book's queue plays, at a song put after its
  * parts; with SHIPPED, that song alone is the queue, and suggestions and Library are as the version ships them; with OPEN_PLAY, the phone
@@ -216,7 +216,7 @@ class Fill470Test {
         )
     }
 
-    /** On a TV where this version knows one (4.7.1), else on another output. */
+    /** On a TV where this version knows one (29), else on another output. */
     private val onTv = PlayStart(StartedBy.PICKED, SourceKind.PLAYLIST, shuffled = true, songKey = "made-up", OutputKind.entries.firstOrNull { it.name == "TV" } ?: OutputKind.OTHER, "p1", Suggested.AUTOPLAY)
 
     /** One with all a play keeps, and one that gave no sound and ended nobody knows how. */

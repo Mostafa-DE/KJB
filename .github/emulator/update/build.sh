@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build.sh: both versions as app.lyrify.bench, minified as a release is and signed with this job's debug key, to
 # old.apk and new.apk in RUNNER_TEMP, and both versions' store tests. Then no build here may name a server. The new tree is
-# the current folder, the old one's (4.7.0's or 4.7.1's) is old/.
+# the current folder, the old one's (4.7.0's or 4.7.1's test build 29) is old/.
 set -euo pipefail
 here="$PWD/.github/emulator/update"
 # The debug key's folder: this runner's own settings would send Gradle to another.
@@ -51,8 +51,8 @@ for v in old new; do
   [ "$live" = 0 ] || { echo "STOPPED: a live name in $v's code"; exit 1; }
   "$aapt2" dump badging "$RUNNER_TEMP/$v.apk" | grep -E '^package|^native-code' | cut -c1-120 | tee "$RUNNER_TEMP/$v.txt"
 done
-grep -qE "name='app.lyrify.bench' versionCode='(27' versionName='4\.7\.0|29' versionName='4\.7\.1)" "$RUNNER_TEMP/old.txt" || { echo "STOPPED: old is neither 4.7.0 nor 4.7.1"; exit 1; }
-grep -q "name='app.lyrify.bench' versionCode='30' versionName='4.7.2" "$RUNNER_TEMP/new.txt" || { echo "STOPPED: new is not 4.7.2"; exit 1; }
+grep -qE "name='app.lyrify.bench' versionCode='(27' versionName='4\.7\.0|29' versionName='4\.7\.1)" "$RUNNER_TEMP/old.txt" || { echo "STOPPED: old is neither 4.7.0 (27) nor the test build 29"; exit 1; }
+grep -q "name='app.lyrify.bench' versionCode='30' versionName='4\.7\.1'" "$RUNNER_TEMP/new.txt" || { echo "STOPPED: new is not 4.7.1 (30)"; exit 1; }
 
 echo "== the store tests, with a network and without"
 "$here/first.sh"

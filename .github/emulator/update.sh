@@ -5,7 +5,7 @@
 source "$(dirname "$0")/boot.sh"
 source "$(dirname "$0")/update/kjb.sh"
 ready
-# 4.7.1's one card is only for a phone whose Play services can cast.
+# The first card names Google Cast TVs only where Play services can cast. Every Android phone has all six.
 echo "Google Play services: $(one dumpsys package com.google.android.gms | sed -n 's/^ *versionName=//p' | xargs)"
 songs
 step "filled by $was's stores"
@@ -13,9 +13,9 @@ store_test old Fill470Test PHONE_DIR="$T/filled"
 fresh "$T/old.apk" "$T/filled"
 
 red=()
-# What the new version's first card says and no older one's did.
-CARD="~Autoplay follows the songs you stay with"
-# news <there|none>: What's new over KJB's page or not, once KJB is still; there, in the new one by the first card's own words.
+# The new version's first card, which 4.7.0 has not, and how many it shows over either: the test build 29 has the same card, alone.
+CARD="Take the stage on your TV" COUNT="Card 1 of 6"
+# news <there|none>: What's new over KJB's page or not, once KJB is still; there, in the new one with its own first card and count.
 # System UI's "isn't responding" is put off by its "Wait":
 # KJB shows What's new once it has the focus. A page not read, or not KJB's, is no answer; what $was does is no fault of the new one.
 news() {
@@ -32,7 +32,7 @@ news() {
     else sleep 5; continue; fi
     echo "What's new: $now, must be $1"
     [ $now = "$1" ] || red+=("${open}What's new at $now_at: $now, must be $1")
-    [ $now = none ] || [ -n "$open" ] || python3 "$here/page.py" "$T/page.xml" "$CARD" > /dev/null || red+=("the first card at $now_at: not the new version's words")
+    [ $now = none ] || [ -n "$open" ] || { python3 "$here/page.py" "$T/page.xml" "$CARD" && python3 "$here/page.py" "$T/page.xml" "$COUNT"; } > /dev/null || red+=("the first card at $now_at: not the new version's, \"$CARD\", \"$COUNT\"")
     return 0
   done
   red+=("OPEN: What's new at $now_at: the page can't be read$([ $flat = 0 ] || echo ", no \"Wait\"$(unsized)")")
