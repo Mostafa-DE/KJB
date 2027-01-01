@@ -17,6 +17,9 @@ compare.py planted-restored <by the old one> <old, locked> <new, locked>
                                             the planted faults, for `restored`
 compare.py sealed <backup> <plain|locked>   whether the friends in a backup are locked
 compare.py planted <old1> <old2> <new>      faults planted in copies of new, each of which `kept` must catch
+compare.py since <old> <new>                after the one song of the queue playing, and Autoplay's next: every old value but for that queue's, and new alone what
+                                            was played, offered and looked at since
+compare.py planted-since <old> <new>        an old play lost, for `since`
 compare.py planted-read <old1> <old2> <new> the same with readings, for `read`
 compare.py planted-back <by the old one> <backup> <by the new one>
                                             the same, for `restored` through the stores and `back`
@@ -292,6 +295,39 @@ def once(old2, new2):
         print(f"{name}: {was.get(name)} -> {now.get(name)}, must be {pair[0]} -> {pair[1]}")
         done = done and rose(name, was.get(name), now.get(name))
     return done
+
+
+PLAYED = re.compile(r"databases/plays\.db:(?:open_)?plays\[.*, (\d+)\]#1(?:\.|$)")
+OFFERED = re.compile(r"databases/plays\.db:(?:offer_batches|offers|offer_songs|looks)\[")
+REASONS = "files/queue-reasons.json"
+
+
+def since(old, new):
+    book = json.loads(pathlib.Path(old, "files/datastore/queues.json").read_text())
+    at, playing = next((at, queue) for at, queue in enumerate(book["queues"]) if queue["id"] == book["current"])
+    # Of the queue playing all but its first song, its place, why each song came, and the count of writes to the history.
+    moves = re.compile(rf"files/datastore/queues\.json/(?:nextUid|queues/{at}/(?!items/0(?:/|$)).*)|files/playback\.json/.*|{re.escape(REASONS)}.*|databases/plays\.db:play_writes\[.*\.n")
+    was, now = ({name: value for name, value in values(folder).items() if not moves.fullmatch(name)} for folder in (old, new))
+    played = {name: int(row[1]) for name in {**was, **now} if (row := PLAYED.match(name))}
+    newest = max(played[name] for name in was if name in played)
+    late = {name for name in now if name not in was and (OFFERED.match(name) or played.get(name, 0) > newest)}
+    said = {(name.rpartition(".")[2], now[name]) for name in late if name in played}
+    reached = {
+        "a song played to its end": ("ended_how", "finished") in said, "one that Autoplay put there": ("suggested", "autoplay") in said,
+        # None when the old version had put them in already.
+        "Autoplay's songs offered": len(playing["items"]) > 1 or any(":offers[" in name for name in late), "For you looked at": any(":looks[" in name for name in late),
+    }
+    print(f"played, offered and looked at since: {len(late)}")
+    kinds(late)
+    rest = {name: value for name, value in now.items() if name not in late}
+    held = judged(was, rest, {"the TV's log, gone on with": went_on(old, new)}, list(files(old)) + list(files(new)))
+    odd = not_added(was, rest)
+    strangers = [name for name in begun(files(old), files(new)) if name != REASONS]
+    missing = [what for what, there in reached.items() if not there]
+    show("NEW FILES NOT EXPECTED", strangers)
+    show("ONLY IN THE NEW ONE AND NOT EXPECTED", odd)
+    show("NEVER HAPPENED", missing)
+    return held and not strangers and not odd and not missing
 
 
 def titled(value, title):
@@ -582,6 +618,12 @@ def planted(*folders, faults=PLANTED, judge=kept):
     return caught
 
 
+def planted_since(old, new):
+    # The oldest: A_PLAY may find one of those played since.
+    fault = (history("DELETE FROM plays WHERE started_at = (SELECT MIN(started_at) FROM plays)"), PLANTED["one play gone"][1])
+    return planted(old, new, faults={"an old play lost": fault}, judge=since)
+
+
 def planted_read(old1, old2, new):
     return planted(old1, old2, new, faults=PLANTED_READ, judge=read)
 
@@ -636,8 +678,8 @@ def planted_restored(made, old_locked, new_locked):
 
 
 ok = {
-    "same": same, "kept": kept, "once": once, "books": books, "ended": ended, "reached": reached, "read": read, "back": came_back, "restored": restored, "sealed": sealed,
-    "planted": planted, "planted-books": planted_books, "planted-read": planted_read, "planted-restored": planted_restored, "planted-back": planted_back,
+    "same": same, "kept": kept, "since": since, "once": once, "books": books, "ended": ended, "reached": reached, "read": read, "back": came_back, "restored": restored, "sealed": sealed,
+    "planted": planted, "planted-since": planted_since, "planted-books": planted_books, "planted-read": planted_read, "planted-restored": planted_restored, "planted-back": planted_back,
 }[sys.argv[1]](*sys.argv[2:])
 print("OK" if ok else "RED")
 sys.exit(0 if ok else 1)

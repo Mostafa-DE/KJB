@@ -83,7 +83,8 @@ import org.robolectric.annotation.Config
  * For the tree of 4.7.0 or 4.7.1 alone (release checks 2 and 3): its real stores write a made-up phone, copied to
  * PHONE_DIR. IDS is the emulator's MediaStore, a line each of a path, a tab and an id. With EMPTY set, a phone set up and nothing more; with
  * PASSPHRASE, that one is set for its backups; with BOOK_QUEUE, the half-heard book's queue plays, at a song put after its
- * parts; with OPEN_PLAY, the phone already in PHONE_DIR gets a play on a TV that still goes on, and nothing else. A plain Application, so nothing of KJB's starts by itself.
+ * parts; with SHIPPED, that song alone is the queue, and suggestions and Library are as the version ships them; with OPEN_PLAY, the phone
+ * already in PHONE_DIR gets a play on a TV that still goes on, and nothing else. A plain Application, so nothing of KJB's starts by itself.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -92,6 +93,7 @@ class Fill470Test {
     private val ids = File(System.getenv("IDS")!!).readLines().associate { it.substringBefore('\t') to it.substringAfter('\t').toLong() }
 
     private val bookQueue = System.getenv("BOOK_QUEUE") != null
+    private val shipped = System.getenv("SHIPPED") != null
 
     private fun SongRef.here() = SongRef(path, ids.getValue(path))
 
@@ -126,8 +128,9 @@ class Fill470Test {
                 val everything = all.mapIndexed { at, song -> QueueItem(made.queues.nextUid + at, song, at) }
                 val songs = Queue("q4", QueueSource(SourceKind.SONGS, "songs", "Songs"), everything, index = 699, positionMs = 12_000, name = "Everything", updatedAt = made.T0 + 3)
                 val book = songs.copy(source = QueueSource(SourceKind.BOOK, made.keeperId, "Lantern Keeper"), items = bookAndSong(made.queues.nextUid), index = 2, name = null)
+                val oneSong = songs.copy(items = bookAndSong(made.queues.nextUid).takeLast(1), index = 0)
                 made.queues.copy(
-                    queues = before + friends + if (bookQueue) book else songs,
+                    queues = before + friends + if (bookQueue) book else if (shipped) oneSong else songs,
                     currentId = "q4",
                     recent = listOf("q3") + friends.map { it.id } - SAVED + made.queues.recent,
                     saved = made.queues.saved + "q4" + SAVED,
@@ -135,9 +138,9 @@ class Fill470Test {
                     nextUid = made.queues.nextUid + all.size + friends.sumOf { it.items.size },
                 )
             })
-            written("repeat", stores.replaceRepeat(if (bookQueue) Repeat.OFF else Repeat.ALL))
+            written("repeat", stores.replaceRepeat(if (bookQueue || shipped) Repeat.OFF else Repeat.ALL))
             // Kept later than the queue and so in playback.json alone: the 701st song plays.
-            withContext(Dispatchers.Main) { PlayerGraph.core(app).savePlaceNow(uid = made.queues.nextUid + if (bookQueue) 2 else 700, positionMs = 15_000) }
+            withContext(Dispatchers.Main) { PlayerGraph.core(app).savePlaceNow(uid = made.queues.nextUid + if (bookQueue || shipped) 2 else 700, positionMs = if (shipped) 0 else 15_000) }
             val older = all.take(2_000).mapIndexed { n, song -> LoggedPlay(song, made.T0 - (n + 1) * HOUR, 40_000, counted = true) }
             written("plays", stores.addPlays(made.plays.map { it.copy(song = it.song.here()) } + older + tvPlays(), listOf(Interaction(made.T0, InteractionKind.SEARCH, 180, words = "harbour"))))
             written("book plays", stores.addBookPlays(made.bookPlays.map { it.copy(song = it.song.here()) }))
@@ -165,11 +168,13 @@ class Fill470Test {
                 // Every switch the other way, so that one lost shows.
                 val away = SettingsJson.decode(turned(Json.parseToJsonElement(SettingsJson.encode(now))).toString())!!
                 away.copy(
+                    suggestions = if (shipped) now.suggestions else away.suggestions,
+                    library = if (shipped) now.library else away.library,
                     playback = away.playback.copy(countPlayAfterPercent = 70, skipBackSeconds = 15),
                     audio = made.settings.audio,
                     backup = made.settings.backup,
                     // 30: neither version's What's new lies over the page whose Play is tapped.
-                    nav = away.nav.copy(setupDone = true, tourSeen = true, whatsNewSeen = if (bookQueue) 30 else away.nav.whatsNewSeen),
+                    nav = away.nav.copy(setupDone = true, tourSeen = true, whatsNewSeen = if (bookQueue || shipped) 30 else away.nav.whatsNewSeen),
                     huddle = away.huddle.copy(received = ReceivedSongs.ALWAYS_KEEP),
                 )
             })
