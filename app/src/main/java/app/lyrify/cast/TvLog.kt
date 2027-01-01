@@ -251,7 +251,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
                 """the search broke off, $DLNA_CODE""",
                 """a player found, pause (?:true|false), jumps (?:true|false), volume (?:true|false)""",
                 """a player not read, $DLNA_CODE""",
-                """on a home network, sockets tied (?:true|false), VPN (?:true|false)|sockets tied (?:true|false) from now on|the phone's network not read, SecurityException""",
+                """on a home network, sockets tied (?:true|false), VPN (?:true|false)|sockets tied (?:true|false) from now on|held back, (?:a VPN's route covers the TV|the VPN's routes not told|sockets not tied and no VPN on|the Wi-Fi has gone|the VPN goes by mobile data)|the phone's network not read, SecurityException""",
                 NETWORK,
                 """(?:not )?silent after \d+ ms""",
                 """the song plays from its start""",

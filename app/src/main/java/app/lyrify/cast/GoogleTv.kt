@@ -1274,7 +1274,7 @@ private fun tvLine(context: Context, words: Int) = TextView(context, null, 0, an
     setPadding(side, side / 2, side, side / 2)
 }
 
-/** The list's own lines, which scroll where they would push the first TV, or the OK of a search that found none, out of sight. */
+/** KJB's own lines in the list and on a TV's card, which scroll where they would push the first TV, the OK of a search that found none, or the card's buttons out of sight. */
 private class TvLines(context: Context) : ScrollView(context) {
     private var measuredFor = emptyList<Pair<View, Int>>()
 

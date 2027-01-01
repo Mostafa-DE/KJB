@@ -2,12 +2,17 @@ package app.lyrify.cast
 
 import android.os.Looper
 import android.os.SystemClock
+import androidx.media3.common.MediaItem
+import app.lyrify.audio.FakeSlot
+import app.lyrify.player.Projected
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -820,6 +825,30 @@ class DlnaTvTest {
     }
 
     @Test
+    fun `that the TV let go of for a Camp has no volume isn't told of the next TV`() {
+        val first = room(volumes = false).device
+        val live = MutableStateFlow(true)
+        val casting = TvCasting(
+            TvParts(port) { _, _ -> MutableStateFlow(FakeTvSongs()) }, FakeSlot(0, SystemClock::elapsedRealtime, { 200_000 }), { MediaItem.Builder().setMediaId("${it.uid}").build() }, { false },
+            {}, {}, live, flowOf(0), {}, scope, SystemClock::elapsedRealtime, tvLog { 0 },
+        )
+        casting.engine.load(listOf(Projected(1, app.lyrify.library.song("Songs/Paper Lantern.mp3"))), 0, 0)
+        val states = mutableListOf<TvState>()
+        scope.launch(Dispatchers.Unconfined) { casting.state.collect { states += it } }
+        // The Camp is known by the time the TV is picked, so it is the connection that is given up.
+        pass(100)
+        port.connect(first)
+        until("the Camp's turn") { (casting.state.value as? TvState.Phone)?.left == TvLeft.CAMP }
+        pass(2_000)
+        live.value = false
+        val next = room().device
+        port.connect(next)
+        until("the next TV and its volume") { casting.state.value is TvState.On && casting.volume.value == 0.5f }
+        assertEquals("said of the next TV", listOf<TvState>(TvState.On(next.name)), states.filterIsInstance<TvState.On>())
+        casting.stop()
+    }
+
+    @Test
     fun `a TV that is slow to follow keeps its volume keys`() {
         val room = connected()
         until("the volume") { told.volumes.isNotEmpty() }
@@ -868,6 +897,20 @@ class DlnaTvTest {
             port.leave(stop = true)
             until("the end") { told.connection.last() == "ended true" }
         }
+    }
+
+    @Test
+    fun `a TV that first gives no answer to how loud it is and then refuses to say has both in the log, each once`() {
+        val room = room()
+        room.holds = setOf("GetVolume")
+        connected(room)
+        fun reasons() = logged.filter { "tells no volume" in it }
+        until("no answer") { reasons().size == 1 }
+        room.refuses = { action, _ -> 501.takeIf { action == "GetVolume" } }
+        room.holds = emptySet()
+        until("the refusal") { reasons().size == 2 }
+        pass(12_000)
+        assertEquals(listOf("SocketTimeoutException", "REFUSED 501").map { "cast: the TV tells no volume, DLNA_$it" }, reasons())
     }
 
     @Test

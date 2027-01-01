@@ -83,16 +83,16 @@ internal fun placeOf(url: String, host: Inet4Address, base: DlnaPlace? = null): 
 class DlnaAnswer(val status: Int, val body: ByteArray)
 
 /**
- * HTTP to a device at home, each request over a socket of its own that [socket] makes: the phone's network decides where it goes.
+ * HTTP to a device at home, each request over a socket of its own that [socket] makes for the device's address: the phone's network decides where it goes.
  * An answer may be counted, in chunks or end with the connection; it is held to a size, and one that sends elsewhere is not
  * followed. Plain sockets, as the app allows no cleartext to anything else.
  */
-class DlnaHttp(private val socket: () -> Socket) {
+class DlnaHttp(private val socket: (Inet4Address) -> Socket) {
     /** Throws [IOException]: a [ConnectException] when the device can't be reached within [CONNECT_MS], and after [limitMs] for the answer in all; its connection is closed at once then, and when the coroutine ends. */
     suspend fun ask(place: DlnaPlace, headers: Map<String, String> = emptyMap(), post: String? = null, limitMs: Long = LIMIT_MS): DlnaAnswer =
         // On a dispatcher of its own, so the limit is one of real time.
         withContext(Dispatchers.IO) {
-            socket().use { socket ->
+            socket(place.host).use { socket ->
                 closing(socket) {
                     try {
                         socket.connect(InetSocketAddress(place.host, place.port), CONNECT_MS)

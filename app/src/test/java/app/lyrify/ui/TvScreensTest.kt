@@ -868,6 +868,16 @@ class TvScreensTest {
         assertEquals("the same words", 1, says.toSet().size)
     }
 
+    /** Its card alone says it, as it says itself that it has none. */
+    @Test(timeout = TIMEOUT_MS)
+    @Config(shadows = [HomeAddressTest.Networks::class, PhoneSideTest.Tied::class])
+    fun aDlnaTvWithoutAVolumeBringsNoMessage() = withDlnaTv(volumes = false) { room, casting, _, hears ->
+        compose.runOnIdle { PhoneTvs.of(compose.activity).port.connect(room.device) }
+        hears("the music") { casting.state.value is TvState.On && room.aloud }
+        noMore(0)
+        assertEquals(TvState.On(room.device.name, fixed = TvFixed.SAID), casting.state.value)
+    }
+
     /** What the state says of the volume, a Cast TV's fixed one among it. */
     @Test(timeout = TIMEOUT_MS)
     fun aFixedVolumeIsAMessageOnlyWhereAKeyShowedItAndOnceAPick() {
@@ -891,7 +901,7 @@ class TvScreensTest {
     }
 
     /** A song that plays, and a DLNA TV to [use] it on, by the app's own parts from its address to the messages. */
-    private fun withDlnaTv(use: (room: RoomTv, casting: TvCasting, toasts: () -> ToastState?, hears: (String, () -> Boolean) -> Unit) -> Unit) {
+    private fun withDlnaTv(volumes: Boolean = true, use: (room: RoomTv, casting: TvCasting, toasts: () -> ToastState?, hears: (String, () -> Boolean) -> Unit) -> Unit) {
         val app = compose.activity.application
         Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java)).join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.2")
         val file = File(app.cacheDir, "Amber Lantern.mp3").apply { writeText("made up") }
@@ -905,7 +915,7 @@ class TvScreensTest {
             {}, { if (casting.engine.loaded.isEmpty()) casting.engine.load(queue, 0, 0) },
             MutableStateFlow(false), flowOf(0), {}, scope, SystemClock::elapsedRealtime, TvLog.of(app),
         )
-        val room = RoomTv(SystemClock::elapsedRealtime)
+        val room = RoomTv(SystemClock::elapsedRealtime, volumes = volumes)
         fun hears(what: String, holds: () -> Boolean) = until({ "$what: ${casting.state.value}, asked ${room.asked}, said $says" }) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
             holds()

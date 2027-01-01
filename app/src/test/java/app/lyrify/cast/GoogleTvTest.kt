@@ -251,7 +251,7 @@ class GoogleTvTest {
     private fun oneTv() = object : DlnaSide {
         private val address = InetAddress.getByName("192.168.1.5") as Inet4Address
 
-        override fun net() = DlnaNet(InetAddress.getByName("192.168.1.20") as Inet4Address, 24, false, ::Socket) {}
+        override fun net() = DlnaNet(InetAddress.getByName("192.168.1.20") as Inet4Address, 24, false, { Socket() }) {}
         override fun search(net: DlnaNet) = flowOf(listOf(DlnaDevice(address, null, "Den", null, null, DlnaService("t", placeOf("http://192.168.1.5/a", address)!!, null), null, null, null, 100)))
     }
 

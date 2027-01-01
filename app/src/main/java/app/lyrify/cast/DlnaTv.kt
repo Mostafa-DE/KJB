@@ -34,10 +34,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 
 /**
- * The phone on its Wi-Fi or cable: its own [address] there with the subnet's [prefix], and sockets that go by it. [vpn]: a VPN
- * is on, and may keep the TVs out of reach.
+ * The phone on its Wi-Fi or cable: its own [address] there with the subnet's [prefix], and sockets that go by it, each for the
+ * address it is given. Those and [bind] throw where there is no safe way to it. [vpn]: one is on, and may keep the TVs out of reach.
  */
-class DlnaNet(val address: Inet4Address, val prefix: Int, val vpn: Boolean, val socket: () -> Socket, val bind: (DatagramSocket) -> Unit)
+class DlnaNet(val address: Inet4Address, val prefix: Int, val vpn: Boolean, val socket: (Inet4Address) -> Socket, val bind: (DatagramSocket) -> Unit)
 
 /** What [DlnaTv] needs of the phone. */
 interface DlnaSide {
@@ -251,7 +251,7 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
             fixed = !device.hasVolume
             events?.onConnected(device.name, device.address, back = false)
             attend()
-            if (fixed) events?.onVolume(null)
+            if (fixed && up) events?.onVolume(null)
         }
     }
 
@@ -260,7 +260,7 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
         val net = withContext(Dispatchers.IO) { side.net() } ?: return false
         this.net = net
         val same = player?.takeIf { this.device?.transport?.control == device.transport.control }
-        val player = same ?: DlnaPlayer(DlnaHttp { checkNotNull(this.net).socket() }, device, clock, log)
+        val player = same ?: DlnaPlayer(DlnaHttp { checkNotNull(this.net).socket(it) }, device, clock, log)
         if (turn.withLock { see(player) } == null) return false
         if (same == null) {
             there = false
@@ -1123,6 +1123,8 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
         broken = false
         events?.onConnected(device.name, device.address, back = true)
         attend()
+        // Back by itself or picked again in the break: its card may be a new one, and a look tells only a number that changed.
+        if (up && !fixed) loudness?.let(::tellVolume)
     }
 
     private companion object {

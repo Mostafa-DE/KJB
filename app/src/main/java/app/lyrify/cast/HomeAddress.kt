@@ -7,8 +7,11 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.RouteInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
 import java.io.IOException
+import java.net.ConnectException
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetSocketAddress
@@ -131,14 +135,10 @@ class PhoneSide(context: Context, private val log: (String) -> Unit) : DlnaSide 
         null
     }
 
-    /** Whether the last socket could be tied. */
+    /** Whether the last socket could be tied, and why that one was held back, if it was. */
     private val tied = AtomicBoolean()
+    private val held = AtomicReference<String?>()
 
-    /**
-     * Whether [tie] ties a socket to the Wi-Fi, asked for each one: a VPN that lets no app around it has the phone
-     * refuse that, and comes and goes in the middle of a song. A socket bound to the phone's own address there goes by the
-     * Wi-Fi all the same where that VPN leaves the home network alone.
-     */
     private fun ties(tie: () -> Unit): Boolean = try {
         tie()
         true
@@ -146,7 +146,67 @@ class PhoneSide(context: Context, private val log: (String) -> Unit) : DlnaSide 
         false
     }
 
-    private fun tiesNow(tie: () -> Unit): Boolean = ties(tie).also { if (tied.getAndSet(it) != it) log("cast: sockets tied $it from now on") }
+    /**
+     * Whether [tie] ties a socket for [to] to the Wi-Fi, asked for each one: a VPN that lets no app around it has the phone
+     * refuse that, and comes and goes in the middle of a song. False where one bound to the phone's own address there goes by
+     * the Wi-Fi all the same, as that VPN leaves [to] alone. Throws where it doesn't or nobody knows: another device may have
+     * that address at the VPN's other end.
+     */
+    private fun tiesFor(to: Inet4Address, network: Network, address: Inet4Address, tie: () -> Unit): Boolean {
+        val ties = ties(tie)
+        if (tied.getAndSet(ties) != ties) log("cast: sockets tied $ties from now on")
+        val why = if (ties) null else heldBack(to, network, address)
+        if (held.getAndSet(why) != why && why != null) log("cast: held back, $why")
+        if (why != null) throw ConnectException()
+        return ties
+    }
+
+    /**
+     * Why a socket that can't be tied may not go to [to] untied either; null where the VPN that is on leaves [to] alone. Such a
+     * socket goes the phone's own way, whatever [address] it has: so that must still be its address on [network], and the VPN
+     * not say that it goes by mobile data alone. Of its routes to [to] the closest one counts, and only as one that leads
+     * somewhere: others leave a range out, or say there is no way.
+     */
+    private fun heldBack(to: Inet4Address, network: Network, address: Inet4Address): String? = try {
+        val active = phone.activeNetwork
+        val can = phone.getNetworkCapabilities(active)
+        val routes = phone.getLinkProperties(active)?.routes
+        val closest = routes?.filter { it.matches(to) }?.maxByOrNull { it.destination.prefixLength }
+        when {
+            phone.getLinkProperties(network)?.linkAddresses.orEmpty().none { it.address == address } -> "the Wi-Fi has gone"
+            can?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true -> "sockets not tied and no VPN on"
+            can.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !can.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "the VPN goes by mobile data"
+            routes == null -> "the VPN's routes not told"
+            closest != null && leads(closest) -> "a VPN's route covers the TV"
+            else -> null
+        }
+    } catch (_: SecurityException) {
+        "the VPN's routes not told"
+    }
+
+    /** Before Android 13 a route's kind shows only in [RouteInfo.isDefaultRoute], and only one to everywhere may lead nowhere. */
+    private fun leads(route: RouteInfo): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) route.type == RouteInfo.RTN_UNICAST else route.destination.prefixLength > 0 || route.isDefaultRoute
+
+    /** A socket for the TV at [to], tied to [network] or bound to the phone's own [address] there; a [ConnectException] where neither is a way. */
+    private fun socketFor(to: Inet4Address, network: Network, address: Inet4Address): Socket {
+        val socket = Socket()
+        var ties = false
+        try {
+            ties = tiesFor(to, network, address) { network.bindSocket(socket) }
+        } finally {
+            if (!ties) socket.close()
+        }
+        if (ties) return socket
+        val own = Socket()
+        try {
+            own.bind(InetSocketAddress(address, 0))
+        } catch (e: IOException) {
+            own.close()
+            throw ConnectException().apply { initCause(e) }
+        }
+        return own
+    }
 
     private fun netOf(network: Network, link: LinkAddress): DlnaNet {
         val address = link.address as Inet4Address
@@ -157,17 +217,9 @@ class PhoneSide(context: Context, private val log: (String) -> Unit) : DlnaSide 
             address,
             link.prefixLength,
             vpn,
-            {
-                val socket = Socket()
-                if (tiesNow { network.bindSocket(socket) }) {
-                    socket
-                } else {
-                    socket.close()
-                    Socket().apply { bind(InetSocketAddress(address, 0)) }
-                }
-            },
-            // A search's socket is bound to the phone's address there already.
-            { tiesNow { network.bindSocket(it) } },
+            { to -> socketFor(to, network, address) },
+            // A search's socket is bound to the phone's address there already, which also stands for all of the home network.
+            { tiesFor(address, network, address) { network.bindSocket(it) } },
         )
     }
 

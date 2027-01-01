@@ -15,6 +15,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkInfo
 import android.net.NetworkRequest
+import android.net.RouteInfo
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -25,6 +26,7 @@ import android.os.SystemClock
 import android.view.View
 import android.widget.ListView
 import androidx.activity.ComponentActivity
+import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
@@ -57,6 +59,7 @@ import app.lyrify.cast.GoogleTv
 import app.lyrify.cast.GoogleTvCallsTest
 import app.lyrify.cast.GoogleTvTest
 import app.lyrify.cast.HomeAddressTest
+import app.lyrify.cast.HomeAddressTest.Networks.Companion.route
 import app.lyrify.cast.LOOPBACK
 import app.lyrify.cast.PhoneSide
 import app.lyrify.cast.PhoneSideTest
@@ -130,6 +133,7 @@ import org.robolectric.shadows.AssociationInfoBuilder
 import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowAudioTrack
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkInfo
 import org.robolectric.shadows.ShadowPowerManager
@@ -204,6 +208,7 @@ class PlaybackServiceTest {
 
     @After
     fun close() {
+        letGo()
         if (::service.isInitialized) service.destroy()
         scope.cancel()
         // Only now: the service's end asks for the router once more.
@@ -377,7 +382,7 @@ class PlaybackServiceTest {
     }
 
     @Test
-    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class, PhoneSideTest.Tied::class], instrumentedPackages = ["com.google.android.gms.common"])
+    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class, PhoneSideTest.Tied::class], instrumentedPackages = ["com.google.android.gms.common", "androidx.media3.common.util"])
     fun `a phone without Google Play services that never casts plays as one with no casting at all, and nothing of a TV is made`() {
         GoogleTvTest.Play.services = ConnectionResult.SERVICE_MISSING
         PhoneSideTest.Tied.tied = 0
@@ -398,32 +403,33 @@ class PlaybackServiceTest {
             Power.locks.clear()
             Wifi.locks.clear()
             queued(*songs.toTypedArray())
-            val calls = recorded()
+            val (phonePlayer, calls) = recorded()
+            val inStep = inStepWith(phonePlayer)
             networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
-            pass(500)
+            inStep(500)
             assertEquals("the sign", if (made === parts) TvState.Phone(near = true) else null, TvGraph.tv.value?.state?.value)
             player.play()
-            pass(1_000)
+            inStep(1_000)
             assertTrue("no music", player.isPlaying)
             if (made === parts) nothingOfATv()
             player.seekTo(2_000)
-            pass(500)
+            inStep(500)
             player.pause()
-            pass(500)
+            inStep(500)
             player.play()
             player.seekToNext()
-            pass(500)
+            inStep(500)
             // Gone and back while it plays.
             networks.leave(1)
-            pass(500)
+            inStep(500)
             networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
-            pass(500)
+            inStep(500)
             core.change { it.playNext(listOf(songs[0].ref), QueueSource(SourceKind.SONGS, "songs", ""), now = 2)!!.book }
-            passUntil { finished().size == 3 && !player.playWhenReady }
+            passUntil(inStep) { finished().size == 3 && !player.playWhenReady }
             core.change { QueueBook().play(songs.takeLast(2).map { it.ref }, 1, QueueSource(SourceKind.SONGS, "songs", ""), now = 3).book }
-            pass(1_000)
+            inStep(1_000)
             player.stop()
-            pass(500)
+            inStep(500)
             // The phone's own player ends its threads in its own time.
             val threads = Thread.getAllStackTraces().keys.map { it.name.replace(Regex("\\d+"), "") }.filterNot { it.startsWith("ExoPlayer:") }.toSet()
             Evening(
@@ -437,6 +443,7 @@ class PlaybackServiceTest {
                 networks.callbacks.size,
             ).also {
                 if (made === parts) nothingOfATv()
+                letGo()
                 service.destroy()
             }
         }
@@ -444,15 +451,14 @@ class PlaybackServiceTest {
         pass(500)
         val without = evenings[1]
         assertTrue("${without.calls}", listOf("setPlayWhenReady true", "seekTo", "addMediaItems", "stop").all { call -> without.calls.any { it.startsWith(call) } })
-        for (evening in evenings.take(4)) assertEquals("evenings alike", without.calls, evening.calls)
+        for (evening in evenings.take(4)) assertEquals("evenings alike", without.calls to without.posts, evening.calls to evening.posts)
         for (with in evenings.takeLast(3)) {
             assertEquals("the phone's own player", without.calls, with.calls)
+            assertEquals("posts: ${evenings.map { it.posts }}", without.posts, with.posts)
             assertEquals("a thread of a TV's", emptySet<String>(), with.threads - evenings.take(4).flatMap { it.threads }.toSet())
             assertEquals("the phone's network, heard for the sign, once for all services", without.networks + 1, with.networks)
-            assertEquals(without.copy(posts = with.posts, threads = with.threads, networks = with.networks), with)
+            assertEquals(without.copy(threads = with.threads, networks = with.networks), with)
         }
-        // Now and then an evening has one more or less, also with no casting. One post more in every evening with it shows, more in only one or two of them doesn't.
-        assertTrue("posts: ${evenings.map { it.posts }}", evenings.takeLast(3).minOf { it.posts } <= evenings.subList(1, 4).map { it.posts }.sorted()[1])
         assertEquals(without.networks + 1, networks.callbacks.size)
     }
 
@@ -469,11 +475,11 @@ class PlaybackServiceTest {
     }
 
     /** What the phone's own player is told from now on: each call and its plain values. */
-    private fun recorded(): List<String> {
+    private fun recorded(): Pair<ExoPlayer, List<String>> {
         val calls = mutableListOf<String>()
         val slot = CrossfadeEngine::class.java.getDeclaredField("active").apply { isAccessible = true }.get(service.get().playbackEngine)!!
         val field = slot.javaClass.getDeclaredField("player").apply { isAccessible = true }
-        val real = field.get(slot)
+        val real = field.get(slot) as ExoPlayer
         val told = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ExoPlayer::class.java)) { _, call, given ->
             val values = given.orEmpty()
             if (listOf("get", "is").none(call.name::startsWith)) calls += (listOf(call.name) + values.map { if (it is Number || it is Boolean) it else if (it is List<*>) "${it.size} of them" else it?.javaClass?.simpleName }).joinToString(" ")
@@ -484,7 +490,7 @@ class PlaybackServiceTest {
             }
         }
         field.set(slot, told)
-        return calls
+        return real to calls
     }
 
     private fun connect(tv: FakeTv, back: Boolean = false) {
@@ -1585,7 +1591,7 @@ class PlaybackServiceTest {
             val log = TvLog.of(app)::dlna
             val phone = PhoneSide(app, log)
             val side = object : DlnaSide by phone {
-                override fun net() = phone.net()?.let { net -> DlnaNet(net.address, net.prefix, net.vpn, { noted(net.socket()) }, net.bind) }
+                override fun net() = phone.net()?.let { net -> DlnaNet(net.address, net.prefix, net.vpn, { noted(net.socket(it)) }, net.bind) }
 
                 override fun search(net: DlnaNet) = dlnaDevices(net.address, net.prefix, DlnaHttp(net.socket), net.bind, found.searchedAt, collectMs = 500, log = log).also { searches.incrementAndGet() }
             }
@@ -1629,12 +1635,12 @@ class PlaybackServiceTest {
         waitFor("the end of the ${idle.size} of ${made.size} sockets that never went") { idle.all { it.isConnected || it.isClosed } }
     }
 
-    /** A VPN that lets no app around it: the phone refuses every socket tied to the Wi-Fi. */
-    private fun vpn(on: Boolean) {
+    /** A VPN that lets no app around it: the phone refuses every socket tied to the Wi-Fi. It takes what its [routes] say, and with these nothing at home. */
+    private fun vpn(on: Boolean, vararg routes: RouteInfo = arrayOf(route("100.64.0.0/10"), route("100.100.100.100/32"))) {
         val networks = Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java))
         PhoneSideTest.Tied.refuses = on
         if (!on) return networks.leave(2)
-        networks.join(2, listOf(NetworkCapabilities.TRANSPORT_VPN, NetworkCapabilities.TRANSPORT_WIFI), "100.64.0.9", vpn = true)
+        networks.join(2, listOf(NetworkCapabilities.TRANSPORT_VPN, NetworkCapabilities.TRANSPORT_WIFI), "100.64.0.9", vpn = true, routes = routes.toList())
         val active = ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED, 2, 0, true, NetworkInfo.State.CONNECTED)
         networks.addNetwork(ShadowNetwork.newInstance(2), active)
         networks.setActiveNetworkInfo(active)
@@ -1732,6 +1738,107 @@ class PlaybackServiceTest {
 
     @Test
     @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class, PhoneSideTest.Tied::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `a VPN that takes all the phone sends in the middle of a song gets no word meant for a DLNA TV, which is lost till the VPN goes`() {
+        TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
+        val room = room()
+        val (tvs, _) = atHome(real("Paper Lantern", 300), found = room)
+        tvs.connect(room.device)
+        hear(room, "the song") { room.aloud && player.isPlaying }
+        waitFor("its volume") { player.deviceVolume == 10 }
+        val states = states()
+        val lost = TvState.Lost(room.device.name)
+        fun nothingGoes(vararg routes: String, until: () -> Boolean) {
+            vpn(on = true, *routes.map(::route).toTypedArray())
+            pass(1_500)
+            room.from.clear()
+            val before = made.size
+            fun nothing() = assertEquals("sockets made with ${routes.toList()}, and the TV told from", 0 to emptySet<InetAddress>(), made.size - before to room.from)
+            player.setDeviceVolume(6, 0)
+            repeat(30) { pass(100) }
+            nothing()
+            hear(room, "the end of the wait", until)
+            nothing()
+        }
+        nothingGoes("0.0.0.0/0") { TvGraph.tv.value?.state?.value == lost }
+        assertEquals("the key", 30, room.volume)
+        vpn(on = false)
+        hear(room, "the music, by itself") { onTheTv() != null && room.aloud && player.isPlaying }
+        assertEquals("one start", listOf("Paper Lantern"), room.heard)
+
+        // One with routes to its own network, and to the one at home that it shares.
+        nothingGoes("100.64.0.0/10", "100.100.100.100/32", "127.0.0.0/24") { TvGraph.tv.value?.state?.value is TvState.Phone }
+        assertEquals(listOf(TvState.On(room.device.name), lost, TvState.On(room.device.name), lost, TvState.Phone(near = true, left = TvLeft.LOST)), states)
+        val log = TvLog.of(app)
+        waitFor("the log: ${log.text()}") { log.text().lines().count { "held back, a VPN's route covers the TV" in it } == 2 }
+        pass(5_000)
+        assertFalse("aloud by itself", player.playWhenReady || service.get().playbackEngine.isPlaying)
+        assertTrue("a refused socket left open", PhoneSideTest.Tied.refused.isNotEmpty() && PhoneSideTest.Tied.refused.all { it.isClosed })
+        onlyTheTv()
+    }
+
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class, PhoneSideTest.Tied::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `with a VPN on that carries no IPv4 KJB doesn't hold back the keys nor the next song for a DLNA TV`() {
+        // Whether the phone lets them through is Android's to say: nothing of that is here.
+        vpn(on = true, route("fd00::/8"), route("::/0"), route("0.0.0.0/0", RouteInfo.RTN_UNREACHABLE))
+        val room = room()
+        val (tvs, _) = atHome(real("Paper Lantern", 30), real("Tide Bell", 30), found = room)
+        tvs.connect(room.device)
+        hear(room, "the song") { room.aloud && player.isPlaying }
+        waitFor("its volume") { player.deviceVolume == 10 }
+        player.setDeviceVolume(6, 0)
+        waitFor("the key") { room.volume == 18 }
+        hear(room, "the next song by itself") { room.aloud && room.title == "Tide Bell" && player.isPlaying }
+        assertEquals("told from", setOf(InetAddress.getByName("127.0.0.2")), room.from)
+        onlyTheTv()
+    }
+
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class, PhoneSideTest.Tied::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `with a VPN on a DLNA TV let go of after the phone went to another Wi-Fi gets no late Stop there, at the same address`() {
+        TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
+        val room = room()
+        val (tvs, _) = atHome(real("Paper Lantern", 60), found = room)
+        vpn(on = true)
+        tvs.connect(room.device)
+        hear(room, "the song") { room.aloud && player.isPlaying }
+        val networks = Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java))
+        networks.join(3, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.2")
+        networks.leave(1)
+        // What was on its way before.
+        pass(1_500)
+        room.from.clear()
+        val before = made.size
+        tvs.leaveDlna()
+        repeat(170) { pass(100) }
+        assertEquals("sockets made, and the TV told from", 0 to emptySet<InetAddress>(), made.size - before to room.from)
+        val log = TvLog.of(app)
+        waitFor("the log: ${log.text()}") { "held back, the Wi-Fi has gone" in log.text() }
+        onlyTheTv()
+    }
+
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class, PhoneSideTest.Tied::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `with a VPN on that takes all the phone sends the tap asks for no DLNA TV, and the list says that a VPN is on`() {
+        TvLog::class.java.getDeclaredField("kept").apply { isAccessible = true }.set(null, null)
+        vpn(on = true, route("0.0.0.0/0"))
+        val room = room()
+        atHome(real("Paper Lantern", 60), cast = false, found = room)
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setTheme(R.style.Theme_Lyrify_Main)
+        assertTrue("KJB's own list", PhoneTvs.of(app).open(activity, dark = true))
+        val dialog = ShadowDialog.getLatestDialog()
+        fun line() = arrayListOf<View>().also { dialog.window!!.decorView.findViewsWithText(it, "A VPN is on.", View.FIND_VIEWS_WITH_TEXT) }.count { it.isShown }
+        waitFor("a second search") { searches.get() > 1 }
+        assertEquals("TVs, sockets, and the line", listOf(0, 0, 1), listOf(dialog.findViewById<ListView>(MediaRouterR.id.mr_chooser_list).adapter.count, made.size, line()))
+        val log = TvLog.of(app)
+        waitFor("the log") { "the search broke off, ConnectException" in log.text() }
+        assertFalse("a search went out", "searched, " in log.text())
+        dialog.dismiss()
+    }
+
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class, PhoneSideTest.Tied::class], instrumentedPackages = ["com.google.android.gms.common"])
     fun `a DLNA TV stopped and another one picked before its end has come, by the app's own parts, end, connecting and connected come in that order and the music goes over`() {
         val (tvs, _) = atHome(real("Paper Lantern", 60))
         val first = room()
@@ -1801,6 +1908,7 @@ class PlaybackServiceTest {
         val device = room.device
         tvs.connect(device)
         hear(room, "the TV") { room.aloud && player.isPlaying }
+        waitFor("its volume") { tvs.card.value?.volume == 0.5f }
         val states = states()
         room.off = true
         hear(room, "the break") { TvGraph.tv.value?.state?.value is TvState.Lost }
@@ -1808,6 +1916,8 @@ class PlaybackServiceTest {
         room.off = false
         tvs.connect(device)
         hear(room, "the way back") { onTheTv() != null && player.isPlaying }
+        repeat(100) { pass(100) }
+        assertEquals("its volume on the new card", DlnaCard(connected = true, volume = 0.5f), tvs.card.value)
         assertEquals(listOf(TvState.On(device.name), TvState.Lost(device.name), TvState.On(device.name)), states)
         assertEquals("one start", 1, room.asked.count { it == "SetAVTransportURI" })
         assertEquals(true, tvs.card.value?.connected)
@@ -1936,6 +2046,36 @@ class PlaybackServiceTest {
         assertEquals("the DLNA TV after it", null, fixed())
     }
 
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class, PhoneSideTest.Tied::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `a DLNA TV without a volume says so on its card from the start, and the volume keys ask nothing of it`() {
+        val room = RoomTv(SystemClock::elapsedRealtime, volumes = false, reads = true).also(open::add)
+        atHome(real("Paper Lantern", 300), found = room)
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setTheme(R.style.Theme_Lyrify_Main)
+        PhoneTvs.of(app).open(activity, dark = true)
+        val list = tvDialog(activity, dark = true, MediaRouteSelector.Builder().addControlCategory(DLNA_CATEGORY).build())
+        list.show()
+        val rows = list.findViewById<ListView>(MediaRouterR.id.mr_chooser_list)!!
+        waitFor("the TV in the list") { rows.adapter.count == 1 }
+        val states = states()
+        rows.performItemClick(rows.adapter.getView(0, null, rows), 0, 0)
+        hear(room, "the DLNA TV") { room.aloud && player.isPlaying }
+        val card = tvDialog(activity, dark = true, selector = null)
+        card.show()
+        shadowOf(Looper.getMainLooper()).idle()
+        fun says() = arrayListOf<View>().also { card.window!!.decorView.findViewsWithText(it, "This TV's volume only moves with its own remote.", View.FIND_VIEWS_WITH_TEXT) }.count { it.isShown } to card.findViewById<View>(MediaRouterR.id.mr_volume_slider).isShown
+        assertEquals("the line and the slider", 1 to false, says())
+        repeat(3) {
+            player.increaseDeviceVolume(0)
+            repeat(20) { pass(100) }
+        }
+        assertEquals("after the keys", 1 to false, says())
+        assertEquals(listOf<TvState>(TvState.On(room.device.name, fixed = TvFixed.SAID)), states.filterIsInstance<TvState.On>())
+        assertFalse("asked of it", "SetVolume" in room.asked)
+        card.dismiss()
+    }
+
     /** A made-up song, a file of [seconds] of silence. */
     private fun silence(title: String, seconds: Int = 20, id: Long? = null): Song {
         val data = seconds * 16_000
@@ -1959,14 +2099,49 @@ class PlaybackServiceTest {
         }
     }
 
+    /** The player's own thread, at a stand but in [inStepWith]'s steps. */
+    private var held: ShadowLooper? = null
+
+    /** The player's thread works by itself again: the player's end waits for it. */
+    private fun letGo() {
+        held?.unPause()
+        held = null
+    }
+
+    /**
+     * As [pass], with [player]'s own thread working only in these steps. By itself it works by the computer's time, so its
+     * news lands before or after a step by chance, and Media3 posts once more or less. Its audio needs Media3's clock on
+     * the phone's: instrumentedPackages with androidx.media3.common.util.
+     */
+    private fun inStepWith(player: ExoPlayer): (Long) -> Unit {
+        val main = shadowOf(Looper.getMainLooper())
+        val own = shadowOf(player.playbackLooper).also { held = it }
+        own.pause()
+        return { ms ->
+            repeat((ms / 100).toInt()) {
+                main.idleFor(Duration.ofMillis(100))
+                // Songs are read on threads of their own: a step waits for them, 5 s of the computer's time at most. Read and
+                // not ready yet, a song's length known, the player waits for the phone's clock, so for the next step.
+                val until = System.nanoTime() + 5_000_000_000
+                while (true) {
+                    own.idle()
+                    main.idle()
+                    if (!player.isLoading && (player.playbackState != Player.STATE_BUFFERING || player.duration != C.TIME_UNSET)) break
+                    if (System.nanoTime() > until) fail("the player has been reading for 5 s in one step: state ${player.playbackState}, loading ${player.isLoading}, at ${player.currentPosition}")
+                    Thread.sleep(1)
+                }
+            }
+        }
+    }
+
     /** Until [done], 30 s at most: what is not by then, the test's own assertion says. */
-    private fun passUntil(done: () -> Boolean) {
+    private fun passUntil(pass: (Long) -> Unit = ::pass, done: () -> Boolean) {
         val until = System.nanoTime() + 30_000_000_000
         while (!done() && System.nanoTime() < until) pass(100)
     }
 
     private fun waitFor(what: String, saw: () -> String = { "" }, done: () -> Boolean) {
-        passUntil(done)
+        passUntil(done = done)
         if (done()) return
         val stands = if (::service.isInitialized) player.run { "state $playbackState, play $playWhenReady, held back by $playbackSuppressionReason, at $currentPosition, read to $bufferedPosition, loading $isLoading, error ${playerError?.errorCodeName}" } else "no service yet"
         fail("waited 30 s for $what: $stands ${saw()}")

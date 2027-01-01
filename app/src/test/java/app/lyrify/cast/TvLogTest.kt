@@ -179,12 +179,14 @@ class TvLogTest {
     fun `of a DLNA TV the log takes codes, counts and times, and nothing else`() {
         val lines = listOf(
             "searched, 3 answers of players, 12 refused", "the search broke off, SocketException", "a player found, pause true, jumps false, volume true",
+            "on a home network, sockets tied false, VPN true", "sockets tied false from now on", "held back, a VPN's route covers the TV", "held back, the VPN's routes not told", "held back, sockets not tied and no VPN on",
+            "held back, the Wi-Fi has gone", "held back, the VPN goes by mobile data",
             "a player not read, STATUS 404", "a player not read, NO_XML", "SetAVTransportURI done, 812 ms", "the song plays from its start", "Seek failed, 20 ms, REFUSED 710", "SetVolume failed, 5001 ms, SocketTimeoutException",
             "the phone refused the network callback, asked again each minute", "the phone took the network callback",
         )
         val log = log()
-        (lines + listOf("a player found, Wren's TV", "Play failed, 3 ms, Paper Lantern", "a player not read, http://192.0.2.1/a", "Play failed, 3 ms, REFUSED uuid:7", "the song plays from Paper Lantern", "GetVolume done, 5 ms")).forEach { log.dlna("cast: $it") }
-        assertEquals(lines + List(6) { "another line of a DLNA TV" }, log.lines())
+        (lines + listOf("a player found, Wren's TV", "Play failed, 3 ms, Paper Lantern", "a player not read, http://192.0.2.1/a", "Play failed, 3 ms, REFUSED uuid:7", "the song plays from Paper Lantern", "GetVolume done, 5 ms", "held back, 192.0.2.0/24 covers the TV")).forEach { log.dlna("cast: $it") }
+        assertEquals(lines + List(7) { "another line of a DLNA TV" }, log.lines())
     }
 
     @Test

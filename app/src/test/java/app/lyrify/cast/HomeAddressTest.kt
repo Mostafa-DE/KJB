@@ -5,11 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.ConnectivityManager
+import android.net.IpPrefix
 import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.RouteInfo
+import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -255,7 +258,7 @@ class HomeAddressTest {
     /** The phone's networks: each callback hears only of those its request can be satisfied by. */
     @Implements(ConnectivityManager::class)
     class Networks : ShadowConnectivityManager() {
-        private class Joined(val network: Network, val can: NetworkCapabilities, val link: LinkProperties)
+        private class Joined(val network: Network, val can: NetworkCapabilities, val link: LinkProperties, val told: Boolean)
 
         private var joined = emptyMap<Int, Joined>()
         val callbacks = LinkedHashMap<ConnectivityManager.NetworkCallback, NetworkRequest>()
@@ -263,19 +266,22 @@ class HomeAddressTest {
         @Volatile
         var refuses = false
 
+        /** [routes]: its own, null where the phone doesn't tell them. */
         @Synchronized
-        fun join(id: Int, transports: List<Int>, vararg addresses: String, vpn: Boolean = false) {
+        fun join(id: Int, transports: List<Int>, vararg addresses: String, vpn: Boolean = false, routes: List<RouteInfo>? = emptyList()) {
             val can = ShadowNetworkCapabilities.newInstance()
             transports.forEach { Shadows.shadowOf(can).addTransportType(it) }
-            EVERY_NETWORK.forEach { Shadows.shadowOf(can).addCapability(it) }
+            // Android 11 doesn't know them yet.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) EVERY_NETWORK.forEach { Shadows.shadowOf(can).addCapability(it) }
             if (vpn) Shadows.shadowOf(can).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             val link = LinkProperties().apply {
                 addresses.forEach { literal ->
                     val address = ReflectionHelpers.callConstructor(LinkAddress::class.java, ClassParameter.from(InetAddress::class.java, InetAddress.getByName(literal.substringBefore('/'))), ClassParameter.from(Int::class.javaPrimitiveType, literal.substringAfter('/', "24").toInt()))
                     ReflectionHelpers.callInstanceMethod<Boolean>(this, "addLinkAddress", ClassParameter.from(LinkAddress::class.java, address))
                 }
+                routes?.forEach { ReflectionHelpers.callInstanceMethod<Boolean>(this, "addRoute", ClassParameter.from(RouteInfo::class.java, it)) }
             }
-            val now = Joined(joined[id]?.network ?: ShadowNetwork.newInstance(id), can, link)
+            val now = Joined(joined[id]?.network ?: ShadowNetwork.newInstance(id), can, link, told = routes != null)
             joined = joined + (id to now)
             callbacks.forEach { (callback, request) -> tell(callback, request, now) }
         }
@@ -299,7 +305,7 @@ class HomeAddressTest {
 
         /** What it tells its callbacks of a network's addresses, it answers when asked too. */
         @Implementation
-        override fun getLinkProperties(network: Network?): LinkProperties? = joined.values.firstOrNull { it.network == network }?.link
+        override fun getLinkProperties(network: Network?): LinkProperties? = joined.values.firstOrNull { it.network == network && it.told }?.link
 
         /** The phones that refuse a callback refuse this for the same reason. */
         @Implementation
@@ -318,6 +324,17 @@ class HomeAddressTest {
         @Synchronized
         override fun unregisterNetworkCallback(callback: ConnectivityManager.NetworkCallback) {
             callbacks -= callback
+        }
+
+        companion object {
+            /** The route to [range], as "10.0.0.0/8" or "fd00::/8". */
+            fun route(range: String, type: Int = RouteInfo.RTN_UNICAST): RouteInfo = ReflectionHelpers.callConstructor(
+                RouteInfo::class.java,
+                ClassParameter.from(IpPrefix::class.java, IpPrefix(InetAddress.getByName(range.substringBefore('/')), range.substringAfter('/').toInt())),
+                ClassParameter.from(InetAddress::class.java, InetAddress.getByName(if (':' in range) "::" else "0.0.0.0")),
+                ClassParameter.from(String::class.java, null),
+                ClassParameter.from(Int::class.javaPrimitiveType, type),
+            )
         }
     }
 

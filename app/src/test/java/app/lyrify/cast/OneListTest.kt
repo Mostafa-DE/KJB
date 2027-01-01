@@ -93,7 +93,7 @@ class OneListTest {
     private var nets = 0
     private var looking = 0
     private val side = object : DlnaSide {
-        override fun net() = DlnaNet(HOME, 24, vpn, ::Socket) {}.also { nets++ }
+        override fun net() = DlnaNet(HOME, 24, vpn, { Socket() }) {}.also { nets++ }
 
         override fun search(net: DlnaNet): Flow<List<DlnaDevice>> = flow {
             searches++
@@ -413,6 +413,7 @@ class OneListTest {
         fun says(at: String, card: android.app.Dialog): Int {
             assertEquals("$at: the line", 1, words(card).size)
             val line = words(card).single()
+            assertEquals("$at: told by TalkBack as it comes", View.ACCESSIBILITY_LIVE_REGION_POLITE, line.accessibilityLiveRegion)
             val part = line.parent as View
             // On its side the phone is too low for all of it with the button: it scrolls there, as the list's lines do.
             val scrolls = part.canScrollVertically(1)
