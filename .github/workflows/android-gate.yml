@@ -105,7 +105,10 @@ jobs:
           (cd "$d" && unzip -q "$GITHUB_WORKSPACE/$apk" 'classes*.dex')
           dex=("$d"/classes*.dex)
           # Each dexdump on its own, so a failed one fails the step instead of dropping its classes.
-          for f in "${dex[@]}"; do "$dexdump" "$f" > "$f.txt"; done
+          for f in "${dex[@]}"; do
+            "$dexdump" "$f" > "$f.txt"
+            grep -q '^  Class descriptor  : ' "$f.txt" || { echo "::error::no class read from $(basename "$f")"; exit 1; }
+          done
           sed -n "s/^  Class descriptor  : '\(.*\)'$/\1/p" "${dex[@]/%/.txt}" | sort > "$d/all.txt"
           dup=$(uniq -d "$d/all.txt" | wc -l)
           echo "dex files ${#dex[@]}, classes $(wc -l < "$d/all.txt"), defined twice or more: $dup"
@@ -146,3 +149,19 @@ jobs:
             grep -E 'BUILD \w+ in' "$RUNNER_TEMP/gradle.log"
           } | tee "$RUNNER_TEMP/counts.txt"
           { echo '```'; cat "$RUNNER_TEMP/counts.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Minimum counts
+        # About 98 % of what ran for KJB 4.7.2 (2027-01-01), and the most that may skip: a renamed test passes, a lost
+        # class of some size does not. Raise them when tests are added for good.
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I - <<'PY'
+          import os, re, sys
+          least = {"app": (7982, 1), "shared": (2160, 0), "shared-ui": (545, 0), "ai-shared": (93, 0), "ai-addon": (206, 0), "addon-shared": (53, 0), "dl-addon": (100, 0)}
+          said = open(os.path.join(os.environ["RUNNER_TEMP"], "counts.txt")).read()
+          ran = {m: (int(n), int(s)) for m, n, s in re.findall(r"^  tests (\S+): (\d+) run, \d+ failed, (\d+) skipped$", said, re.M)}
+          bad = [f"{m}: no count" for m in least if m not in ran] + [f"{m}: no minimum" for m in ran if m not in least]
+          bad += [f"{m}: {ran[m][0]} tests, at least {n}" for m, (n, _) in least.items() if m in ran and ran[m][0] < n]
+          bad += [f"{m}: {ran[m][1]} skipped, at most {s}" for m, (_, s) in least.items() if m in ran and ran[m][1] > s]
+          if bad:
+              sys.exit("\n".join(bad))
+          PY
