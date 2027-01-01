@@ -1290,6 +1290,10 @@ class GoogleTvCallsTest {
         val chosen = mutableListOf<Pair<ComponentActivity, Boolean>>()
         val loaded = mutableListOf<List<TvSong>>()
         override var choosing = false
+
+        /** What is open is the list. */
+        var list = false
+        override val card get() = choosing && !list
         var searching = false
             private set
 

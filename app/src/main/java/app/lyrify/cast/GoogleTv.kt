@@ -550,9 +550,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     override fun onSeen() = timed("first TV seen")
 
-    override fun onClosed() {
-        // The list in a break: that has no Stop.
-        if (connected && !missed) closedAt = clock()
+    override fun onClosed(card: Boolean) {
+        if (card && connected && !missed) closedAt = clock()
     }
 
     override fun onStarting(name: String?, same: Boolean, own: Boolean) {
@@ -640,8 +639,8 @@ internal class GoogleTv(private val tv: CastSide, private val clock: () -> Long,
 
     override fun onEnded(status: Int, reason: Int) {
         if (!picked) return
-        // The library says CASTING_STOPPED of a lost Wi-Fi too: only its own card has a Stop to tap.
-        val atCard = connected && (tv.choosing || closedAt?.let { clock() - it <= STOP_MS } == true)
+        // The library says CASTING_STOPPED of a lost Wi-Fi too: only its own card has a Stop to tap. A list opened while the TV was still connecting stays open.
+        val atCard = connected && (tv.card || closedAt?.let { clock() - it <= STOP_MS } == true)
         val asked = leaving || reason in BY_THE_PERSON || atCard && reason == CastReasonCodes.CASTING_STOPPED
         log("cast: ended, $status, reason $reason, asked $asked")
         if (missed && !leaving) {
@@ -808,6 +807,9 @@ internal interface CastSide {
 
     /** Whether Google's list or card is open. */
     val choosing: Boolean
+
+    /** Whether it is the card for the TV connected: that alone has a Stop. */
+    val card: Boolean
     fun choose(activity: ComponentActivity, dark: Boolean)
 
     /** Looks for the TV connected last till it is there or this is called with false; found, it is told ([CastTold.onFound]) and connected. */
@@ -839,8 +841,8 @@ internal interface CastTold {
     /** The first TV in Google's list. */
     fun onSeen()
 
-    /** Google's list or card is closed. */
-    fun onClosed()
+    /** Google's list is closed, or its [card]. */
+    fun onClosed(card: Boolean = true)
 
     /** The TV that [CastSide.search] was for: [onStarting] follows. */
     fun onFound()
@@ -993,6 +995,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
     }
 
     override val choosing get() = dialog != null
+    override val card get() = dialog is TvCard
 
     override fun choose(activity: ComponentActivity, dark: Boolean) {
         // DLNA TVs stand in the same list.
@@ -1011,7 +1014,7 @@ internal class GoogleCast(private val context: Context, private val log: (String
             dialog = null
             router.removeCallback(seen)
             activity.lifecycle.removeObserver(gone)
-            told?.onClosed()
+            told?.onClosed(shown is TvCard)
         }
         dialog = shown
         when {
