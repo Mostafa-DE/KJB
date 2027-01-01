@@ -131,7 +131,7 @@ class WhatsNewTest {
         )
         // The build that ships it.
         assertEquals(30, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME.startsWith("4.7.1"))
+        assertTrue(BuildConfig.VERSION_NAME, Regex("4\\.7\\.1(-[a-z]+)?").matches(BuildConfig.VERSION_NAME))
     }
 
     // TEST CHANGED: the TV's card is one of six now, so a phone without one gets the five others, where it got nothing.

@@ -363,7 +363,7 @@ fun WhatsNewHost(seen: Int, tourSeen: Boolean, camp: CampPhase, onSettings: ((Se
     }
     after?.let { from ->
         val due = whatsNewDue(from, current, casting)
-        // None once the phone can no longer play on a TV, where the sheet was open: it is closed.
+        // None left once the phone can no longer play on a TV, where the release had cards about one alone: the sheet is closed.
         if (due.isEmpty()) SideEffect { after = null } else WhatsNewSheet(due) { after = null }
     }
 }

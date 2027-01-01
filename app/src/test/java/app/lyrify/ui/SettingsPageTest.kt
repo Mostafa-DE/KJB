@@ -153,6 +153,7 @@ class SettingsPageTest {
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("whats_new_eyebrow", due.first().name).uppercase()).assertExists()
         compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 1, due.sumOf { it.cards.size })).assertExists()
+        compose.onNodeWithText(if (casting) "Take the stage on your TV" else "Skip till it fits").assertExists()
     }
 
     @Test
