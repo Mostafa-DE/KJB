@@ -2586,11 +2586,13 @@ class PlaybackServiceTest {
             waitFor("volume 0") { player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS) && player.deviceVolume == 0 }
             player.decreaseDeviceVolume(0)
             player.setDeviceVolume(0, 0)
-            repeat(10) { pass(100) }
         }
         tvs.connect(room.device)
         hear(room, "the DLNA TV") { room.aloud && player.isPlaying }
         down()
+        // The TV hears of a key before the questions that follow it; one may have been on its way.
+        val looks = room.muteLooks.get()
+        waitFor("two more looks at its volume") { room.muteLooks.get() >= looks + 2 }
         assertEquals("the DLNA TV", 30 to false, room.volume to ("SetVolume" in room.asked))
         room.muted = false
         waitFor("its remote") { player.deviceVolume == 10 }
