@@ -201,11 +201,11 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
     private var fixed = false
     private var louder: Job? = null
 
-    /** Whether the TV said last that it is muted, and that it failed to say so: it isn't asked again on this connection. */
+    /** Whether the TV is muted, as it said last; and how often in a row it failed to say: after [MUTE_TRIES] it isn't asked again on this connection. */
     private var muted = false
-    private var muteUntold = false
+    private var muteMisses = 0
 
-    /** Why a look got no volume, as the log knows it: each reason once a pick. */
+    /** Why a look got no volume or no mute, as the log knows it: each reason once a pick. */
     private var saidWhy = emptySet<String>()
 
     /** An end the TV's [player] told, till [look] sees to it: it tells each one once, whoever asked. */
@@ -407,6 +407,8 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
             val silent = muted
             // A step smaller than one of the TV's own is one of them all the same.
             val wanted = exact.roundToInt().let { if (it == was && abs(exact - it) > 0.1f) it + (exact - it).sign.toInt() else it }
+                // Up from the 0 that the phone shows.
+                .coerceAtLeast(if (silent && volume > 0) 1 else 0)
             wished = wanted
             unmoved = if (wanted == was) 0 else unmoved + 1
             val from = clock()
@@ -437,8 +439,8 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
             val now = heard ?: was
             // Not before the number is known: the next key would take the one from the mute for the TV's own.
             if (sounds && heard != null) muted = false
-            // Some say 0 while they are muted: a number that comes back with the sound doesn't follow the keys.
-            if (now != was && (now == wanted || !silent)) unmoved = 0
+            // A TV still muted may say 0 whatever it does, and a number that comes back with the sound doesn't follow the keys.
+            if (if (silent) !sounds || now == wanted else now != was) unmoved = 0
             // Without an answer too: the phone shows the number asked for.
             if (unmoved < 2 || !answers) return@work now?.let(::tellVolume) ?: Unit
             log("cast: the volume doesn't move, taken as fixed")
@@ -512,7 +514,7 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
         unmoved = 0
         fixed = false
         muted = false
-        muteUntold = false
+        muteMisses = 0
         saidWhy = emptySet()
         log("cast: the connection ended, asked $asked")
         events?.onEnded(asked)
@@ -1072,7 +1074,8 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
     }
 
     private suspend fun hearVolume() {
-        if (device?.hasVolume != true || louder?.isActive == true) return
+        val key = louder
+        if (device?.hasVolume != true || key?.isActive == true) return
         val now = try {
             player().volume()
         } catch (e: IOException) {
@@ -1081,14 +1084,22 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
             saidWhy += why
             return
         }
-        val silent = device?.tellsMute == true && !muteUntold && try {
-            player().muted()
-        } catch (e: IOException) {
-            log("cast: the TV tells no mute, ${codeOf(e)}")
-            muteUntold = true
-            false
+        var silent = muted
+        if (device?.tellsMute == true && muteMisses < MUTE_TRIES) {
+            try {
+                silent = player().muted()
+                muteMisses = 0
+            } catch (e: IOException) {
+                val why = "cast: the TV tells no mute, ${codeOf(e)}"
+                if (why !in saidWhy) log(why)
+                saidWhy += why
+                muteMisses = if (e.isNo) MUTE_TRIES else muteMisses + 1
+            }
         }
-        if (louder?.isActive == true || now == loudness && silent == muted) return
+        // Not asked any more, its last word stands till the number moves or a key ends the mute.
+        if (muteMisses == MUTE_TRIES && now != loudness) silent = false
+        // A key pressed since has the newer number.
+        if (louder !== key || now == loudness && silent == muted) return
         // What the number does while the TV is muted, or as that ends, is no proof that it follows the keys.
         val unproven = silent || muted
         if (silent != muted) log("cast: the TV's mute is $silent")
@@ -1156,7 +1167,7 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
         log("cast: connection back after ${clock() - brokeAt} ms")
         this.device = device
         broken = false
-        muteUntold = false
+        muteMisses = 0
         events?.onConnected(device.name, device.address, back = true)
         attend()
         // Back by itself or picked again in the break: its card may be a new one, and a look tells only a number that changed.
@@ -1198,6 +1209,7 @@ class DlnaTv(private val side: DlnaSide, private val scope: CoroutineScope, priv
         /** After two keys not followed, a volume that still stands this long after the last one is fixed. */
         const val STILL_MS = 3_000L
         const val VOLUME_LOOK_MS = 5_000L
+        const val MUTE_TRIES = 2
 
         /** UPnP's "transition not available": the song still loads. */
         const val NOT_NOW = 701

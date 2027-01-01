@@ -107,6 +107,9 @@ internal class RoomTv(
             return sockets.size > kept.get()
         }
 
+    /** A question of the phone's still waits for its answer, held or not: the phone gives one up in real time, which the test's clock is ahead of. */
+    val waitedFor: Boolean get() = sockets.any { !it.isClosed }
+
     /** How long it takes to answer anything. */
     @Volatile
     var answerMs = 0L
