@@ -1136,7 +1136,8 @@ class DlnaTvTest {
         until("the volume") { told.volumes.isNotEmpty() }
         room.ignores = setOf("SetVolume")
         port.setVolume(0.7f)
-        until("the sound") { !room.muted }
+        // The phone has read the answer, but not the number yet.
+        until("the sound") { logged.any { it.startsWith("cast: SetMute done") } }
         port.setVolume(0.8f)
         until("the word of it") { told.volumes.size == 2 }
         assertEquals(listOf(0f, null), told.volumes)
