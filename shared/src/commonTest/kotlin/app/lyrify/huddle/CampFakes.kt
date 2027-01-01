@@ -347,12 +347,19 @@ internal class FakePlayer(private val clock: () -> Long, private val boot: () ->
         }
     }
 
-    override fun endWith(songs: List<SongRef>) = playNext(songs, play = false)
+    /** Of a Camp's songs played on with at its end, or kept, those others chose, as they came. */
+    val theirs = mutableListOf<Set<String>>()
+
+    override fun endWith(songs: List<SongRef>, theirs: Set<String>) {
+        this.theirs += theirs
+        playNext(songs, play = false)
+    }
 
     /** Each Camp's songs kept in its queue in Recent, as they came. */
     val kept = mutableListOf<Pair<String, List<SongRef>>>()
 
-    override fun keep(campId: String, hostName: String, songs: List<SongRef>) {
+    override fun keep(campId: String, hostName: String, songs: List<SongRef>, theirs: Set<String>) {
+        this.theirs += theirs
         kept += campId to songs
     }
 

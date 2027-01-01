@@ -144,7 +144,7 @@ sealed interface Page {
     /** Suggestions' lists (SuggestionScreens.kt, SG1). */
     sealed interface SuggestionPages : Page
 
-    /** Today's For you. */
+    /** For you, the list made last or a new one. */
     @Serializable @SerialName("forYou")
     data object ForYou : SuggestionPages
 
@@ -411,9 +411,14 @@ sealed interface SheetPlace {
     @Serializable @SerialName("queue")
     data class Queue(val id: String, val uid: Long) : SheetPlace
 
-    /** A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons. */
+    /**
+     * A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons.
+     * [why]: the reason it came for, as the suggestions keep it; null when nothing stood out. [leavesOutHeard]: whether the
+     * list leaves out the songs just heard, which Why this? then says; so it does for a sheet kept from before 4.7.2. [fact]:
+     * what the plays say of the song, in the row's words, where its row has that in place of the reason.
+     */
     @Serializable @SerialName("suggestion")
-    data object Suggestion : SheetPlace
+    data class Suggestion(val why: String? = null, val leavesOutHeard: Boolean = true, val fact: String? = null) : SheetPlace
 }
 
 // The sheets a page opens
@@ -425,9 +430,9 @@ sealed interface OpenSheet {
     @Serializable @SerialName("song")
     data class Menu(val song: SongRef, val place: SheetPlace = SheetPlace.List) : OpenSheet
 
-    /** Why this? for a suggested song (SG1), from the song sheet at [place]: a queue's song is asked after the song before it. */
+    /** Why this? for a suggested song (SG1), from the song sheet at [place]. */
     @Serializable @SerialName("why")
-    data class Why(val song: SongRef, val place: SheetPlace = SheetPlace.Suggestion) : OpenSheet
+    data class Why(val song: SongRef, val place: SheetPlace = SheetPlace.Suggestion()) : OpenSheet
 
     /** Add to, for [songs] from [source]; [name] is where a new queue's name starts. */
     @Serializable @SerialName("addTo")

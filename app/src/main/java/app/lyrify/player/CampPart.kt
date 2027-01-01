@@ -353,6 +353,7 @@ internal class CampHands(
         if (moves.hold == false) engine.campHold(false)
         val step = moves.step
         val source = moves.source
+        val theirs = { song: SongRef -> !hosting || !camp.chose(song.path) }
         if (step != null && source != null) {
             val play = step.play
             val seekTo = step.seekTo
@@ -366,7 +367,7 @@ internal class CampHands(
                     // With the Camp's next song after it in the same change: a change of its own after the switch would
                     // take the player's place back to the song it is leaving.
                     var adopted = false
-                    core.campWrite(Move.PICK) { book -> ((if (adopts) book.adopt(source, core.now())?.also { adopted = true } else null) ?: book.playAlong(play, seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
+                    core.campWrite(Move.PICK) { book -> ((if (adopts) book.adopt(source, core.now())?.also { adopted = true } else null) ?: book.playAlong(play, seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next, theirs) ?: it.book) } }
                     // Carried on, nothing loaded: no landing to dip, no put-on to time ([CampFollower.adopted]).
                     if (adopted) follower.adopted()
                     // Its time to its first sound (findings fx6-F1 to F3).
@@ -388,7 +389,7 @@ internal class CampHands(
         if (step != null && source != null) {
             // The Camp's next song right after the song playing, and no other ([QueueBook.campNext]).
             if (step.play == null) {
-                core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.campWrite { book -> Switched(book.campNext(ours.id, step.next) ?: book, toRecent = false) } }
+                core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next, theirs) != null } }?.let { ours -> core.campWrite { book -> Switched(book.campNext(ours.id, step.next, theirs) ?: book, toRecent = false) } }
             }
             engine.campWaits = false
             val onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index)
@@ -573,6 +574,8 @@ class CampPart : ServicePart, CampPlayer {
             override suspend fun decoded(hash: String, durationMs: Long) = camp.decoded(hash, durationMs)
 
             override fun prepares(ms: Long, seekMs: Long) = camp.prepares(ms, seekMs)
+
+            override fun chose(path: String) = camp.chose(path)
         }
         // The follower, woken off the main thread and stepping ahead of the UI work queued there (mt1).
         val front = CampFront(Handler.createAsync(service.mainLooper), Handler(HandlerThread("camp-wake").apply { start() }.looper)).also { this.front = it }
@@ -644,6 +647,7 @@ class CampPart : ServicePart, CampPlayer {
         var around = emptyList<Pair<CardSong, SongRef>>()
         var aroundAt = 0
         var away = false
+        var theirs = emptySet<Int>()
         val (song, next, place) = withContext(Dispatchers.Main.immediate) {
             val queue = core.book.value.current ?: return@withContext null
             // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it. Playing,
@@ -668,17 +672,19 @@ class CampPart : ServicePart, CampPlayer {
             held = engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             if (engine.loaded.getOrNull(engine.index) == item.uid) decodedMs = engine.durationMs
             val next = queue.items.drop(at + 1).mapNotNull { lib.song(it.song.path) }.filter(::music).take(Messages.CAMP_NEXT_MAX)
-            val music = queue.items.mapNotNull { queued -> lib.song(queued.song.path)?.takeIf(::music)?.let { queued.uid to it } }
-            val mine = music.indexOfFirst { it.first == item.uid }
+            val music = queue.items.mapNotNull { queued -> lib.song(queued.song.path)?.takeIf(::music)?.let { queued to it } }
+            val mine = music.indexOfFirst { it.first.uid == item.uid }
             val from = (mine - Timeline.CAMP_BEFORE_MAX).coerceAtLeast(0)
-            around = music.drop(from).take(Timeline.CAMP_QUEUE_MAX).map { Messages.song(it.second) to it.second.ref }
+            val camps = music.drop(from).take(Timeline.CAMP_QUEUE_MAX)
+            around = camps.map { Messages.song(it.second) to it.second.ref }
             aroundAt = mine - from
+            theirs = camps.indices.filterTo(HashSet()) { queue.othersChose(camps[it].first) }
             Triple(song, next, positionMs to (engine.playWhenReady || away))
         } ?: return null
         val hash = hashOf(song) ?: return null
         // This phone's favourites among them: the hearts in the Camp queue.
         val favourites = LibraryGraph.favourites(service).songs.first().mapTo(HashSet()) { it.path }
-        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, move, held, moveUid, around, aroundAt, away)
+        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, move, held, moveUid, around, aroundAt, away, theirs)
     }
 
     override fun waitingMove(): Pair<Long, Long?>? = _waiting.value?.let { it.number to it.uid }
@@ -733,12 +739,12 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
-    override fun endWith(songs: List<SongRef>) {
-        scope?.launch { PlayerGraph.connection(service).playNext(campPlaysOn(songs, core.book.value.current?.current?.song?.path)) }
+    override fun endWith(songs: List<SongRef>, theirs: Set<String>) {
+        scope?.launch { core.edit { book -> book.campEnd(songs, theirs, pickedSource(""), core.now()) to Unit } }
     }
 
-    override fun keep(campId: String, hostName: String, songs: List<SongRef>) {
-        scope?.launch { core.campWrite { Switched(it.campLeft(songs, QueueSource(SourceKind.CAMP, campId, hostName), core.now()), toRecent = false) } }
+    override fun keep(campId: String, hostName: String, songs: List<SongRef>, theirs: Set<String>) {
+        scope?.launch { core.campWrite { Switched(it.campLeft(songs, QueueSource(SourceKind.CAMP, campId, hostName), core.now(), theirs), toRecent = false) } }
     }
 
     override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {

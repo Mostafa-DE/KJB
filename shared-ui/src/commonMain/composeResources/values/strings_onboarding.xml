@@ -154,7 +154,7 @@
     <string name="whats_new_one_row_text">The player shows one row under the title. Help slides in when you need it, and Mood sits up top.</string>
     <!-- KJB 4.7's cards. -->
     <string name="whats_new_any_phone_title">Every friend, any phone</string>
-    <string name="whats_new_any_phone_text">Friends whose phone is a different kind from yours can have KJB now too. Ask whoever gave you KJB how they get it, then start a Camp and hear the same song at the same moment. Turn it up 🤘</string>
+    <string name="whats_new_any_phone_text">KJB plays on the other kind of phone now too. Not the same phone as your friend? Same Camp, same song, same moment. Backstage passes are few for now, so ask whoever gave you KJB. Turn it up 🤘</string>
     <string name="whats_new_listen_first_title">A friend sends a song?</string>
     <string name="whats_new_listen_first_text">With Listen first, you play it from its card. Tap Keep if it rocks, or it goes after 7 days. What KJB already saved stays. Want Always keep, or to be asked before each download? Pick it in Settings, Huddle.</string>
     <string name="whats_new_who_moved_title">Who did that?</string>
@@ -165,8 +165,20 @@
     <string name="whats_new_chapters_text">Chapter titles that came out as boxes now read as words, and chapters missing from the end of some long audiobooks show up. A long one without any says so.</string>
     <string name="whats_new_small_things_title">Small things, tuned up</string>
     <string name="whats_new_small_things_text">Your favourites show a heart in your library and in Search. Insights sits at the top of your main pages. Lyrics over the lock screen close once you unlock your phone.</string>
+    <!-- KJB 4.7.1's card. -->
     <string name="whats_new_tv_title">Take the stage on your TV</string>
     <string name="whats_new_tv_text">On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up 🤘 Your phone is the remote. Works with Google Cast TVs and many others. Podcasts, audiobooks and Camps play on phones only.</string>
     <!-- The same on a phone that Google Cast TVs don't play from. -->
     <string name="whats_new_tv_text_no_google">On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up 🤘 Your phone is the remote. Works with many TVs. Podcasts, audiobooks and Camps play on phones only.</string>
+    <!-- KJB 4.7.2's cards. -->
+    <string name="whats_new_fits_title">Skip till it fits</string>
+    <string name="whats_new_fits_text">Autoplay follows the songs you stay with. Skip a few, stay with one, and it goes on with songs like that one. A song you skip isn't disliked. KJB just doesn't suggest it for a while.</string>
+    <string name="whats_new_far_title">How far out tonight?</string>
+    <string name="whats_new_far_text">Familiar stays close to home. Discover heads further out, with more new and less familiar songs. Mix is the middle of the road. Pick one in Settings, Suggestions, and the songs Autoplay and Smart shuffle have lined up in your queue change with it.</string>
+    <string name="whats_new_reason_title">The real reason</string>
+    <string name="whats_new_reason_text">Why this? tells you what really brought a song up. When it has no clear reason to show, it says so. In For you, a song you haven't heard in a while may also say "You played this 9 times, last in June". No playing to the crowd.</string>
+    <string name="whats_new_fresh_title">A fresh set</string>
+    <string name="whats_new_fresh_text">After about 20 songs, For you has a new set waiting. You'll find it in Insights, even when its card has left Library for the day. No need to wait for tomorrow's show.</string>
+    <string name="whats_new_in_tune_title">Small things, back in tune</string>
+    <string name="whats_new_in_tune_text">A finished audiobook stays finished. Going back right after a flick now closes a song's menu. Backups got small fixes, so make a new one after this update. Rock on 🤘</string>
 </resources>

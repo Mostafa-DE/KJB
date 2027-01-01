@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
@@ -132,6 +133,7 @@ import androidx.lifecycle.withResumed
 import app.lyrify.data.LyricsStatus
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -333,7 +335,7 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
 /**
  * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
  * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
- * ModalBottomSheet's, but for Android's Back ([SheetWindowBack]) and a drag down on the content, a message, the footer or
+ * ModalBottomSheet's, but for Back ([SheetWindowBack]) and a drag down on the content, a message, the footer or
  * the strip around the handle ([dragDownCloses]); not [dismissible], none of them puts it away (a newer KJB's update
  * sheet, a sheet at work), only its buttons do; nor does any of them before its window has been in sight once. Out of
  * sight for a second and still asked for, it comes back. [padding] is the content's side margin; [scroll] where the
@@ -434,11 +436,13 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
             } while (!seen)
         }
     }
+    // The slide away that Back began last.
+    val backs = remember { Kept<Job?>(null) }
     // How far a back swipe has shrunk it. With reduced motion it doesn't follow the finger, as no page does.
     val swiped = remember { Animatable(0f) }
     val reduced = LocalReducedMotion.current
     fun putAway() {
-        // The iPhone's Back without a swipe (Escape, VoiceOver's scrub) comes here whatever the state above says.
+        // Back before it has been in sight comes here too: Material still counts the sheet as hidden.
         if (away || !shown) return
         away = true
         if (canHide) dismiss()
@@ -453,7 +457,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         scrimColor = chrome.scrim,
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0) },
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible, shouldDismissOnClickOutside = dismissible),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false, shouldDismissOnClickOutside = dismissible),
     ) {
         SheetWindowExit()
         SheetWindowBack(enabled = dismissible) { swipe ->
@@ -464,7 +468,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                 scope.launch { swiped.animateTo(0f) }
                 throw e
             }
-            scope.launch { state.hide() }.invokeOnCompletion {
+            scope.launch { state.hide() }.also { backs.value = it }.invokeOnCompletion {
                 if (!state.isVisible) putAway()
                 scope.launch { swiped.animateTo(0f) }
             }
@@ -472,7 +476,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         val tremble = with(LocalDensity.current) { FINGER_TREMBLE.toPx() }
         Column(
             Modifier
-                .nestedScroll(remember(state, tremble) { RestedPull(state, tremble) })
+                .nestedScroll(remember(state, tremble) { RestedPull(state, tremble, backs) })
                 .onGloballyPositioned {
                     inSight = it.positionInRoot().y < it.findRootCoordinates().size.height
                     if (inSight) shown = true
@@ -645,10 +649,11 @@ private class LastWay(private val tremble: Float) {
 /**
  * Lets a pull that rests before the lift close the [sheet] from Material's 56 dp on, if it last went down: at a speed of
  * exactly 0 Material 1.5 takes the nearest place, half the sheet's way. The sheet moves after [onPostScroll], so the last
- * move is read at the lift.
+ * move is read at the lift. A fling that ends as Back slides the sheet away ([backs]) waits for that, and goes no further
+ * if that slide was stopped.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-private class RestedPull(private val sheet: SheetState, tremble: Float) : NestedScrollConnection {
+private class RestedPull(private val sheet: SheetState, tremble: Float, private val backs: Kept<Job?>) : NestedScrollConnection {
     private val way = LastWay(tremble)
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
@@ -657,6 +662,13 @@ private class RestedPull(private val sheet: SheetState, tremble: Float) : Nested
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        // Material moves the sheet as any fling in it ends, a pager's too, which would stop one Back slides away. Its own
+        // word that the sheet slides can outlast the slide, so this waits for Back's.
+        backs.value?.takeIf { it.isActive }?.let {
+            it.join()
+            // A finger or a second Back has the sheet now, or it left the tree.
+            if (it.isCancelled) throw CancellationException()
+        }
         way.follow(sheet.requireOffset())
         // Taking 1 px/s up leaves Material 1 px/s down, and for a speed that slow it asks its 56 dp.
         return if (way.down && available.y == 0f) Velocity(0f, -1f) else Velocity.Zero
@@ -666,7 +678,8 @@ private class RestedPull(private val sheet: SheetState, tremble: Float) : Nested
 /**
  * The confirm dialog: a card with an icon tile, the title (a heading), the text, maybe a [body] (a field), and two equal
  * buttons, Cancel at the start and the confirm at the end ([destructive]: red; else ink). The buttons stack when the
- * phone's text is large, Cancel still first ([DIALOG_BUTTONS]). Over a brand-tinted scrim that fades in with it; a tap
+ * phone's text is large, Cancel still first ([DIALOG_BUTTONS]), and a card higher than what the
+ * system bars and the keyboard leave of the screen scrolls. Over a brand-tinted scrim that fades in with it; a tap
  * on it or back cancels ([onDismiss]), as Cancel does unless it says more ([onDismissButton]: a No that is kept). It never leaves at once: the card and the scrim fade away first, and the action runs once they
  * have (decision D5, [DialogExit]).
  */
@@ -709,7 +722,7 @@ fun ConfirmDialog(
                 .fillMaxSize()
                 .drawBehind { drawRect(chrome.scrim, alpha = chrome.scrim.alpha * scrim) }
                 .pointerInput(Unit) { detectTapGestures { cancel() } }
-                .imePadding()
+                .safeDrawingPadding()
                 .padding(24.dp),
         ) {
             AnimatedVisibility(visibleState = shown, enter = dialogEnter(reduced), exit = dialogExit(reduced)) {
@@ -724,6 +737,7 @@ fun ConfirmDialog(
                         .shadow(24.dp, DialogShape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
                         .background(chrome.sheet, DialogShape)
                         .semantics { paneTitle = title }
+                        .verticalScroll(rememberScrollState())
                         .padding(24.dp),
                 ) {
                     Box(

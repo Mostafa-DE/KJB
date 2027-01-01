@@ -261,12 +261,12 @@ class QueueWritesTest {
         val book = shelf.bookOf(orchard.path)!!
 
         fun from(start: QueueBook) = core.campWrite { Switched(start, toRecent = false) }
-        // Refused: the book as it was, the door's answer false or null. A uid taken for a song put back is not reused.
+        // Refused: the book as it was, the next uid too, the door's answer false or null.
         fun refused(answer: Any?) = assertTrue("answered $answer", answer == false || answer == null)
         val refuse: (QueueBook, () -> Any?) -> Unit = { start, call ->
             from(start)
             refused(call())
-            assertEquals(start, core.book.value.copy(nextUid = start.nextUid))
+            assertEquals(start, core.book.value)
         }
         // Allowed: done, the copy's songs as they were.
         val allow: (QueueBook, () -> Any?) -> Unit = { start, call ->
@@ -326,7 +326,7 @@ class QueueWritesTest {
             "QueueBook.cycleShuffle(Random, String)" to { refuse(hosted) { core.change { it.cycleShuffle(Random(7)) } } },
             "QueueBook.plainShuffle()" to { refuse(hosted.toggleShuffle(Random(7)).cycleShuffle(Random(7))) { core.change { it.plainShuffle() } } },
             "QueueBook.suggest(String, List, Suggested)" to { refuse(hosted) { core.change { it.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY) } } },
-            "QueueBook.unsuggest(String, Suggested)" to { refuse(hosted.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY)) { core.change { it.unsuggest(copy, Suggested.AUTOPLAY) } } },
+            "QueueBook.unsuggest(String, Suggested, boolean)" to { refuse(hosted.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY)) { core.change { it.unsuggest(copy, Suggested.AUTOPLAY) } } },
             "QueueBook.moodOn(String)" to { refuse(hosted) { core.change { it.moodOn() } } },
             "QueueBook.moodOff()" to { refuse(hosted.moodOn()) { core.change { it.moodOff() } } },
             "QueueBook.moodAhead(String, List, int)" to { refuse(hosted) { core.change { it.moodAhead(copy, songs, 1) } } },
@@ -346,9 +346,11 @@ class QueueWritesTest {
                 undo(third, listOf(copy, own))
                 undo(third, third.keepOnly(car.saved.toSet() - own))
             },
-            "QueueBook.campNext(String, SongRef)" to { follower(hosted) { it.campNext(copy, songs[0])!! } },
+            "QueueBook.campNext(String, SongRef, Function1)" to { follower(hosted) { it.campNext(copy, songs[0]) { false }!! } },
             "QueueBook.adopt(QueueSource, long)" to { follower(away) { it.adopt(camp, currentTime)!!.book } },
-            "QueueBook.campLeft(List, QueueSource, long)" to { follower(away) { it.campLeft(songs, camp, currentTime) } },
+            // A host's own plays on with the Camp's songs only once the Camp is over.
+            "QueueBook.campEnd(List, Set, QueueSource, long)" to { refuse(hosted) { core.edit { b -> b.campEnd(songs, emptySet(), picked, currentTime) to Unit } } },
+            "QueueBook.campLeft(List, QueueSource, long, Set)" to { follower(away) { it.campLeft(songs, camp, currentTime) } },
             // Queues read late (PlayerCore.readLater, its one caller) come in beside what this run made. A kept copy of the Camp queue: QueueStoreTest.
             "QueueBook.over(QueueBook, long)" to { allow(hosted) { assertTrue(core.change { it.over(QueueBook().play(songs, 0, songsTab, currentTime).book, currentTime) }) } },
             // The player's place in the copy, as it plays: a song's own end, Next and Previous ([at]), a seek ([place]).

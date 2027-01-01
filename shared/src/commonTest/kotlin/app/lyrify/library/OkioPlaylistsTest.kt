@@ -120,6 +120,28 @@ class OkioPlaylistsTest {
     }
 
     @Test
+    fun `a change that gives the same lists back is given the stored ones and writes nothing and tells no screen`() = runTest {
+        write(file, ANDROID_PLAYLISTS)
+        val kept = checkNotNull(PlaylistsJson.decode(ANDROID_PLAYLISTS))
+        var written = 0
+        val store = store(scope = backgroundScope, sync = { written++ })
+        val shown = mutableListOf<PlaylistsState>()
+        backgroundScope.launch { store.state.toList(shown) }
+        runCurrent()
+        val asked = mutableListOf<PlaylistsState>()
+        assertTrue(store.update { lists -> lists.also { asked += it } })
+        runCurrent()
+        assertEquals(listOf(kept), asked)
+        assertEquals(0, written)
+        assertEquals(listOf(kept), shown)
+
+        assertTrue(store.rename("p1", "Long drive"))
+        runCurrent()
+        assertTrue(written > 0)
+        assertEquals(listOf(kept, kept.rename("p1", "Long drive")), shown)
+    }
+
+    @Test
     fun `a playlist and a collection of a form this KJB does not know stay in playlists_json through a change and songs without a path are counted`() = runBlocking {
         val newer = """{"id":"p2","name":"Mixed","songs":{"later":1}}"""
         val shelf = """{"kind":"SHELF","key":"Winter"}"""

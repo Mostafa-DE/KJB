@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -116,10 +117,10 @@ fun bigTime(ms: Long, unit: SpanStyle): AnnotatedString {
 @Composable
 fun heardText(ms: Long): String = if (ms in 1 until ROUNDS_TO_NOTHING_MS) stringResource(Res.string.insights_under_a_minute) else listenedText(ms)
 
-/** One of Insights' cards: KJB's card 16 dp from the screen's edges, its [content] 18 dp in. */
+/** One of Insights' cards: KJB's card 16 dp from the screen's edges, its [content] 18 dp in, or by [padding]. */
 @Composable
-fun InsightsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    LyrifyCard(modifier.fillMaxWidth().padding(horizontal = ScreenPadding)) { Column(Modifier.padding(18.dp), content = content) }
+fun InsightsCard(modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(18.dp), content: @Composable ColumnScope.() -> Unit) {
+    LyrifyCard(modifier.fillMaxWidth().padding(horizontal = ScreenPadding)) { Column(Modifier.padding(padding), content = content) }
 }
 
 /**

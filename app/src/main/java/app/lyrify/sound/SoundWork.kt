@@ -312,7 +312,7 @@ class SoundModelsWorker(context: Context, params: WorkerParameters) : CoroutineW
 
 /**
  * The sound analysis, process-wide: its schedule follows Settings > Suggestions > Pause sound analysis ([follow]), its
- * models and its file in app-private storage, and what it has for Keep this mood ([points]) and the settings ([progress]).
+ * models and its file in app-private storage, and what it has for suggestions ([points]) and the settings ([progress]).
  */
 object SoundAnalysis {
     private const val RUN = "sound-analysis"
@@ -392,8 +392,8 @@ object SoundAnalysis {
     }
 
     /**
-     * Keep this mood's sound for each song analysed ([soundPoints]), read again only when the file changed; none before
-     * the basis is fitted.
+     * The sound of each song analysed ([soundPoints]), for Keep this mood, Autoplay and Smart shuffle; read again only when
+     * the file changed, none before the basis is fitted.
      */
     suspend fun points(context: Context): Map<String, SoundPoint> = withContext(Dispatchers.IO) {
         val file = File(context.applicationContext.filesDir, "sound/sound.bin")

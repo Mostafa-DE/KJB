@@ -51,7 +51,7 @@ class ListeningLogBackupTest {
 
     /** Plays of every kind 3.1.0 kept, with what is kept of them now. */
     private val plays = listOf(
-        LoggedPlay(lantern.ref, T0, 150_000, counted = true, start = picked, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, 201_000), clockMs = 120_000),
+        LoggedPlay(lantern.ref, T0, 150_000, counted = true, start = picked, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, 201_000), clockMs = 120_000, coveredMs = 110_000),
         LoggedPlay(bell.ref, T0 + 600_000, 20_000, counted = false, start = PlayStart(StartedBy.AUTO, null, shuffled = true, songKey = null), zoneOffsetMinutes = -300, end = PlayEnded(PlayEnd.NEXT, 20_000)),
         LoggedPlay(water.ref, T0 + 700_000, 0, counted = true, imported = true),
     )
@@ -181,6 +181,21 @@ class ListeningLogBackupTest {
         val damaged = """{"plays":[{"path":"${lantern.path}","startedAt":$T0,"heardMs":150000,"counted":true,"clockMs":-5},""" +
             """{"path":"${bell.path}","startedAt":${T0 + 1},"heardMs":90000,"counted":true,"clockMs":"soon"}]}"""
         assertEquals(listOf(0L, null), SectionJson.plays(damaged)?.plays?.map { it.clockMs })
+    }
+
+    @Test
+    fun `how much of its song a play covered goes under a key of its own, only when the play kept it, and a restore without it takes none away`() {
+        val rows = (Json.parseToJsonElement(section(backup(), Section.PLAYS)).jsonObject["plays"] as JsonArray).map { it.jsonObject }
+        assertEquals(listOf("110000", null, null), rows.map { it["coveredMs"]?.jsonPrimitive?.content })
+        assertEquals(listOf(110_000L, null, null), contents(backup()).plays?.take(3)?.map { it.coveredMs })
+        val damaged = """{"plays":[{"path":"${lantern.path}","startedAt":$T0,"heardMs":150000,"counted":true,"coveredMs":-5},""" +
+            """{"path":"${bell.path}","startedAt":${T0 + 1},"heardMs":90000,"counted":true,"coveredMs":"most"}]}"""
+        assertEquals(listOf(0L, null), SectionJson.plays(damaged)?.plays?.map { it.coveredMs })
+
+        val phone = MemoryStores(log = FakePlayLog(plays))
+        val before = zip(BackupFixtures.snapshot.copy(plays = plays.map { it.copy(coveredMs = null) }))
+        runBlocking { RestorePlan(contents(before), BackupFixtures.library).apply(setOf(Section.PLAYS), phone, newId = { "new" }) }
+        assertEquals(listOf(110_000L, null, null), phone.log.plays.sortedBy { it.startedAt }.map { it.coveredMs })
     }
 
     @Test

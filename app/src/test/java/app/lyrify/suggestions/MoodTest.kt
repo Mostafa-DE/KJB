@@ -19,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlin.math.pow
 import kotlin.random.Random
 
 /** Keep this mood's session learner: what each play says, how the session moves, and the picks it makes. Made-up names only. */
@@ -70,8 +71,20 @@ class MoodTest {
         assertEquals(Heard.KEPT, heardOf(play(s, PlayEnd.NEXT, s.durationMs * 9 / 10), s.durationMs))
         assertEquals(Heard.EARLY_SKIP, heardOf(play(s, PlayEnd.NEXT, 10_000), s.durationMs))
         assertEquals(Heard.EARLY_SKIP, heardOf(play(s, PlayEnd.JUMP, 10_000), s.durationMs))
+        assertEquals("22 of 25 seconds", Heard.KEPT, heardOf(play(s, PlayEnd.NEXT, 22_000), 25_000))
+        assertEquals("19 of 25 seconds", Heard.EARLY_SKIP, heardOf(play(s, PlayEnd.NEXT, 19_000), 25_000))
         assertEquals(Heard.LATE_SKIP, heardOf(play(s, PlayEnd.NEXT, s.durationMs * 3 / 4), s.durationMs))
         assertEquals(Heard.MID_SKIP, heardOf(play(s, PlayEnd.NEXT, s.durationMs * 2 / 5), s.durationMs))
+    }
+
+    @Test
+    fun `how much of its song a play covered decides, when it is known, not where it was left`() {
+        val s = seed
+        fun heard(how: PlayEnd, percent: Int, times: Int = 1) =
+            heardOf(play(s, how, s.durationMs * 95 / 100).copy(heardMs = s.durationMs * percent / 100 * times, coveredMs = s.durationMs * percent / 100), s.durationMs)
+        assertEquals(listOf(Heard.KEPT, null), listOf(80, 79).map { heard(PlayEnd.FINISHED, it) })
+        assertEquals(listOf(Heard.KEPT, Heard.LATE_SKIP, Heard.LATE_SKIP, Heard.MID_SKIP, Heard.EARLY_SKIP), listOf(80, 79, 70, 69, 5).map { heard(PlayEnd.NEXT, it) })
+        assertEquals("a small part of it, ten times", Heard.MID_SKIP, heard(PlayEnd.NEXT, 5, times = 10))
     }
 
     @Test
@@ -176,6 +189,42 @@ class MoodTest {
     }
 
     @Test
+    fun `the first song kept after a run of early skips leads from then on, until More like the first song or Change it up`() {
+        val lost = listOf(folk[4], folk[8], folk[12]).fold(MoodSession.start(seed.path)) { s, song -> s.after(MoodEvent.Played(song.path, Heard.EARLY_SKIP)) }
+        assertEquals("not while it skips on", seed.path, lost.after(MoodEvent.Played(techno[4].path, Heard.MID_SKIP)).lead)
+        for (heard in listOf(Heard.KEPT, Heard.REPLAYED, Heard.LATE_SKIP)) {
+            val found = lost.after(MoodEvent.Played(techno[0].path, heard))
+            assertEquals("$heard", techno[0].path, found.lead)
+            assertEquals("$heard", 2.0, found.exemplars.getValue(techno[0].path), 1e-9)
+            assertEquals("$heard", 3.0 * 0.85.pow(4) * 0.3, found.exemplars.getValue(seed.path), 1e-9)
+        }
+        val found = lost.after(MoodEvent.Played(techno[0].path, Heard.KEPT))
+        assertEquals("the next one kept is one of the songs learned from", techno[0].path, found.after(MoodEvent.Played(folk[5].path, Heard.KEPT)).lead)
+        assertEquals("nor does a pause bring the seed back", techno[0].path, found.rested().lead)
+        assertEquals(seed.path, found.firstSong(library, playing = null)!!.lead)
+        val changed = found.changeItUp(context(), playing = null)!!
+        assertEquals(changed.seed, changed.lead)
+        assertFalse("away from the one that led", library.song(changed.seed) in techno)
+        val again = folk.filter { it.path !in changed.banned }.take(3).fold(changed) { s, song -> s.after(MoodEvent.Played(song.path, Heard.EARLY_SKIP)) }
+        assertFalse("found after Change it up", again.after(MoodEvent.Played(techno[4].path, Heard.LATE_SKIP)).changed)
+        assertEquals("without a run of skips the seed leads", seed.path, MoodSession.start(seed.path).after(MoodEvent.Played(techno[0].path, Heard.KEPT)).lead)
+    }
+
+    @Test
+    fun `the song found keeps its pull once it is no longer among the songs learned from, the first song has none`() {
+        val found = listOf(folk[4], folk[8], folk[12]).fold(MoodSession.start(seed.path)) { s, song -> s.after(MoodEvent.Played(song.path, Heard.EARLY_SKIP)) }
+            .after(MoodEvent.Played(techno[0].path, Heard.KEPT))
+        val later = (folk.drop(1).filter { it.path !in found.banned } + arabic.take(4)).fold(found) { s, song -> s.after(MoodEvent.Played(song.path, Heard.KEPT)) }
+        assertTrue("set-up", techno[0].path !in later.exemplars && seed.path !in later.exemplars)
+        // One song like the one found alone, one like the first song alone.
+        val sound = Similarity { a, b -> if ((a == techno[0] && b == techno[1]) || (a == seed && b == arabic[4])) 1.0 else 0.0 }
+        val ctx = context(sound = sound)
+        assertEquals(List(5) { techno[1] }, List(5) { moodPicks(later.copy(soundFirst = true), ctx, listOf(arabic[3]), 1, Random(it), firstSlot = 0).single().song })
+        val scores = moodScores(later, ctx, SimKind.SOUND).toMap()
+        assertEquals(0.0, scores.getValue(arabic[4]) - scores.getValue(arabic[5]), 1e-9)
+    }
+
+    @Test
     fun `after a long pause the rejections and the skips in a row are let go, the songs it learns from kept`() {
         val lost = listOf(techno[0], techno[4], techno[1]).fold(MoodSession.start(seed.path).after(MoodEvent.Played(folk[5].path, Heard.KEPT))) { s, song ->
             s.after(MoodEvent.Played(song.path, Heard.EARLY_SKIP))
@@ -192,7 +241,7 @@ class MoodTest {
     @Test
     fun `More like the first song goes back to the seed alone`() {
         val wandered = MoodSession.start(seed.path).after(MoodEvent.Played(arabic[0].path, Heard.KEPT)).after(MoodEvent.Played(techno[0].path, Heard.EARLY_SKIP))
-        val back = wandered.firstSong()
+        val back = wandered.firstSong(library, playing = null)!!
         assertEquals(mapOf(seed.path to 3.0), back.exemplars)
         assertEquals(0.15, back.anchor, 1e-9)
         assertTrue(techno[0].path in back.banned)
@@ -230,17 +279,13 @@ class MoodTest {
     }
 
     @Test
-    fun `a song is scored by the walk from the songs the session knows, never from each candidate`() {
-        // From the seed, near is its strongest link and far a weak one; from each of them the seed reads the other way round:
-        // near has stronger links of its own, far has only the seed.
+    fun `a song played more often around the seed ranks higher, whatever else it is played with`() {
         val others = folk.drop(12)
         val near = folk[5]
         val far = folk[9]
         val follows = mapOf(seed.path to listOf(Follow(near.path, 4.0), Follow(far.path, 1.0)), near.path to others.map { Follow(it.path, 10.0) })
         val taste = taste()
         val alike = Likeness(library, follows, emptyMap(), taste.similar)
-        val walks = listOf(alike.sim(seed, near), alike.sim(seed, far), alike.sim(near, seed), alike.sim(far, seed))
-        assertTrue("$walks", walks[0] > walks[1] && walks[2] < walks[3])
         val scores = moodScores(MoodSession.start(seed.path), context(taste, likeness = alike)).toMap()
         assertTrue("${scores[near]} ${scores[far]}", scores.getValue(near) > scores.getValue(far))
     }
@@ -280,15 +325,86 @@ class MoodTest {
     }
 
     @Test
+    fun `a pick is like the songs kept when they brought it together and none alone, and says nothing when no song did`() {
+        val ctx = context()
+        // Three songs kept as much as each other, the first song long left behind.
+        val kept = MoodSession.start(seed.path).copy(exemplars = arabic.take(3).associate { it.path to 1.0 }, anchor = 0.0)
+        assertEquals(MoodReason(ReasonKind.KEPT_SONGS, null), moodPicks(kept, ctx, listOf(seed), 1, Random(1), firstSlot = 0)[0].reason)
+        // Like nothing the session knows: the time of day and a little liking brought it.
+        val lost = MoodSession.start(seed.path).copy(anchor = 0.0, exemplars = mapOf(seed.path to 1.0))
+        val unlike = MoodContext(library, ctx.likeness, ctx.taste, emptySet(), now, amman, sound = Similarity { _, _ -> 0.0 })
+        assertEquals(MoodReason(ReasonKind.NONE, null), moodPicks(lost.copy(soundFirst = true), unlike, listOf(seed), 1, Random(1), firstSlot = 0)[0].reason)
+    }
+
+    /** [count] songs of [genre] by [artists] artists, the n-th from the year [year] makes of it. */
+    private fun shelf(genre: String, count: Int, artists: Int, year: (Int) -> Int): List<Song> = (0 until count).map { n ->
+        song("Music/$genre/$n.mp3", title = "$genre $n", artist = "$genre ${n % artists}", album = "$genre ${n % artists}", genre = genre, year = year(n))
+    }
+
+    private fun on(songs: List<Song>, avoid: List<Song> = emptyList()): MoodContext {
+        val library = Library.of(songs, Settings())
+        val taste = Taste.of(emptyList(), library, emptyMap(), now, amman)
+        return MoodContext(library, Likeness(library, taste.follows, emptyMap(), taste.similar), taste, avoid.mapTo(HashSet()) { it.path }, now, amman)
+    }
+
+    @Test
+    fun `with too few songs of its genre left, the closest others fill the missing places, those alone and without a reason`() {
+        val rock = shelf("Rock", 24, 12) { 2004 }
+        val ctx = on(rock + shelf("Disco", 60, 20) { 1975 } + shelf("Jazz", 12, 12) { 2004 }, avoid = rock.drop(2))
+        repeat(20) { n ->
+            val picks = moodPicks(MoodSession.start(rock[0].path), ctx, listOf(rock[0]), count = 3, random = Random(n), firstSlot = 0)
+            assertEquals("$n", listOf("Rock", "Jazz", "Jazz"), picks.map { it.song.genre })
+            assertEquals("$n", rock[1], picks[0].song)
+            assertEquals("$n", MoodReason(ReasonKind.STARTED, rock[0].path), picks[0].reason)
+            assertEquals("$n", List(2) { MoodReason(ReasonKind.NONE, null) }, picks.drop(1).map { it.reason })
+        }
+    }
+
+    @Test
+    fun `with only artists just played left, each comes again as late as it can, after the other genres' songs`() {
+        fun picks(songs: List<Song>, before: List<Song>, n: Int) = moodPicks(MoodSession.start(songs[0].path), on(songs), before, count = 6, random = Random(n), firstSlot = 0)
+        val three = shelf("Rock", 24, 3) { 2004 }
+        val two = shelf("Rock", 24, 2) { 2004 }
+        val one = shelf("Rock", 24, 1) { 2004 }
+        repeat(20) { n ->
+            assertEquals("$n", List(2) { listOf("Rock 0", "Rock 1", "Rock 2") }.flatten(), picks(three, three.take(3), n).map { it.song.artist })
+            val mixed = picks(two + shelf("Jazz", 3, 3) { 2004 }, two.take(2), n)
+            assertEquals("$n", listOf("Jazz", "Jazz", "Rock", "Rock", "Jazz", "Rock"), mixed.map { it.song.genre })
+            assertEquals("$n", listOf("Rock 0", "Rock 1", "Rock 0"), mixed.map { it.song }.filter { it.genre == "Rock" }.map { it.artist })
+            assertEquals("$n", mixed.map { it.song.genre == "Jazz" }, mixed.map { it.reason.kind == ReasonKind.NONE })
+            assertEquals("$n, one album", 6, picks(one, one.take(3), n).map { it.song.path }.distinct().size)
+        }
+    }
+
+    @Test
+    fun `with songs enough of its genre the picks are the genre's, the same as ever`() {
+        val rock = shelf("Rock", 60, 20) { 1990 + it % 20 }
+        val jazz = shelf("Jazz", 60, 20) { 1990 + it % 20 }
+        val session = MoodSession.start(rock[0].path).after(MoodEvent.Played(rock[5].path, Heard.KEPT))
+        val picks = moodPicks(session, on(rock + jazz), listOf(rock[0], rock[5]), count = 12, random = Random(11), firstSlot = 1)
+        assertEquals("Rock 3 STARTED, Rock 2 STARTED, Rock 20 STARTED, Rock 48 STARTED, Rock 31 EXPLORE, Rock 12 STARTED, Rock 4 STARTED, Rock 40 STARTED, Rock 45 STARTED, Rock 49 STARTED, Rock 41 EXPLORE, Rock 23 STARTED", picks.joinToString { "${it.song.title} ${it.reason.kind}" })
+        // Also when it has learned from so many of the other genre that those songs score higher.
+        val learned = jazz.take(8).fold(session) { s, song -> s.after(MoodEvent.Played(song.path, Heard.KEPT)) }
+        assertEquals(List(12) { "Rock" }, moodPicks(learned, on(rock + jazz), listOf(rock[0], rock[5]), count = 12, random = Random(11), firstSlot = 1).map { it.song.genre })
+    }
+
+    @Test
     fun `Change it up starts again from a song unlike the one it left`() {
         val ctx = context()
         val stuck = listOf(folk[4], folk[8], folk[12]).fold(MoodSession.start(seed.path)) { s, song -> s.after(MoodEvent.Played(song.path, Heard.EARLY_SKIP)) }
-        val changed = stuck.changeItUp(ctx)
+        val changed = stuck.changeItUp(ctx, playing = null)!!
         assertTrue(changed.seed != seed.path)
         assertTrue(changed.changed)
         assertTrue(ctx.likeness.sim(seed, library.song(changed.seed)!!) < ctx.likeness.sim(seed, folk[1]))
         assertEquals(ReasonKind.CHANGED, moodPicks(changed, ctx, listOf(seed), 1, Random(1), firstSlot = 3)[0].reason.kind)
         assertTrue(stuck.banned.all { it in changed.banned })
+        // A song kept since ends the new start, and the song KJB changed to is still none the user started with.
+        val on = changed.after(MoodEvent.Played(library.songs.first { it.path != changed.seed && it.genre == library.song(changed.seed)!!.genre }.path, Heard.KEPT))
+        assertFalse(on.changed)
+        val kinds = moodPicks(on, ctx, listOf(seed), 12, Random(1), firstSlot = 3).map { it.reason.kind }
+        assertFalse("$kinds", ReasonKind.STARTED in kinds)
+        val first = moodPicks(stuck.firstSong(library, playing = null)!!, ctx, listOf(seed), 1, Random(1), firstSlot = 3)[0].reason
+        assertEquals("More like the first song, still there", MoodReason(ReasonKind.STARTED, seed.path), first)
     }
 
     @Test

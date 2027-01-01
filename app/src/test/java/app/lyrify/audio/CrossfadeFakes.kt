@@ -96,6 +96,9 @@ class FakeSlot(
 
     var handed: Long = 0
         private set
+
+    /** Every song it was handed, by its uid. */
+    val songs = mutableMapOf<Long, Song>()
     var most: Int = 0
         private set
 
@@ -170,6 +173,7 @@ class FakeSlot(
     override fun load(items: List<Projected>, index: Int, positionMs: Long) {
         calls += "load ${items.map { it.uid }} $index $positionMs"
         handed += items.size
+        items.forEach { songs[it.uid] = it.song }
         loadUids(items.map { it.uid }, index, positionMs)
     }
 
@@ -196,7 +200,10 @@ class FakeSlot(
         val list = loaded.toMutableList()
         when (edit) {
             is Edit.Remove -> list.subList(edit.at, edit.at + edit.count).clear()
-            is Edit.Insert -> list.addAll(edit.at, edit.items.map { it.uid }).also { handed += edit.items.size }
+            is Edit.Insert -> list.addAll(edit.at, edit.items.map { it.uid }).also {
+                handed += edit.items.size
+                edit.items.forEach { songs[it.uid] = it.song }
+            }
             is Edit.Move -> list.add(edit.to, list.removeAt(edit.from))
             is Edit.Replace -> list[edit.at] = edit.item.uid
             is Edit.Refresh -> Unit
@@ -668,10 +675,10 @@ class FadeRig(
     var speeds: (Long) -> PlaybackParameters? = { null }
     var places: (Long, Long) -> Long? = { _, _ -> null }
     val heard = Heard()
-    private fun decoded(uid: Long): Long = files[placeOf.getValue(uid)] ?: songOf(uid).durationMs
+    private fun decoded(uid: Long): Long = files[placeOf[uid]] ?: songOf(uid).durationMs
     val engine = CrossfadeEngine(
         newSlot = {
-            FakeSlot(slots.size, clock, ::decoded, tagOf = { songOf(it).durationMs }, endOf = { ends[placeOf.getValue(it)] ?: decoded(it) }).also { slots += it }
+            FakeSlot(slots.size, clock, ::decoded, tagOf = { songOf(it).durationMs }, endOf = { ends[placeOf[it]] ?: decoded(it) }).also { slots += it }
         },
         itemOf = { item -> MediaItem.Builder().setMediaId("${item.uid}").setMediaMetadata(MediaMetadata.Builder().setDurationMs(item.song.durationMs).build()).build() },
         rules = object : FadeRules {
@@ -702,7 +709,7 @@ class FadeRig(
         scope.runCurrent()
     }
 
-    fun songOf(uid: Long): Song = byUid.getValue(uid)
+    fun songOf(uid: Long): Song = byUid[uid] ?: slots.firstNotNullOf { it.songs[uid] }
 
     /** The players not let go. */
     val live: List<FakeSlot> get() = slots.filterNot { it.released }

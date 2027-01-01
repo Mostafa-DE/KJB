@@ -423,7 +423,7 @@ class QueueBridgeTest {
         val trashed = { book: QueueBook -> book.forget(setOf(book.current!!.current!!.song.path)) }
         val byController = { book: QueueBook -> book.removeUids(book.currentId!!, setOf(book.current!!.current!!.uid)) }
         val gone = { book: QueueBook -> book.also { missing += it.current!!.current!!.song.path } }
-        val putOn = { book: QueueBook -> book.playAlong(refs[0], 0, book.current!!.source, now = 2).book.let { it.campNext(it.currentId!!, null) ?: it } }
+        val putOn = { book: QueueBook -> book.playAlong(refs[0], 0, book.current!!.source, now = 2).book.let { it.campNext(it.currentId!!, null) { false } ?: it } }
         for (following in listOf(true, false)) for (songs in listOf(1, 2)) for ((source, before) in listOf(playlistSource to "camp-1", camp to "camp-1", earlier to "camp-1", earlier to "camp-0")) {
             // Outside a Camp an emptied queue stops nothing here, and the live Camp's emptied queue is its follower's to see.
             val takenOut = songs == 2 || following && source != camp
@@ -863,6 +863,10 @@ class QueueBridgeTest {
         assertEquals(PlayEnd.JUMP to StartedBy.SUGGESTED, playTurn(natural = false, move = Move.START, playNext = false, suggested = true))
         assertEquals(PlayEnd.JUMP to StartedBy.PICKED, playTurn(natural = false, move = Move.PICK, playNext = false, suggested = true))
         assertEquals(PlayEnd.FINISHED to StartedBy.PICKED, playTurn(natural = true, move = null, playNext = true, suggested = true))
+        // Left where a TV couldn't go on with it: no skip, and the next one began as it did.
+        assertEquals(PlayEnd.UNKNOWN to StartedBy.NEXT, playTurn(natural = false, move = Move.NEXT, playNext = false, stuck = true))
+        assertEquals(PlayEnd.UNKNOWN to StartedBy.PICKED, playTurn(natural = false, move = Move.PICK, playNext = false, stuck = true))
+        assertEquals(PlayEnd.FINISHED to StartedBy.AUTO, playTurn(natural = true, move = null, playNext = false, stuck = true))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

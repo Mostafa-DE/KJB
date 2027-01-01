@@ -8,6 +8,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -148,6 +149,7 @@ class PlayStats(
     private val favourites: suspend () -> List<SongRef> = { emptyList() },
     private val sources: suspend (from: Long?) -> PageSources = { PageSources() },
     private val leftOut: suspend () -> List<SongRef> = { emptyList() },
+    private val fromPlays: FromPlaysLooks? = null,
 ) : PlaysQuery {
     /** The library's songs played most since [since] ([totals]), under their paths now; ties as in [listeningOf]. */
     override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> {
@@ -230,6 +232,22 @@ class PlayStats(
     suspend fun page(period: ListeningPeriod, now: Long, calendar: PhoneCalendar): InsightsPage {
         val bounds = periodOf(period, now, calendar.zone, calendar.firstDayOfWeek)
         return page(period, bounds, previousPeriod(period, bounds, calendar.zone, calendar.firstDayOfWeek), now, calendar)
+    }
+
+    /** From your plays' rows as last counted, for a page drawn anew: its cards don't move once they are counted again. */
+    @Volatile
+    var lastFromPlays: List<FromPlays> = emptyList()
+        private set
+
+    /**
+     * From your plays' rows as of [now] in [zone] ([FromPlaysLooks]), from the same copy of the log as the page, which never
+     * waits for them; the last ones while the library is read, or when the log can't be or they can't be counted.
+     */
+    suspend fun fromPlays(now: Long, zone: ZoneId): List<FromPlays> = withContext(compute) {
+        val library = library() ?: return@withContext lastFromPlays
+        val logs = logs() ?: return@withContext lastFromPlays
+        fromPlays?.rows(logs.plays + logs.skips + logs.imports, library, leftOut, zone, now)?.let { lastFromPlays = it }
+        lastFromPlays
     }
 
     /** [month]'s recap as a page (its story), set against the month before. */
@@ -322,38 +340,41 @@ class PlayStats(
      * go; null while the play log cannot be read (read whole again next time).
      */
     private suspend fun logs(): InsightsData? = held.withLock {
-        val musicFrom = musicSince.getAndSet(NONE)
-        val booksFrom = booksSince.getAndSet(NONE)
-        val music = music
-        this.music = when {
-            music == null || musicFrom == EVERY -> store.all()?.let { all ->
-                imports = slim(all.filter { it.imported })
-                skips = slim(all.filter { !it.imported && it.isShort })
-                slim(all.filter { !it.imported && !it.isShort })
+        // To its end though the page that asked is gone: a read given up would lose what was written since the last.
+        withContext(NonCancellable) {
+            val musicFrom = musicSince.getAndSet(NONE)
+            val booksFrom = booksSince.getAndSet(NONE)
+            val music = music
+            this@PlayStats.music = when {
+                music == null || musicFrom == EVERY -> store.all()?.let { all ->
+                    imports = slim(all.filter { it.imported })
+                    skips = slim(all.filter { !it.imported && it.isShort })
+                    slim(all.filter { !it.imported && !it.isShort })
+                }
+                musicFrom == NONE -> music
+                // The quick skips are spliced too: How you listen counts them.
+                else -> store.since(musicFrom)?.let { read ->
+                    val quick = spliced(skips, musicFrom, read.filter { !it.imported && it.isShort })
+                    spliced(music, musicFrom, read.filter { !it.imported && !it.isShort })?.takeIf { quick != null }?.also { skips = checkNotNull(quick) }
+                }
             }
-            musicFrom == NONE -> music
-            // The quick skips are spliced too: How you listen counts them.
-            else -> store.since(musicFrom)?.let { read ->
-                val quick = spliced(skips, musicFrom, read.filter { !it.imported && it.isShort })
-                spliced(music, musicFrom, read.filter { !it.imported && !it.isShort })?.takeIf { quick != null }?.also { skips = checkNotNull(quick) }
+            val bookPlays = this@PlayStats.bookPlays
+            this@PlayStats.bookPlays = when {
+                books == null -> emptyList()
+                bookPlays == null || booksFrom == EVERY -> books.all()?.let { all -> slim(all.filter { !it.isShort }) }
+                booksFrom == NONE -> bookPlays
+                else -> books.since(booksFrom)?.let { read -> spliced(bookPlays, booksFrom, read.filter { !it.isShort }) }
             }
+            val touched = minOf(musicFrom, booksFrom)
+            if (touched != NONE) {
+                worked.keys.removeAll { (period, _) -> touched < period.until }
+                pages.keys.removeAll { key -> key.bounds == null || touched < key.bounds.until }
+            }
+            // A log not read (or a read cut short) stays null, so the next read is whole.
+            val read = this@PlayStats.music ?: return@withContext null
+            if (read !== music) ever = songPlaysOf(imports + read)
+            InsightsData(read, this@PlayStats.bookPlays.orEmpty(), ever, skips = skips, imports = imports)
         }
-        val bookPlays = this.bookPlays
-        this.bookPlays = when {
-            books == null -> emptyList()
-            bookPlays == null || booksFrom == EVERY -> books.all()?.let { all -> slim(all.filter { !it.isShort }) }
-            booksFrom == NONE -> bookPlays
-            else -> books.since(booksFrom)?.let { read -> spliced(bookPlays, booksFrom, read.filter { !it.isShort }) }
-        }
-        val touched = minOf(musicFrom, booksFrom)
-        if (touched != NONE) {
-            worked.keys.removeAll { (period, _) -> touched < period.until }
-            pages.keys.removeAll { key -> key.bounds == null || touched < key.bounds.until }
-        }
-        // A log not read (or a read cut short) stays null, so the next read is whole.
-        val read = this.music ?: return@withLock null
-        if (read !== music) ever = songPlaysOf(imports + read)
-        InsightsData(read, this.bookPlays.orEmpty(), ever, skips = skips, imports = imports)
     }
 
     /**

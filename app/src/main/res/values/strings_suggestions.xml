@@ -14,33 +14,30 @@
     <string name="suggest_reason_not_since">Not played since %1$s</string>
     <string name="suggest_reason_follows">Often follows %1$s</string>
     <string name="suggest_reason_together">You often play the two together</string>
+    <string name="suggest_reason_played_together">You played the two together</string>
     <string name="suggest_reason_new_from">New from %1$s, who you play a lot</string>
+    <string name="suggest_reason_more_from">More from %1$s, who you play a lot</string>
+    <string name="suggest_reason_genre">%1$s, which you play a lot</string>
+    <string name="suggest_reason_queue">More %1$s, like your queue</string>
+    <string name="suggest_reason_led">More %1$s, like %2$s</string>
+    <string name="suggest_reason_same_artist_as">Same artist as %1$s</string>
+    <string name="suggest_reason_same_genre_as">Same genre as %1$s</string>
+    <string name="suggest_reason_sounds_like">Sounds like %1$s</string>
     <string name="suggest_reason_like_artist">Like %1$s, who you play a lot</string>
     <plurals name="suggest_reason_friends">
         <item quantity="one">A friend loves this</item>
         <item quantity="other">%d friends love this</item>
     </plurals>
-    <string name="suggest_reason_friends_week">Popular with your friends this week</string>
     <string name="suggest_reason_heard_to_end">You hear it to the end every time</string>
     <string name="suggest_reason_favourite">One of your favourites</string>
-    <string name="suggest_reason_added_new">Added in %1$s, not played yet</string>
-    <plurals name="suggest_reason_added">
-        <item quantity="one">Added in %2$s, played once</item>
-        <item quantity="other">Added in %2$s, played %1$d times</item>
-    </plurals>
-    <string name="suggest_reason_not_played">Not played yet</string>
-    <plurals name="suggest_reason_played_times">
-        <item quantity="one">Played once</item>
-        <item quantity="other">Played %d times</item>
-    </plurals>
     <string name="suggest_reason_same_artist">Same artist</string>
     <string name="suggest_reason_same_album">Same artist, same album</string>
     <string name="suggest_reason_genre_years">%1$s, from the same years</string>
     <string name="suggest_reason_same_years">From the same years</string>
-    <plurals name="suggest_reason_skipped">
-        <item quantity="one">You skipped it once, on %2$s</item>
-        <item quantity="other">You skipped it %1$d times, last on %2$s</item>
-    </plurals>
+
+    <!-- What the plays say of a song that is suggested, in its row and in Why this? (stats/Facts.kt). -->
+    <string name="suggest_fact_times">You played this %1$s times, last in %2$s</string>
+    <string name="suggest_fact_after">You played this after %1$s on %2$s days</string>
 
     <!-- The player and Up next. -->
     <string name="suggest_autoplay">Autoplay</string>
@@ -60,6 +57,7 @@
     <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
     <string name="suggest_mood_kept">Because you kept %1$s</string>
     <string name="suggest_mood_started">Because you started with %1$s</string>
+    <string name="suggest_mood_kept_songs">Like the songs you kept</string>
     <string name="suggest_mood_explore">Something a little different</string>
     <string name="suggest_mood_changed">Trying a different feel</string>
     <string name="suggest_mood_first">More like the first song</string>
@@ -71,27 +69,29 @@
 
     <!-- Why this? -->
     <string name="suggest_why_from">%1$s, from %2$s</string>
-    <string name="suggest_why_counted">What counted</string>
-    <string name="suggest_why_nothing">Nothing to say about this song yet.</string>
-    <string name="suggest_mix_now">Your mix right now</string>
-    <string name="suggest_mix_familiar">Mostly songs you love, a few rediscoveries, rarely a new one.</string>
-    <string name="suggest_mix_mix">Mostly songs you love, some rediscoveries, a few new ones.</string>
-    <string name="suggest_mix_discover">Songs you love, with more rediscoveries and more new ones.</string>
-    <string name="suggest_mix_share">About 1 suggestion in %1$d songs right now. It moves a little with your skips and full plays.</string>
-    <string name="suggest_why_fresh">Not suggested again for 50 songs or a day.</string>
+    <string name="suggest_why_counted">What counted most</string>
+    <string name="suggest_why_nothing">KJB has no clear reason to show for this one.</string>
+    <string name="suggest_why_plays">From your plays</string>
+    <string name="suggest_mix_now">Your mix</string>
+    <string name="suggest_mix_familiar">Mostly songs you love, a few rediscoveries, rarely a new or less familiar one.</string>
+    <string name="suggest_mix_mix">Mostly songs you love, some rediscoveries, a few new or less familiar ones.</string>
+    <string name="suggest_mix_discover">Songs you love, with more rediscoveries and more new or less familiar ones.</string>
+    <string name="suggest_mix_share">About 1 suggestion in %1$d songs.</string>
+    <string name="suggest_why_fresh">Not suggested again for 50 songs or a day, unless too few others are left.</string>
     <string name="adventure_familiar">Familiar</string>
     <string name="adventure_mix">Mix</string>
     <string name="adventure_discover">Discover</string>
 
     <!-- For you. -->
     <string name="suggest_for_you">For you</string>
-    <string name="suggest_for_you_tile">Every morning</string>
+    <string name="suggest_for_you_tile">New through the day</string>
     <string name="suggest_hide">Hide</string>
-    <string name="suggest_hidden_till_tomorrow">Hidden until tomorrow\'s mix</string>
+    <string name="suggest_hidden_till_tomorrow">Hidden until tomorrow</string>
     <string name="suggest_for_you_more">More for For you</string>
     <string name="suggest_card_hide">Hide For you on Library</string>
     <string name="suggest_card_show">Show For you on Library</string>
     <string name="suggest_for_you_empty">Play some songs and KJB will have a mix for you.</string>
+    <string name="suggest_for_you_none">No mix right now. All your music is still in Library.</string>
 
     <!-- Built for you on Library (KJB 4.2): For you, the Weekly mix and On Repeat as three tiles. -->
     <string name="suggest_new">New</string>
@@ -115,7 +115,7 @@
     <!-- The Weekly mix's page. -->
     <string name="suggest_weekly_more">More for Weekly mix</string>
     <string name="suggest_weekly_change_day">Change the mix day</string>
-    <string name="suggest_weekly_note">New every %1$s. About half songs you know well, half to rediscover or new to you. Made on this phone from your plays.</string>
+    <string name="suggest_weekly_note">New every %1$s. About half songs you know well, half to rediscover, new to you or less familiar. Made on this phone from your plays.</string>
     <string name="suggest_weekly_quiet_note">A quiet week. Last week had few plays, so this mix leans on songs you loved before.</string>
     <string name="suggest_weekly_first_title">Your first weekly mix comes %1$s</string>
     <plurals name="suggest_weekly_first_text">
@@ -160,8 +160,8 @@
     <string name="set_autoplay_detail">When your queue ends</string>
     <string name="set_smart_shuffle">Smart shuffle</string>
     <string name="set_smart_shuffle_detail">Tap Shuffle twice in the player</string>
-    <string name="set_adventure_detail">Where your mix starts</string>
-    <string name="set_reasons_detail">A line under each suggestion</string>
+    <string name="set_adventure_detail">Your mix</string>
+    <string name="set_reasons_detail">Shown when one thing stood out</string>
     <string name="set_weekly_detail">A new mix of 30 songs each week</string>
     <string name="set_weekly_notify_detail">One quiet notification on the mix day</string>
     <plurals name="set_sound_progress">
@@ -189,12 +189,12 @@
     <string name="never_allow_now_song">Allow %1$s now</string>
     <string name="never_empty_title">No songs held out</string>
     <string name="never_empty">Not now and Never suggest this, on any suggested song, put a song here.</string>
-    <string name="health_sentence">Your last 30 days, worked out on your phone.</string>
-    <string name="health_guessed">Guessed your next song</string>
-    <string name="health_guessing">Simple guessing: %1$s</string>
-    <string name="health_guessed_line">How often your next song was in KJB\'s top 10, replaying your own listening.</string>
-    <string name="health_guessed_better">Better than simple guessing</string>
-    <string name="health_guessed_not_yet">Not better than simple guessing yet</string>
+    <string name="health_sentence">A simple look at your last 30 days of plays, worked out on your phone.</string>
+    <string name="health_guessed">A simple guess at your next song</string>
+    <string name="health_guessing">An even simpler one: %1$s</string>
+    <string name="health_guessed_line">How often your next song was among 10 guessed from your plays. KJB chooses its suggestions in more ways than this, so it does not say how good they are.</string>
+    <string name="health_guessed_better">Right more often than the simpler one</string>
+    <string name="health_guessed_not_yet">Not right more often than the simpler one</string>
     <string name="health_skipped">Suggested songs you skipped</string>
     <string name="health_shuffle_skipped">Shuffle songs you skipped: %1$s</string>
     <string name="health_skipped_fewer">Fewer skips than Shuffle</string>

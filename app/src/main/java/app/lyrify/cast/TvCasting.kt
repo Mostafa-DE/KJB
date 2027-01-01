@@ -73,6 +73,9 @@ class TvCasting(
 
     override val state: StateFlow<TvState> = _state.asStateFlow()
 
+    /** As a song starts: the one before was stuck on the TV ([TvEngine.leftStuck]). */
+    val leftStuck: Boolean get() = tv.leftStuck
+
     init {
         parts.port.listen(this)
         switch.addListener(object : EngineListener {

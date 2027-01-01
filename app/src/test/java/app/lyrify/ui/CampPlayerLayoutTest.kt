@@ -6846,9 +6846,9 @@ class CampPlayerLayoutTest {
             next += songs
         }
 
-        override fun endWith(songs: List<SongRef>) = Unit
+        override fun endWith(songs: List<SongRef>, theirs: Set<String>) = Unit
 
-        override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+        override fun keep(campId: String, hostName: String, songs: List<SongRef>, theirs: Set<String>) = Unit
 
         override fun waitingMove(): Pair<Long, Long?>? = null
 

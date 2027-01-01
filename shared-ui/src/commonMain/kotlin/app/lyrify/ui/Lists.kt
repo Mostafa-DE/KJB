@@ -443,15 +443,13 @@ fun SuggestedMark(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** A suggestion's reason, the short grey line under it. */
+/** A suggestion's reason, the short grey line under it, never cut: its end may be the month or the number. */
 @Composable
 fun ReasonLine(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
         modifier = modifier.padding(top = 2.dp),
     )
 }

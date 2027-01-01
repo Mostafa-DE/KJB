@@ -284,12 +284,12 @@ fun AppShell(
                                         DockTab.FAVOURITES -> CollectionPage(Page.BuiltIn(BuiltInList.FAVOURITES), root = true)
                                         DockTab.DOWNLOADS -> DownloadsPage(onBack = null)
                                         DockTab.BOOKS -> BooksPage()
-                                        DockTab.INSIGHTS -> ListeningPage(Page.Listening, root = true)
+                                        DockTab.INSIGHTS -> ListeningPage(Page.Listening, DockTab.INSIGHTS, root = true)
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.TOOLS -> AndroidToolsScreen(rows, nav::open)
                                     }
-                                    else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiCounts?.first, aiCounts?.second ?: 0, counts, backup, versionName, checkActions, checkAnswers)
+                                    else -> PageContent(page, shown.tab, settings, onSettings, grants, ai, aiActions, aiCounts?.first, aiCounts?.second ?: 0, counts, backup, versionName, checkActions, checkAnswers)
                                 }
                             }
                         }
@@ -372,10 +372,11 @@ fun AppShell(
     }
 }
 
-/** A page above a tab's root, drawn by its owner's entry composable. */
+/** A page above [tab]'s root, drawn by its owner's entry composable. */
 @Composable
 private fun PageContent(
     page: Page,
+    tab: DockTab,
     settings: Settings,
     onSettings: ((Settings) -> Settings) -> Unit,
     grants: Grants,
@@ -399,8 +400,8 @@ private fun PageContent(
         Page.SplitArtists -> SplitArtistsPage()
         is Page.CollectionPages -> CollectionPage(page)
         is Page.QueuePages -> QueuePage(page)
-        is Page.ListeningPages -> ListeningPage(page)
-        is Page.SuggestionPages -> SuggestionPage(page)
+        is Page.ListeningPages -> ListeningPage(page, tab)
+        is Page.SuggestionPages -> SuggestionPage(page, tab)
         Page.NeverSuggest -> NeverSuggestPage()
         Page.SuggestionsHealth -> SuggestionsHealthPage()
         is Page.SearchAll -> SearchAllPage(page)

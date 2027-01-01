@@ -337,8 +337,8 @@ class CampIosTest {
         override suspend fun campSong(song: SongRef): CampSong? = null
         override fun control(action: CampAction, positionMs: Long?) = Unit
         override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
-        override fun endWith(songs: List<SongRef>) = Unit
-        override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+        override fun endWith(songs: List<SongRef>, theirs: Set<String>) = Unit
+        override fun keep(campId: String, hostName: String, songs: List<SongRef>, theirs: Set<String>) = Unit
         override fun waitingMove(): Pair<Long, Long?>? = null
         override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
         override fun pick(hash: String, nth: Int) = Unit

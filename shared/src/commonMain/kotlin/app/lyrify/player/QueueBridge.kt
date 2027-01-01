@@ -505,11 +505,12 @@ enum class Move {
  * At a song start: how the play before it ended and how the new one began, from the engine's word ([natural]: the song
  * before played to its end, or Repeat one went round) and the user's [move] to this song, if any. A song that waited
  * from Play next ([playNext]) is one the user picked, however it came on; a song a suggestion put there ([suggested]) is
- * the suggestion's, unless the user picked that very song.
+ * the suggestion's, unless the user picked that very song. A song [stuck] on a TV had to be left: that says nothing of it.
  */
-fun playTurn(natural: Boolean, move: Move?, playNext: Boolean, suggested: Boolean = false): Pair<PlayEnd, StartedBy> {
+fun playTurn(natural: Boolean, move: Move?, playNext: Boolean, suggested: Boolean = false, stuck: Boolean = false): Pair<PlayEnd, StartedBy> {
     val ended = when {
         natural -> PlayEnd.FINISHED
+        stuck -> PlayEnd.UNKNOWN
         move == Move.NEXT -> PlayEnd.NEXT
         move == Move.BACK -> PlayEnd.BACK
         move == Move.PICK || move == Move.START -> PlayEnd.JUMP
@@ -544,10 +545,10 @@ class PlayTracker(private val events: PlayEvents, private val wall: () -> Long) 
 
     /**
      * [song] starts at [positionMs], begun as [start] says; the play before ends as [ended] says ([end]), left at
-     * [leftAtMs] when given: where its crossfade began.
+     * [leftAtMs] when given: where its crossfade began; [stuck] on a TV or not.
      */
-    fun start(song: SongRef, durationMs: Long, positionMs: Long, playing: Boolean, ended: PlayEnd = PlayEnd.UNKNOWN, leftAtMs: Long? = null, start: PlayStart? = null) {
-        end(ended, leftAtMs)
+    fun start(song: SongRef, durationMs: Long, positionMs: Long, playing: Boolean, ended: PlayEnd = PlayEnd.UNKNOWN, leftAtMs: Long? = null, start: PlayStart? = null, stuck: Boolean = false) {
+        end(ended, leftAtMs, stuck)
         val id = maxOf(lastId + 1, wall())
         lastId = id
         play = Play(id, song, durationMs, positionMs)
@@ -573,10 +574,10 @@ class PlayTracker(private val events: PlayEvents, private val wall: () -> Long) 
      * The play is over, [how] it ended: heard up to the song's length when it played to its end ([PlayEnd.FINISHED]),
      * else up to its last position; left there, or at [leftAtMs] when given.
      */
-    fun end(how: PlayEnd = PlayEnd.UNKNOWN, leftAtMs: Long? = null) {
+    fun end(how: PlayEnd = PlayEnd.UNKNOWN, leftAtMs: Long? = null, stuck: Boolean = false) {
         val current = play ?: return
         val at = if (how == PlayEnd.FINISHED && current.durationMs > 0) current.durationMs else current.positionMs
-        events.onEvent(PlayEvent.Ended(current.id, current.song, wall(), at, how, leftAtMs ?: at))
+        events.onEvent(PlayEvent.Ended(current.id, current.song, wall(), at, how, leftAtMs ?: at, stuck))
         play = null
     }
 }

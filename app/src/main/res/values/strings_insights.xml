@@ -98,7 +98,7 @@
         <item quantity="one">%1$d song from what you play</item>
         <item quantity="other">%1$d songs from what you play</item>
     </plurals>
-    <string name="insights_for_you_line">New ones and old ones, picked on your phone</string>
+    <string name="insights_for_you_line">Songs you know and less familiar ones, picked on your phone</string>
 
     <!-- The top bar, the period switch and its line. -->
     <string name="insights_story_play_yours">Play your story</string>
@@ -292,6 +292,10 @@
     <string name="insights_from_suggestions">Suggestions</string>
     <string name="insights_from_friends">Friends</string>
     <string name="insights_from_own">On your own</string>
+    <!-- From your plays: a song or two with the lists' words for them (suggest_fact_times, suggest_fact_after). -->
+    <string name="insights_from_plays">From your plays</string>
+    <string name="insights_from_plays_end">Don\'t show again</string>
+    <string name="insights_from_plays_ended">From your plays won\'t show again</string>
     <string name="insights_back_again">Back again</string>
     <plurals name="insights_quiet_days">
         <item quantity="one">after %1$s quiet day</item>

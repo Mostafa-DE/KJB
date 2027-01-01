@@ -97,6 +97,18 @@ class HealthTest {
     }
 
     @Test
+    fun `a short song heard through is no skip but a step, and picked by hand a discovery kept`() {
+        val chime = song("Music/Artist 1/Chime.mp3", title = "Chime", artist = "Artist 1", durationMs = 35_000, id = 99)
+        val short = Library.of(songs + chime, Settings())
+        for (coveredMs in listOf(null, 29_000L)) {
+            fun through(at: Long, by: StartedBy, shuffled: Boolean = false) = play(22, at, by, PlayEnd.NEXT, 29_000, shuffled).copy(song = chime.ref, coveredMs = coveredMs)
+            val plays = listOf(through(now - 5 * day, StartedBy.SUGGESTED), play(5, now - 4 * day), through(now - 3 * day, StartedBy.AUTO, shuffled = true), play(6, now - 2 * day), through(now - day, StartedBy.PICKED))
+            val health = health(plays, Taste.of(plays, short, emptyMap(), now, amman), short)
+            assertEquals("covered $coveredMs: steps, suggested skips, shuffle skips, kept", listOf(4, 0, 0, 1), listOf(health.steps, health.suggestedSkips, health.shuffleSkips, health.kept))
+        }
+    }
+
+    @Test
     fun `a discovery is kept when it becomes a favourite or is played again by hand`() {
         val plays = listOf(
             // Song 14, loved a year ago: a rediscovery.
@@ -106,11 +118,32 @@ class HealthTest {
             play(13, now - 10 * day, by = StartedBy.SUGGESTED),
             play(13, now - 5 * day, by = StartedBy.PICKED),
             play(14, now - 9 * day, by = StartedBy.SUGGESTED),
+            // Song 16, a favourite since longer than its date is known: familiar, though never played.
             play(16, now - 8 * day, by = StartedBy.SUGGESTED, how = PlayEnd.NEXT, leftAtMs = 3_000),
+            play(17, now - 8 * day + 3_600_000, by = StartedBy.SUGGESTED, how = PlayEnd.NEXT, leftAtMs = 3_000),
             play(15, now - 7 * day, by = StartedBy.SUGGESTED),
         )
         val health = healthOf(plays, favourites = mapOf(songs[14].path to now - 2 * day, songs[16].path to 0L))
         assertEquals(3, health.discoveries)
         assertEquals(2, health.kept)
+    }
+
+    @Test
+    fun `a song begun before is no discovery when it is suggested, one never begun is`() {
+        // Most of it each time: played, and no sign of liking it.
+        fun most(n: Int, at: Long) = play(n, at, how = PlayEnd.NEXT, leftAtMs = songs[n].durationMs * 6 / 10)
+        val before = listOf(most(1, now - 90 * day), most(2, now - 91 * day), most(2, now - 90 * day + 300_000), play(3, now - 90 * day, how = PlayEnd.NEXT, leftAtMs = 3_000))
+        val suggested = (0..3).map { play(it, now - 9 * day + it * 300_000, by = StartedBy.SUGGESTED) }
+        val again = (0..3).map { play(it, now - 5 * day + it * 300_000) }
+        val health = healthOf(before + suggested + again)
+        assertEquals(1 to 1, health.discoveries to health.kept)
+    }
+
+    @Test
+    fun `a discovery a Camp put on again is not kept for that`() {
+        val found = List(2) { play(it, now - 10 * day + it, by = StartedBy.SUGGESTED) }
+        val again = List(2) { n -> play(n, now - 5 * day + n * 300_000).let { it.copy(start = it.start!!.copy(source = if (n == 0) SourceKind.CAMP else SourceKind.HUDDLE)) } }
+        val health = healthOf(found + again)
+        assertEquals(2 to 1, health.discoveries to health.kept)
     }
 }

@@ -15,6 +15,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.logFailures
 import app.lyrify.player.PlayerGraph
 import app.lyrify.settings.Settings
+import app.lyrify.suggestions.SuggestionsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import java.io.File
 
 /** The play counter's objects, built by hand, one of each per process. */
 object StatsGraph {
@@ -46,11 +48,14 @@ object StatsGraph {
     @Synchronized
     fun db(context: Context): PlaysDb = db ?: PlaysDb(context.applicationContext, log = { Log.w(LOG_TAG, it) }).also { db = it }
 
-    /** The play log in [db]; what is written tells Insights. */
+    /** The play log in [db]; what is written tells Insights and suggestions. */
     @Synchronized
     private fun store(context: Context): PlayLogStore = store ?: run {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
-        WatchedPlayLog(SqlPlayLog(OpenHelperSql(db(context)), log = log)) { startedAt -> stats?.changed(startedAt) }
+        WatchedPlayLog(SqlPlayLog(OpenHelperSql(db(context)), log = log)) { startedAt ->
+            stats?.changed(startedAt)
+            SuggestionsGraph.changed(startedAt)
+        }
     }.also { store = it }
 
     /** "Count a play after", from the moment the settings are read and as they change; null until then. */
@@ -115,6 +120,7 @@ object StatsGraph {
                 )
             },
             leftOut = { settings.settings.first().library.leftOutOfInsights },
+            fromPlays = FromPlaysLooks(File(app.filesDir, "from-plays.json"), never = { settings.settings.first().suggestions.never.map { it.song } }) { Log.w(LOG_TAG, it) },
         )
     }.also { stats = it }
 

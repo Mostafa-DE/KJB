@@ -101,6 +101,7 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
@@ -824,7 +825,7 @@ class ReorderHandleTest {
                         }
 
                         @Composable
-                        override fun rememberReason(song: Song, after: Song?): String? = produceState(REASON.takeUnless { late }) {
+                        override fun rememberReason(queue: Queue, item: QueueItem): String? = produceState(REASON.takeUnless { late }) {
                             delay(50)
                             value = REASON
                         }.value
@@ -1976,8 +1977,8 @@ class ReorderHandleTest {
         override suspend fun campSong(song: SongRef): CampSong = CampSong(CardSong(song.path.substringAfterLast('/').substringBeforeLast('.'), "Made-up Band", null, 600_000), "h-${song.path.hashCode()}")
         override fun control(action: CampAction, positionMs: Long?) = Unit
         override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
-        override fun endWith(songs: List<SongRef>) = Unit
-        override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+        override fun endWith(songs: List<SongRef>, theirs: Set<String>) = Unit
+        override fun keep(campId: String, hostName: String, songs: List<SongRef>, theirs: Set<String>) = Unit
         override fun waitingMove(): Pair<Long, Long?>? = null
         override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
         override fun pick(hash: String, nth: Int) = Unit

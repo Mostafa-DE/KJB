@@ -71,6 +71,7 @@ import app.lyrify.player.SleepTimer
 import app.lyrify.player.Speed
 import app.lyrify.player.Suggested
 import app.lyrify.player.bookmarkTicks
+import app.lyrify.player.onLiveCamp
 import app.lyrify.player.sleepLeftMs
 import app.lyrify.player.withEnd
 import app.lyrify.player.withStart
@@ -227,7 +228,8 @@ fun ExtrasChips(ui: PlayerUi, extras: PlayerExtras, camp: Boolean, onSpeed: () -
     val why = if (graph.features.suggestions) graph.rememberWhyThis(ui) else null
     val state = extras.state.collectAsStateWithLifecycle().value
     // Keep this mood (4.2): one chip, "Not feeling it?" after early skips in a row; its words open its drawer, its cross stops it.
-    val mood = why != null && ui.queue.mood != null
+    // Not on the live Camp's queue, where it rests.
+    val mood = why != null && ui.queue.mood != null && !onLiveCamp(ui.queue, graph.player.liveCamp.collectAsStateWithLifecycle().value)
     val lost = why?.lost == true
     // Never beside the mood's chip (the owner on 4.5).
     val pill = !camp && why != null && !mood && ui.song != null && ui.queue.suggests(ui.item)

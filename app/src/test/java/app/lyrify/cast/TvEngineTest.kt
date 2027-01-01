@@ -1326,6 +1326,26 @@ class TvEngineTest {
     }
 
     @Test
+    fun `a song the TV went on to and has paused by its first word is paused, never stuck`() = runTest {
+        val rig = Rig(this)
+        rig.play()
+        rig.told()
+        rig.tv.silent = true
+        rig.tv.remoteNext()
+        rig.tv.remote(TvDoing.PAUSED)
+        rig.tv.silent = false
+        rig.tv.say()
+        assertEquals(listOf("start 2"), rig.told())
+        assertEquals(false to Player.STATE_READY, rig.engine.playWhenReady to rig.engine.playbackState)
+        rig.run(90_000)
+        assertNull(rig.engine.stuck.value)
+        assertEquals(false to TvDoing.PAUSED, rig.engine.playWhenReady to rig.tv.doing)
+        rig.tv.remote(TvDoing.PLAYING)
+        assertTrue(rig.engine.isPlaying)
+        assertEquals(emptyList<String>(), rig.told())
+    }
+
+    @Test
     fun `a song to come that failed without a name leaves Next on the remote alone, the one playing is still said`() = runTest {
         /** Where a failure without a name leaves the TV: on [next], the song before having played on till then or not. */
         fun after(playedOn: Boolean, next: Long) = Rig(this).apply {

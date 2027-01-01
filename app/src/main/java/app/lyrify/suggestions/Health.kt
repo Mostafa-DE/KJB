@@ -8,8 +8,8 @@ import java.util.TreeSet
 
 /**
  * Suggestions health over the last [HEALTH_DAYS] days, worked out on the phone (plan Q2.5):
- * 1. the replay test: how often the user's next song was in the engine's top 10 ([hitRate]) over [steps] steps, beside
- *    three simple guesses: [random], [mostPlayed] and [mostRecent];
+ * 1. the replay test: how often the user's next song was in the top 10 of a simple guess from the plays ([hitRate]; no
+ *    judge of what suggestions pick) over [steps] steps, beside three simpler ones: [random], [mostPlayed] and [mostRecent];
  * 2. the share of suggested songs skipped early ([suggestedSkips] of [suggestedPlays]) beside plain Shuffle's
  *    ([shuffleSkips] of [shufflePlays]);
  * 3. discoveries kept: rediscoveries and new songs suggested ([discoveries]) the user then made a favourite or played
@@ -37,7 +37,7 @@ const val HEALTH_DAYS: Int = 30
 /** At most this many replay steps, the latest: enough to tell, quick on a phone. */
 private const val MAX_STEPS = 400
 
-/** The engine's guesses look at songs played within this long before each step (older ones barely weigh). */
+/** The simple guess looks at songs played within this long before each step (older ones barely weigh). */
 private const val LOOKBACK_MS: Long = 365 * 86_400_000L
 
 private const val TOP = 10
@@ -51,7 +51,7 @@ private const val FOLLOW_BONUS = 1.0
  *
  * The replay test walks the plays of the last [HEALTH_DAYS] days the user started (not a suggestion's, not an import,
  * not an early skip, not the same song again): at each, every guess ranks songs from what came before only, and scores
- * a hit when the song played is in its top 10. The engine ranks by each song's score then (its plays before, faded) and
+ * a hit when the song played is in its top 10. The simple guess ranks by each song's score then (its plays before, faded) and
  * the next-song table learned before the window; most played by plays that counted; most recent by the last songs
  * played; random's chance is 10 in the number of songs.
  */
@@ -62,8 +62,9 @@ fun health(plays: List<LoggedPlay>, taste: Taste, library: Library): Health {
     val music = library.songs.count { music(library, it) }
     val pathOf = HashMap<String, String?>()
     val songPath = { play: LoggedPlay -> pathOf.getOrPut(play.song.path) { library.resolver.find(play.song)?.takeIf { music(library, it) }?.path } }
+    val skipped = { play: LoggedPlay -> earlySkip(play, songPath(play)?.let(library::song)?.durationMs ?: 0, taste.weights) }
     val window = plays.filter { it.startedAt in from..now }
-    val follows = follows(plays.filter { it.startedAt < from }, { play -> songPath(play)?.let(library::song) }, taste.weights)
+    val follows = follows(plays.filter { it.startedAt < from }, { play -> songPath(play)?.let(library::song) }, from, taste.weights)
 
     // The replay. Per song as the plays go by: how many of its plays came so far (its place in [SongTaste.times]), its
     // good values summed and its last play, so a song's score has a cheap ceiling and only the few that may reach the
@@ -81,7 +82,7 @@ fun health(plays: List<LoggedPlay>, taste: Taste, library: Library): Health {
     var previous: String? = null
     val stepIndexes = plays.indices.filter { i ->
         val play = plays[i]
-        play.startedAt in from..now && play.start?.by != StartedBy.SUGGESTED && !play.imported && !earlySkip(play, taste.weights) &&
+        play.startedAt in from..now && play.start?.by != StartedBy.SUGGESTED && !play.imported && !skipped(play) &&
             songPath(play) != null && songPath(play) != plays.getOrNull(i - 1)?.let(songPath)
     }.takeLast(MAX_STEPS).toHashSet()
     for ((i, play) in plays.withIndex()) {
@@ -118,11 +119,20 @@ fun health(plays: List<LoggedPlay>, taste: Taste, library: Library): Health {
     // Discoveries: rediscoveries and new songs suggested in the window, kept when made a favourite or played by hand after.
     val bucketAt = taste.outcomes.filter { it.at in from..now }.associate { it.at to it.bucket }
     val discovered = HashMap<String, Long>()
-    suggested.forEach { play ->
-        if (bucketAt[play.startedAt]?.let { it != Bucket.FAMILIAR } == true) discovered.putIfAbsent(songPath(play)!!, play.startedAt)
+    val begun = HashSet<String>()
+    plays.forEach { play ->
+        val path = songPath(play) ?: return@forEach
+        val found = when (bucketAt[play.startedAt]) {
+            Bucket.REDISCOVER -> true
+            // The new ones' kind also holds songs played before and not loved.
+            Bucket.DISCOVER -> path !in begun
+            else -> false
+        }
+        if (found && play.start?.by == StartedBy.SUGGESTED) discovered.putIfAbsent(path, play.startedAt)
+        begun += path
     }
     val lastPicked = HashMap<String, Long>()
-    window.forEach { play -> if (play.start?.by == StartedBy.PICKED && !earlySkip(play, taste.weights)) songPath(play)?.let { lastPicked[it] = play.startedAt } }
+    window.forEach { play -> if (startedBy(play) == StartedBy.PICKED && !skipped(play)) songPath(play)?.let { lastPicked[it] = play.startedAt } }
     val kept = discovered.count { (path, at) ->
         val favouriteAt = taste.songs[path]?.favouriteAt
         (favouriteAt != null && favouriteAt > at) || (lastPicked[path] ?: Long.MIN_VALUE) > at
@@ -134,16 +144,16 @@ fun health(plays: List<LoggedPlay>, taste: Taste, library: Library): Health {
         mostPlayed = rate(playedHits),
         mostRecent = rate(recentHits),
         suggestedPlays = suggested.size,
-        suggestedSkips = suggested.count { earlySkip(it, taste.weights) },
+        suggestedSkips = suggested.count(skipped),
         shufflePlays = shuffled.size,
-        shuffleSkips = shuffled.count { earlySkip(it, taste.weights) },
+        shuffleSkips = shuffled.count(skipped),
         discoveries = discovered.size,
         kept = kept,
     )
 }
 
 /**
- * The engine's top 10 at [at] among the songs played before ([seen]: each one's plays so far): each one's score from
+ * The simple guess's top 10 at [at] among the songs played before ([seen]: each one's plays so far): each one's score from
  * those plays (its favourite boost once it was one) and the next-song table's weight after [previous]. A song's score is
  * at most its good values ([good]) faded from its last play ([last]); songs are tried by that ceiling, the highest
  * first, and the search stops once no ceiling left can reach the top 10.

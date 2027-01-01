@@ -1,5 +1,8 @@
 package app.lyrify.stats
 
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.audio.OutputKind
 import app.lyrify.huddle.CampRecap
@@ -20,9 +23,15 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDate
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -33,6 +42,7 @@ import org.robolectric.annotation.Config
  * [SqlPlayLog] and [SqlHuddleLog] on Android's SQLite, the rows it leaves (each value as SQLite quotes it, so its type
  * shows) and what each read gives back. The move keeps both as they are.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PlaysDbRowsTest {
@@ -51,7 +61,7 @@ class PlaysDbRowsTest {
         val start = PlayStart(StartedBy.PICKED, SourceKind.PLAYLIST, true, "paper lantern|kit calloway|harbour glass|101", OutputKind.BLUETOOTH, "pl-7", Suggested.MOOD)
         val full = LoggedPlay(
             song, T0, 190_000, counted = true, start = start, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, 201_000), clockMs = 195_000,
-            seeks = listOf(PlaySeek(30_000, 10_000, 31_000)), replay = true,
+            seeks = listOf(PlaySeek(30_000, 10_000, 31_000)), replay = true, coveredMs = 170_000,
         )
         // A saved queue's own key: kept as written, read as no playlist.
         val own = LoggedPlay(bellSong, T0 + HOUR, 5_000, counted = false, start = PlayStart(StartedBy.AUTO, SourceKind.PLAYLIST, false, null, playlistId = "pl-7#q3"), zoneOffsetMinutes = -300)
@@ -62,7 +72,7 @@ class PlaysDbRowsTest {
 
         plays.put(full)
         plays.put(own, OpenState(187_500, 5_000, listOf(HeardSpan(0, 5_000))))
-        plays.put(own.copy(heardMs = 6_000, clockMs = 6_100, zoneOffsetMinutes = 0), OpenState(187_500, 6_000, listOf(HeardSpan(0, 6_000))))
+        plays.put(own.copy(heardMs = 6_000, clockMs = 6_100, coveredMs = 6_000, zoneOffsetMinutes = 0), OpenState(187_500, 6_000, listOf(HeardSpan(0, 6_000))))
         plays.put(skip)
         plays.put(gone)
         plays.removeAll(listOf(gone))
@@ -156,6 +166,95 @@ class PlaysDbRowsTest {
         assertEquals("interactions:", rows("interactions"))
     }
 
+    /** The file [name] as 4.7.0's own helper opens it: version 14, a newer file left as it is. */
+    private fun <T> as470(name: String = "plays-470.db", work: (SQLiteDatabase) -> T): T = object : SQLiteOpenHelper(ApplicationProvider.getApplicationContext(), name, null, 14) {
+        override fun onCreate(db: SQLiteDatabase) = PlaysSchema.upgrade(0, 14).forEach(db::execSQL)
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("from $oldVersion")
+        override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }.apply { setWriteAheadLoggingEnabled(true) }.use { work(it.writableDatabase) }
+
+    /** The same file as this KJB opens it. */
+    private suspend fun <T> updated(name: String = "plays-470.db", work: suspend (SqlPlayLog) -> T): T =
+        PlaysDb(ApplicationProvider.getApplicationContext(), name).use { work(SqlPlayLog(OpenHelperSql(it), Dispatchers.Unconfined)) }
+
+    @Test
+    fun `a play 4_7_0 kept open goes on after the update with all it covered, before it too`() = runTest {
+        val song = SongRef("/music/Kit Calloway/Paper Lantern.mp3")
+        as470("plays-470-open.db") { db ->
+            db.execSQL("INSERT INTO plays (path, started_at, heard_ms, counted, started_by, clock_ms) VALUES ('${song.path}', $T0, 100000, 0, 'picked', 100000)")
+            // Its first minute, 40 seconds of that twice.
+            db.execSQL("INSERT INTO open_plays (path, started_at, duration_ms, position_ms, spans) VALUES ('${song.path}', $T0, 200000, 60000, '0-60000')")
+        }
+        updated("plays-470-open.db") { log ->
+            assertEquals(listOf(null), log.openPlays().map { it.play.coveredMs })
+            val counter = PlayCounter(log, MutableStateFlow(90), backgroundScope)
+            counter.onEvent(PlayEvent.Started(1, song, T0 + HOUR, 200_000, null))
+            for (ms in 0..50_000L step 5_000) counter.onEvent(PlayEvent.Position(1, song, T0 + HOUR + ms, 60_000 + ms, playing = true))
+            counter.onEvent(PlayEvent.Ended(1, song, T0 + HOUR + 50_000, 110_000, PlayEnd.NEXT))
+            runCurrent()
+            assertEquals(listOf(Triple(T0, 150_000L, 110_000L)), log.all()?.map { Triple(it.startedAt, it.heardMs, it.coveredMs) })
+        }
+    }
+
+    @Test
+    fun `a 4_7_0 file gains what each play covered, and keeps it through 4_7_0 put back over it and the next update`() = runBlocking {
+        fun SQLiteDatabase.play(path: String, at: Long) =
+            execSQL("INSERT INTO plays (path, started_at, heard_ms, counted, started_by, ended_how, ended_at_ms, clock_ms) VALUES ('$path', $at, 190000, 1, 'picked', 'finished', 201000, 195000)")
+        fun kept(path: String, at: Long) =
+            LoggedPlay(SongRef(path), at, 190_000, counted = true, start = PlayStart(StartedBy.PICKED, null, false, null), end = PlayEnded(PlayEnd.FINISHED, 201_000), clockMs = 195_000)
+        val old = kept("/music/Kit Calloway/Paper Lantern.mp3", T0)
+        val new = LoggedPlay(SongRef("/music/Kit Calloway/Brass Bell.mp3"), T0 + HOUR, 90_000, counted = true, clockMs = 90_000, coveredMs = 60_000)
+        val between = kept("/music/Kit Calloway/Tin Whistle.mp3", T0 + 2 * HOUR)
+
+        as470 { it.play(old.song.path, old.startedAt) }
+        updated { log ->
+            assertEquals(listOf(old), log.all())
+            log.put(new)
+            assertEquals(listOf(new), log.written(1, 0))
+        }
+        as470 { db ->
+            db.play(between.song.path, between.startedAt)
+            db.execSQL("UPDATE plays SET heard_ms = 95000 WHERE path = '${new.song.path}'")
+        }
+        updated { log ->
+            assertEquals(listOf(old, new.copy(heardMs = 95_000), between), log.all())
+            assertEquals("4.7.0's writes are numbered", 4L, log.writes())
+            log.put(between.copy(coveredMs = 70_000))
+            assertEquals(listOf(between.copy(coveredMs = 70_000)), log.written(4, 0))
+        }
+    }
+
+    @Test
+    fun `a file 4_7_0 opened in between keeps what was offered and looked at, and takes more`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "between.db"
+        val look = Look(LocalDate(2026, 12, 28), "for_you", setOf("/a"))
+        val song = { path: String, at: Long -> LoggedPlay(SongRef(path), at, 60_000, counted = true, start = PlayStart(StartedBy.SUGGESTED, SourceKind.PLAYLIST, false, null, queue = "q1")) }
+        PlaysDb(context, name).use { db ->
+            val log = SqlPlayLog(OpenHelperSql(db), Dispatchers.Unconfined)
+            assertTrue(log.offered("q1", listOf(OfferBatch(T0, Suggested.AUTOPLAY, "mix", listOf(Offer("/a", "familiar", true), Offer("/b", "discover", false)))), emptyList()))
+            assertTrue(log.looked(look))
+        }
+        // 4.7.0's own helper: version 14, a newer file kept as it is.
+        object : SQLiteOpenHelper(context, name, null, 14) {
+            override fun onCreate(db: SQLiteDatabase) = error("a new file")
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("an older file")
+            override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }.use { old ->
+            old.writableDatabase.execSQL(PlaysSchema.PUT, PlaysSchema.putArgs(song("/a", T0 + 5)))
+            assertEquals(14, old.readableDatabase.version)
+        }
+        PlaysDb(context, name).use { db ->
+            val log = SqlPlayLog(OpenHelperSql(db), Dispatchers.Unconfined)
+            assertEquals(listOf(look), log.looks(look.day))
+            assertEquals(PlaysSchema.VERSION, db.readableDatabase.version)
+            log.put(song("/b", T0 + 10))
+            assertEquals(listOf("/a", "/b"), log.all()!!.map { it.song.path })
+            val offers = db.readableDatabase.rawQuery("SELECT s.path || ' ' || coalesce(outcome, 'none') || ' ' || coalesce(played_at, 0) FROM offers AS o LEFT JOIN offer_songs AS s ON s.batch = o.batch AND s.n = o.n ORDER BY s.path", null)
+            assertEquals(listOf("/a none 0", "/b played ${T0 + 10}"), offers.use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } })
+        }
+    }
+
     /** Each read, named, with what it gave, one line each. */
     private fun reads(vararg reads: Pair<String, List<Any>?>): String = reads.joinToString("\n") { (what, read) -> "$what:" + read.orEmpty().joinToString("") { "\n  $it" } }
 
@@ -173,11 +272,11 @@ class PlaysDbRowsTest {
 
         val PLAYS: String = """
             |plays:
-            |  '/music/Kit Calloway/Brass Bell.mp3',1800003600000,NULL,6000,0,'auto','playlist',0,-300,NULL,NULL,NULL,0,6100,NULL,'pl-7#q3',NULL,0,NULL,3
-            |  '/music/Kit Calloway/Brass Bell.mp3',1800007200000,NULL,400,0,NULL,NULL,NULL,NULL,NULL,'next',400,0,NULL,NULL,NULL,NULL,0,NULL,4
-            |  '/music/Kit Calloway/Paper Lantern.mp3',1799913600000,42,60000,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL,NULL,0,NULL,7
-            |  '/music/Kit Calloway/Paper Lantern.mp3',1800000000000,42,190000,1,'picked','playlist',1,180,'paper lantern|kit calloway|harbour glass|101','finished',201000,0,195000,'bluetooth','pl-7','30000>10000@31000',1,'mood',1
-            |  '/music/Kit Calloway/Paper Lantern.mp3',1800010800000,43,120000,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,NULL,NULL,NULL,NULL,0,NULL,6
+            |  '/music/Kit Calloway/Brass Bell.mp3',1800003600000,NULL,6000,0,'auto','playlist',0,-300,NULL,NULL,NULL,0,6100,NULL,'pl-7#q3',NULL,0,NULL,3,6000
+            |  '/music/Kit Calloway/Brass Bell.mp3',1800007200000,NULL,400,0,NULL,NULL,NULL,NULL,NULL,'next',400,0,NULL,NULL,NULL,NULL,0,NULL,4,NULL
+            |  '/music/Kit Calloway/Paper Lantern.mp3',1799913600000,42,60000,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL,NULL,0,NULL,7,NULL
+            |  '/music/Kit Calloway/Paper Lantern.mp3',1800000000000,42,190000,1,'picked','playlist',1,180,'paper lantern|kit calloway|harbour glass|101','finished',201000,0,195000,'bluetooth','pl-7','30000>10000@31000',1,'mood',1,170000
+            |  '/music/Kit Calloway/Paper Lantern.mp3',1800010800000,43,120000,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,NULL,NULL,NULL,NULL,0,NULL,6,NULL
             |open_plays:
             |  '/music/Kit Calloway/Brass Bell.mp3',1800003600000,187500,6000,'0-6000'
             |interactions:
@@ -190,7 +289,7 @@ class PlaysDbRowsTest {
             |  1800000000000,1800000000010,'/music/Kit Calloway/Paper Lantern.mp3',1,0.25,1,'explore','finished',1800000000500,'sound'
             |  1800000000000,1800000000020,'/music/Kit Calloway/Brass Bell.mp3',2,0.5,0,'kept',NULL,NULL,NULL
             |openPlays:
-            |  StoredPlay(play=LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800003600000, heardMs=6000, counted=false, start=null, zoneOffsetMinutes=null, end=null, imported=false, clockMs=6100, seeks=[], replay=false), state=OpenState(durationMs=187500, positionMs=6000, spans=[HeardSpan(startMs=0, endMs=6000)]))
+            |  StoredPlay(play=LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800003600000, heardMs=6000, counted=false, start=null, zoneOffsetMinutes=null, end=null, imported=false, clockMs=6100, seeks=[], replay=false, coveredMs=6000), state=OpenState(durationMs=187500, positionMs=6000, spans=[HeardSpan(startMs=0, endMs=6000)]))
             |totals:
             |  SongPlays(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), count=0, lastPlayedAt=null, heardMs=6000)
             |  SongPlays(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=43), count=3, lastPlayedAt=1800010800000, heardMs=370000)
@@ -198,15 +297,15 @@ class PlaysDbRowsTest {
             |  SongPlays(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), count=0, lastPlayedAt=null, heardMs=6000)
             |  SongPlays(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=43), count=1, lastPlayedAt=1800000000000, heardMs=190000)
             |all:
-            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=42), startedAt=1799913600000, heardMs=60000, counted=true, start=null, zoneOffsetMinutes=null, end=null, imported=false, clockMs=null, seeks=[], replay=false)
-            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=42), startedAt=1800000000000, heardMs=190000, counted=true, start=PlayStart(by=PICKED, source=PLAYLIST, shuffled=true, songKey=paper lantern|kit calloway|harbour glass|101, output=BLUETOOTH, playlistId=pl-7, suggested=MOOD), zoneOffsetMinutes=180, end=PlayEnded(how=FINISHED, atMs=201000), imported=false, clockMs=195000, seeks=[PlaySeek(fromMs=30000, toMs=10000, afterMs=31000)], replay=true)
-            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800003600000, heardMs=6000, counted=false, start=PlayStart(by=AUTO, source=PLAYLIST, shuffled=false, songKey=null, output=null, playlistId=null, suggested=null), zoneOffsetMinutes=-300, end=null, imported=false, clockMs=6100, seeks=[], replay=false)
-            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800007200000, heardMs=400, counted=false, start=null, zoneOffsetMinutes=null, end=PlayEnded(how=NEXT, atMs=400), imported=false, clockMs=null, seeks=[], replay=false)
-            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=43), startedAt=1800010800000, heardMs=120000, counted=true, start=null, zoneOffsetMinutes=null, end=null, imported=true, clockMs=null, seeks=[], replay=false)
+            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=42), startedAt=1799913600000, heardMs=60000, counted=true, start=null, zoneOffsetMinutes=null, end=null, imported=false, clockMs=null, seeks=[], replay=false, coveredMs=null)
+            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=42), startedAt=1800000000000, heardMs=190000, counted=true, start=PlayStart(by=PICKED, source=PLAYLIST, shuffled=true, songKey=paper lantern|kit calloway|harbour glass|101, output=BLUETOOTH, playlistId=pl-7, suggested=MOOD, queue=null), zoneOffsetMinutes=180, end=PlayEnded(how=FINISHED, atMs=201000), imported=false, clockMs=195000, seeks=[PlaySeek(fromMs=30000, toMs=10000, afterMs=31000)], replay=true, coveredMs=170000)
+            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800003600000, heardMs=6000, counted=false, start=PlayStart(by=AUTO, source=PLAYLIST, shuffled=false, songKey=null, output=null, playlistId=null, suggested=null, queue=null), zoneOffsetMinutes=-300, end=null, imported=false, clockMs=6100, seeks=[], replay=false, coveredMs=6000)
+            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800007200000, heardMs=400, counted=false, start=null, zoneOffsetMinutes=null, end=PlayEnded(how=NEXT, atMs=400), imported=false, clockMs=null, seeks=[], replay=false, coveredMs=null)
+            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=43), startedAt=1800010800000, heardMs=120000, counted=true, start=null, zoneOffsetMinutes=null, end=null, imported=true, clockMs=null, seeks=[], replay=false, coveredMs=null)
             |since T0+1h:
-            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800003600000, heardMs=6000, counted=false, start=PlayStart(by=AUTO, source=PLAYLIST, shuffled=false, songKey=null, output=null, playlistId=null, suggested=null), zoneOffsetMinutes=-300, end=null, imported=false, clockMs=6100, seeks=[], replay=false)
-            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800007200000, heardMs=400, counted=false, start=null, zoneOffsetMinutes=null, end=PlayEnded(how=NEXT, atMs=400), imported=false, clockMs=null, seeks=[], replay=false)
-            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=43), startedAt=1800010800000, heardMs=120000, counted=true, start=null, zoneOffsetMinutes=null, end=null, imported=true, clockMs=null, seeks=[], replay=false)
+            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800003600000, heardMs=6000, counted=false, start=PlayStart(by=AUTO, source=PLAYLIST, shuffled=false, songKey=null, output=null, playlistId=null, suggested=null, queue=null), zoneOffsetMinutes=-300, end=null, imported=false, clockMs=6100, seeks=[], replay=false, coveredMs=6000)
+            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Brass Bell.mp3, mediaStoreId=null), startedAt=1800007200000, heardMs=400, counted=false, start=null, zoneOffsetMinutes=null, end=PlayEnded(how=NEXT, atMs=400), imported=false, clockMs=null, seeks=[], replay=false, coveredMs=null)
+            |  LoggedPlay(song=SongRef(path=/music/Kit Calloway/Paper Lantern.mp3, mediaStoreId=43), startedAt=1800010800000, heardMs=120000, counted=true, start=null, zoneOffsetMinutes=null, end=null, imported=true, clockMs=null, seeks=[], replay=false, coveredMs=null)
             |interactions:
             |  Interaction(at=1799913600000, kind=LYRICS, zoneOffsetMinutes=60, target=null, words=null)
             |  Interaction(at=1800000000000, kind=SEARCH, zoneOffsetMinutes=180, target=Target(kind=SONG, key=/music/Kit Calloway/Paper Lantern.mp3), words=lantern)

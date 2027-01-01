@@ -7,6 +7,7 @@ import app.lyrify.huddle.CampSeek
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campDip
 import app.lyrify.huddle.campRamp
+import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -118,6 +119,7 @@ class SlotFollow(
         moves.hold?.let(::hold)
         val step = moves.step
         val source = moves.source
+        val theirs = { song: SongRef -> !hosting || !camp.chose(song.path) }
         if (step != null && source != null) {
             // Before the queue's change: a song that cannot be read fails inside it, and is then the Camp's to go on from.
             if (moves.following) following(true)
@@ -130,7 +132,7 @@ class SlotFollow(
                     val adopts = hosting && !step.held && engine.isPlaying && core.book.value.current?.current?.let { it.song.path == song.path && it.uid == uid } == true
                     var adopted = false
                     // The Camp's next song in the same change, as a change of its own would take the place back.
-                    core.campWrite(Move.PICK) { book -> ((if (adopts) book.adopt(source, core.now())?.also { adopted = true } else null) ?: book.playAlong(song, seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
+                    core.campWrite(Move.PICK) { book -> ((if (adopts) book.adopt(source, core.now())?.also { adopted = true } else null) ?: book.playAlong(song, seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next, theirs) ?: it.book) } }
                     if (adopted) follower.adopted() else if (!step.held) sound(CampSeek.PUT_ON) { path == song.path }
                 }
                 seekTo != null && step.dip -> dip = scope.launch { dipSeek(seekTo) }
@@ -140,7 +142,7 @@ class SlotFollow(
         if (moves.rampUp) dip = scope.launch { campRamp({ engine.campGain = it }, up = true, CampFollower.DIP_IN_MS, engine.campGain) }
         if (step != null && source != null) {
             if (step.play == null) {
-                core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.campWrite { book -> Switched(book.campNext(ours.id, step.next) ?: book, toRecent = false) } }
+                core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next, theirs) != null } }?.let { ours -> core.campWrite { book -> Switched(book.campNext(ours.id, step.next, theirs) ?: book, toRecent = false) } }
             }
             engine.campWaits = false
             val onQueueSong = core.book.value.current?.current?.uid == uid

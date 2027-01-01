@@ -508,18 +508,20 @@ class PlaybackService : MediaLibraryService() {
             // Every song start, each lap of Repeat one too: the place names the song playing.
             savePlace()
             val song = find(item.song)
-            val (ended, by) = playTurn(natural, move, item.playNext, suggested = queue.suggests(item))
+            val stuck = casting?.leftStuck == true
+            val (ended, by) = playTurn(natural, move, item.playNext, suggested = queue.suggests(item), stuck = stuck)
             // A natural crossfade's song going out is left where its fade began (the engine says so only now). Where it is
             // heard and the playlist it comes from, for Insights: the kind of output only, and a playlist's id only; the
             // suggestion that put the song there, for Keep this mood's log.
             tracker.start(
                 item.song, song?.durationMs ?: C.TIME_UNSET, engine.positionMs, engine.isPlaying,
-                ended = ended, leftAtMs = phone.fadeFromMs,
+                ended = ended, leftAtMs = phone.fadeFromMs, stuck = stuck,
                 start = PlayStart(
-                    by, queue.source.kind, queue.shuffled, song?.let(::songKey),
+                    by, loggedKind(queue, item, by, CampPart.liveCamp.value), queue.shuffled, song?.let(::songKey),
                     output = if (casting?.state?.value?.onPhone == false) OutputKind.TV else if (browse.inCar) OutputKind.CAR else (readOutput(getSystemService(AudioManager::class.java), OutputCause.PLAYBACK, phone.isPlaying, following = true) ?: LiveEq.of(this@PlaybackService).output.value).kind,
                     playlistId = playlistIdOf(queue.source.kind, queue.source.key),
                     suggested = item.suggested,
+                    queue = queue.id,
                 ),
             )
         }

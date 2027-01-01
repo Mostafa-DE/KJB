@@ -407,7 +407,7 @@ class OkioSettingsFilesTest {
     }
 
     private companion object {
-        /** Every setting away from its default, as :app's SettingsStoreTest pins Android's text of it. */
+        /** Every setting away from its default, as :app's SettingsStoreTest pins Android's text of it. TEST CHANGED: with fromPlaysCard (4.7.2), as there. */
         val ANDROID_SETTINGS: String =
             """{"version":7,""" +
             """"playback":{"rememberPlace":"ALL_SONGS","headsetButtons":false,"skipShortClips":false,"countPlayAfterPercent":70,"skipBackSeconds":15,"skipForwardSeconds":5,"connectDevices":[{"id":4,"name":"Example Buds"},{"id":9,"name":"Car Kit Demo"}]},""" +
@@ -420,7 +420,7 @@ class OkioSettingsFilesTest {
             """"nav":{"favouritesTab":"ARTISTS","setupDone":false,"tourSeen":false,"whatsNewSeen":0,"notificationsDenied":false,"notificationDenials":0,"huddleNotificationsAsked":false,"settingsSections":{"LYRICS":true,"PLAYBACK":false},"recapSeen":"2026-10","recapRead":null,"recapDue":false},""" +
             """"display":{"theme":"DARK","pureBlack":true,"dock":[{"tab":"FAVOURITES","shown":true},{"tab":"LIBRARY","shown":true},{"tab":"QUEUES","shown":true},{"tab":"PLAYLISTS","shown":false},{"tab":"BOOKS","shown":true},{"tab":"DOWNLOADS","shown":false},{"tab":"TOOLS","shown":false},{"tab":"INSIGHTS","shown":true},{"tab":"HUDDLE","shown":false},{"tab":"SEARCH","shown":true}],"dockStyle":"SLIM","hideDockOnScroll":true},""" +
             """"widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]},""" +
-            """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
+            """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"fromPlaysCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
             """"camp":{"control":"EVERYONE","membersAdd":true,"autoSend":false,"membersKeep":false,"lateMs":{"bluetooth:Harbour Buds":180,"wired":20},"keep":false,"join":"INVITE","reactionsSent":{"${"\uD83C\uDFB8"}":4,"${"\u2764\uFE0F"}":2,"${"\uD83D\uDC9C"}":1},"cleanWords":true,"membersInvite":true},""" +
             """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":false,"received":"ASK_FIRST","openCamps":false}}"""
     }

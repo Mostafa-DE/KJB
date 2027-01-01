@@ -99,9 +99,13 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** How long iOS may take to export a song of these tests, or to begin with a longer one: a two second song is mostly encoded in under a second, but 19 s and nearly a minute were seen on a busy Mac. */
 private val ENCODED = 2.minutes
+
+/** How long iOS may take to pass on and to encode its first songs. On GitHub's Mac that took 1.3 to 79.7 s in 78 runs, over 30 s in 18 and over 60 s in 5; in the next one the first song alone ran out of [ENCODED]. */
+private val STARTED = 5.minutes
 
 /** Imports into a library folder of its own. On CI only, on the simulator, which has no Music library: its list is for a real iPhone (I6). */
 class MusicImportIosTest {
@@ -271,6 +275,25 @@ class MusicImportIosTest {
         } finally {
             NSFileCoordinator.removeFilePresenter(holding)
         }
+    }
+
+    /** The first exports of the class, by the app's own way: the wait for iOS to get ready is in here and not in the others' [ENCODED]. */
+    @Test
+    fun `iOS passes on and encodes a first song before the other exports are timed`() = runBlocking<Unit> {
+        val from = TimeSource.Monotonic.markNow()
+        val latest = MutableStateFlow<AVAssetExportSession?>(null)
+        // Not on the test's own thread, which a call into iOS that blocks would hold for good; nor is it cancelled, as that may block too.
+        val exports = CoroutineScope(Dispatchers.IO).async {
+            for (name in listOf("northbound-tide.m4a", "paper-comet-v23.mp3")) {
+                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null), temporary / "$name.m4a") { session ->
+                    latest.value = session
+                    println("first export: $name ${session.presetName} opened after ${from.elapsedNow()}")
+                    MusicImport.exported(session).also { println("first export: $name ${session.presetName} ended after ${from.elapsedNow()}, error ${it?.code}") }
+                }
+            }
+        }
+
+        assertNotNull(withTimeoutOrNull(STARTED) { exports.await() }, "iOS's first exports took over $STARTED: ${latest.value?.run { "$presetName, status $status, $progress done" } ?: "none opened"}")
     }
 
     /** The tags and length of what [MusicImport.export] makes of [name], and the file. */

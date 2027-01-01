@@ -37,7 +37,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -66,6 +65,7 @@ import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.fetchAndIncrement
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
 import kotlin.time.TimeSource
 
@@ -151,7 +151,7 @@ interface FilePhone {
     /** The playlists and Favourites; null while they cannot be read. */
     fun playlists(): Flow<PlaylistsState?>
 
-    /** [change] made in the playlists and Favourites; false when it was not stored. */
+    /** [change] made in the playlists and Favourites, with no other change of them meanwhile; false when it was not stored. */
     suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean
 
     /** The library told of the song saved at [path], as [save] tells it once its copy is there. */
@@ -349,8 +349,9 @@ private fun List<OwedAck>.takenBack(fileId: String, token: String?): List<OwedAc
 
 /**
  * What `huddle-files.json` holds: song files sent, song files received, friends' asks to send one again, and acks owed.
- * [leaving]: the names of the listen folder's files KJB is done with (kept, or their days over), written down with the change
- * that ended each; no other file of that folder is ever deleted, one no record names stays.
+ * [leaving]: the names of the listen folder's files that are to go (kept, or their days over), written down with the change
+ * that ended each, till they went or their song is here again; no other file of that folder is ever deleted, one no record
+ * names stays.
  */
 @Serializable
 private data class FileBook(
@@ -593,7 +594,8 @@ class SongFiles(
         val read = lock.withLock { loaded().also { unstarted = it == null } } ?: return
         // First of all, as each step below may wait for a song's save, or end the start: one put in a list is marked at once.
         scope.launch {
-            combine(phone.playlists().map { lists -> lists?.let(::listed).orEmpty().filterTo(HashSet()) { it.startsWith("$SCHEME://") } }.distinctUntilChanged(), incoming) { listed, rows ->
+            // At every change of the lists, not only of the cards in them: one moved and put in again before the next look seems never gone.
+            combine(phone.playlists().map { lists -> lists?.let(::listed).orEmpty().filterTo(HashSet()) { it.startsWith("$SCHEME://") } }, incoming) { listed, rows ->
                 rows.values.filter { it.stage == FileStage.SAVED && !it.temporary && "$SCHEME://${it.fileId}" in listed }
             }.collect(::keepListed)
         }
@@ -607,8 +609,9 @@ class SongFiles(
             book.copy(
                 sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it },
                 // A Camp's temporary copies are over with the run they came in (fx14, a crash too), and the friends' cards it held back.
-                // A Listen first copy here ends by its own days alone ([sweep]), a kept song's row below.
-                incoming = afterCamp(book.incoming, how).filter { now - it.at < KEEP_MS || it.stage == FileStage.SAVED }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now && it.fileId !in here) it.copy(stage = FileStage.EXPIRED) else it },
+                // A Listen first copy here ends by its own days alone ([sweep]), a kept song's row below; a row whose file is
+                // still to go stays till it went, as [clear] may give it back.
+                incoming = afterCamp(book.incoming, how).filter { now - it.at < KEEP_MS || it.stage == FileStage.SAVED || nameOf(it) in book.leaving }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now && it.fileId !in here) it.copy(stage = FileStage.EXPIRED) else it },
                 wants = book.wants.filter { now - it.at < KEEP_MS },
                 asks = book.asks.filter { now - it.at < KEEP_MS },
                 // The Camp's own token given back by [resume] below, never the one its card still needs (c5), as [ended] does.
@@ -691,34 +694,36 @@ class SongFiles(
     /**
      * Listen first copies not kept go [LISTEN_MS] after they landed, their rows saying so. By the server's clock alone
      * ([ServerTime]): till an answer says it none goes, and one not counted yet is from then on. None goes that is to be kept
-     * ([IncomingFile.yes]) or that the person still has somewhere ([held]).
+     * ([IncomingFile.yes]) or that the person still has somewhere ([held]); one put there meanwhile, [clear] gives back.
      */
     private suspend fun sweep() {
-        if (book()?.incoming.orEmpty().any { it.listen && it.stage == FileStage.SAVED }) {
-            val now = friends.time.now()
-            if (now != null) landing.withLock {
-                val due = book()?.incoming.orEmpty().filter { it.listen && it.stage == FileStage.SAVED && !it.yes && it.landed != 0L && now - it.landed >= LISTEN_MS }
-                val held = if (due.isEmpty()) null else held()
-                val ended = if (held == null) emptyList() else due.filter { "$SCHEME://${it.fileId}" !in held }
+        val now = if (book()?.incoming.orEmpty().any { it.listen && it.stage == FileStage.SAVED }) friends.time.now() else null
+        // One landing for both: another song's, or its Keep, may take long, and none comes between a row that says it went and its file.
+        landing.withLock {
+            val due = if (now == null) emptyList() else book()?.incoming.orEmpty().filter { it.listen && it.stage == FileStage.SAVED && !it.yes && it.landed != 0L && now - it.landed >= LISTEN_MS }
+            val held = if (due.isEmpty()) null else held()
+            val ended = if (held == null) emptyList() else due.filter { "$SCHEME://${it.fileId}" !in held }
+            // Nor does the end of who asked, KJB's screen closed. The queues and lists were read above then, so no first read is waited for.
+            withContext(if (ended.isEmpty()) EmptyCoroutineContext else NonCancellable) {
                 // The empty name a stopped Keep took goes first: after this no row names it.
                 ended.forEach { row -> row.keeping?.let { phone.letGo(it) } }
                 val over = ended.mapTo(HashSet()) { it.fileId }
-                change { book ->
+                if (now != null) change { book ->
                     book.copy(
                         incoming = book.incoming.map {
                             when {
                                 // Marked to be kept meanwhile: it stays, its file too ([clear]).
-                                it.fileId in over && !it.yes -> it.copy(stage = FileStage.EXPIRED, saved = null, lyrics = null, keeping = null)
+                                it.fileId in over && !it.yes -> it.copy(stage = FileStage.EXPIRED, saved = null, keeping = null)
                                 it.listen && it.stage == FileStage.SAVED && it.landed == 0L -> it.copy(landed = now)
                                 else -> it
                             }
                         },
                         leaving = (book.leaving + ended.map(::nameOf)).distinct(),
                     )
-                }?.let { if (over.isNotEmpty()) log("song files: ${over.size} not kept went after their days") }
+                }?.let { if (over.isNotEmpty()) log("song files: ${over.size} not kept are past their days") }
+                clear()
             }
         }
-        landing.withLock { clear() }
     }
 
     /** The paths of the songs in the queue playing, the queues kept, the playlists and Favourites; null while one of them cannot be read. */
@@ -744,19 +749,47 @@ class SongFiles(
     }
 
     /**
-     * The listen folder's files KJB is done with ([FileBook.leaving]) deleted, their lyrics too, then off the book: one KJB
-     * stopped before is at the next [resume]. One of a song [held] waits: the player may open it again. Holding [landing].
+     * The listen folder's files that are to go ([FileBook.leaving]) deleted, their lyrics too, then off the book: one KJB stopped
+     * before is at the next [resume]. One that a queue or a list has stays: a kept song's till none has it by its card, as the
+     * player may open it again; a copy put there as its days ran out is here again, one in a list to be kept. Holding [landing].
      */
     private suspend fun clear() {
         val book = book()?.takeIf { it.leaving.isNotEmpty() } ?: return
-        val held = held() ?: return
+        val queued = inQueues(phone.queues().first()) ?: return
+        // In a list now or as the files go: either counts as Keep.
+        val inLists = listed(phone.playlists().first() ?: return).toHashSet()
         // Come again since, or coming: that row's own.
         val here = book.incoming.flatMap { listOfNotNull(it, it.card) }.filter { it.listen && (it.stage == FileStage.SAVED || it.stage in UNDER_WAY) }.mapTo(HashSet(), ::nameOf)
-        val gone = book.leaving.filter { it !in here && "$SCHEME://${it.substringBefore('.')}" !in held }
-        if (gone.isEmpty()) return
-        withContext(Dispatchers.IO) { gone.forEach { name -> listOfNotNull((listenDir / name).toString(), LrcFormat.sidecarPath((listenDir / name).toString())).forEach { delete(it.toPath()) } } }
-        val left = gone.filterTo(HashSet()) { !phone.isFile((listenDir / it).toString()) }
-        change { it.copy(leaving = it.leaving - left) }
+        val done = book.leaving.filter { it !in here }
+        if (done.isEmpty()) return
+        fun free(name: String) = "$SCHEME://${name.substringBefore('.')}".let { it !in queued && it !in inLists }
+        val (gone, back) = withContext(Dispatchers.IO) {
+            var went = emptyList<String>()
+            // While the lists stand still: a song put in one till now is seen there, and none is put in one as its file goes.
+            if (done.any(::free)) phone.updatePlaylists { lists ->
+                inLists += listed(lists)
+                went = done.filter(::free)
+                went.forEach { name -> listOfNotNull((listenDir / name).toString(), LrcFormat.sidecarPath((listenDir / name).toString())).forEach { delete(it.toPath()) } }
+                lists
+            }
+            // Asked of the deleted ones alone: a look that fails takes no other off the book.
+            val gone = went.filterNotTo(HashSet()) { phone.isFile((listenDir / it).toString()) }
+            gone to book.incoming.filter { row -> row.listen && row.stage == FileStage.EXPIRED && nameOf(row) in done && !free(nameOf(row)) && phone.isFile((listenDir / nameOf(row)).toString()) }.mapTo(HashSet(), ::nameOf)
+        }
+        change { now ->
+            now.copy(
+                incoming = now.incoming.map {
+                    when {
+                        !it.listen || it.stage != FileStage.EXPIRED -> it
+                        nameOf(it) in back -> it.copy(stage = FileStage.SAVED, saved = (listenDir / nameOf(it)).toString(), yes = "$SCHEME://${it.fileId}" in inLists)
+                        nameOf(it) in gone -> it.copy(lyrics = null)
+                        else -> it
+                    }
+                },
+                leaving = now.leaving - gone - back,
+            )
+        }
+        if (back.isNotEmpty()) scope.launch { keepAsked() }
     }
 
     /** [entry]'s file by its own id, in each of the app's folders. */
@@ -2301,7 +2334,7 @@ class SongFiles(
     /**
      * The file of the song at [path], a `kjbfile://` one of [playable]'s, for a player that opens whole files alone: the Camp's
      * copy, else where Save put it since, as the book names it; null for one not all here, or gone. It may go at the Camp's end
-     * ([ended]): a player goes on with the file it has open.
+     * ([ended]): the phone's player goes on with the file it has open, a TV has it opened again for each part it asks for.
      */
     fun file(path: String): String? = _incoming.value[path.substringAfter("$SCHEME://", "")]?.takeIf { it.stage == FileStage.SAVED }?.let(::whole)?.takeIf(phone::isFile)
 

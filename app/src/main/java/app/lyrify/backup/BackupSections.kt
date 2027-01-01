@@ -159,6 +159,7 @@ internal object SectionJson {
             play.clockMs?.let { put(CLOCK_KEY, JsonPrimitive(it)) }
             seeksText(play.seeks)?.let { put(SEEKS_KEY, JsonPrimitive(it)) }
             if (play.replay) put(REPLAY_KEY, JsonPrimitive(true))
+            play.coveredMs?.let { put(COVERED_KEY, JsonPrimitive(it)) }
         },
     )
 
@@ -213,6 +214,7 @@ internal object SectionJson {
             clockMs = play.long(CLOCK_KEY)?.coerceAtLeast(0),
             seeks = seeksOf(play.text(SEEKS_KEY)),
             replay = play.flag(REPLAY_KEY) ?: false,
+            coveredMs = play.long(COVERED_KEY)?.coerceAtLeast(0),
         )
     }
 
@@ -447,6 +449,7 @@ internal object SectionJson {
     private const val SUGGESTED_KEY: String = "suggested"
     private const val SEEKS_KEY: String = "seeks"
     private const val REPLAY_KEY: String = "replay"
+    private const val COVERED_KEY: String = "coveredMs"
     private const val INTERACTIONS_KEY: String = "interactions"
 
     /** Room in a part for its keys and brackets around the lists: `{"plays":[],"skips":[],"interactions":[]}`. */

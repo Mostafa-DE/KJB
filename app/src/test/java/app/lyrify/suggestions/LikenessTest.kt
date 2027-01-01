@@ -6,6 +6,7 @@ import app.lyrify.library.song
 import app.lyrify.settings.Settings
 import app.lyrify.sound.SoundPoint
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -141,16 +142,15 @@ class LikenessTest {
     }
 
     @Test
-    fun `the personal rank finds the songs played around a song, nearer ones higher, and none for a song never played with others`() {
+    fun `songs played one after the other are linked, others on the graph are not, and none is known for a song never played with others`() {
         val follows = mapOf(
             drift.path to listOf(Follow(cedar.path, 4.0)),
             cedar.path to listOf(Follow(loose.path, 4.0)),
             siren.path to listOf(Follow(qamar.path, 1.0)),
         )
         val alike = likeness(follows = follows)
-        val near = alike.blocks(drift, cedar).getValue(Block.GRAPH)!!
-        val far = alike.blocks(drift, loose).getValue(Block.GRAPH)!!
-        assertTrue("near $near, far $far", near > far && far > 0.0)
+        assertEquals(0.8, alike.blocks(drift, cedar).getValue(Block.GRAPH)!!, 1e-9)
+        assertEquals("one song further", 0.0, alike.blocks(drift, loose).getValue(Block.GRAPH)!!, 1e-9)
         assertEquals(0.0, alike.blocks(drift, siren).getValue(Block.GRAPH)!!, 1e-9)
         assertNull(alike.blocks(drift, lantern).getValue(Block.GRAPH))
     }
@@ -159,6 +159,23 @@ class LikenessTest {
     fun `a playlist links its songs in the graph too`() {
         val alike = likeness(playlists = mapOf("p1" to listOf(drift.path, siren.path)))
         assertTrue(alike.blocks(drift, siren).getValue(Block.GRAPH)!! > 0.0)
+    }
+
+    @Test
+    fun `a playlist is worth less the more songs it has, and one of nearly everything next to nothing`() {
+        fun of(songs: Int) = likeness(playlists = mapOf("p1" to listOf(drift.path, siren.path) + (3..songs).map { "Music/List/$it.mp3" })).blocks(drift, siren)
+        assertEquals(listOf(1.0, 1.0, 0.5, 0.1), listOf(2, 20, 40, 200).map { of(it).getValue(Block.LISTS)!! })
+        // One link of worth w is w / (w + 1).
+        listOf(2 to 0.5, 20 to 0.5, 40 to 1.0 / 3, 200 to 1.0 / 11).forEach { (songs, link) -> assertEquals("$songs songs", link, of(songs).getValue(Block.GRAPH)!!, 1e-9) }
+    }
+
+    @Test
+    fun `all that links two songs adds up, both ways, whatever else either is linked to`() {
+        val follows = mapOf(drift.path to listOf(Follow(cedar.path, 2.0), Follow(siren.path, 40.0)), cedar.path to listOf(Follow(drift.path, 1.0)))
+        val alike = likeness(follows = follows, playlists = mapOf("p1" to listOf(drift.path, cedar.path), "p2" to listOf(drift.path, cedar.path) + (3..40).map { "Music/List/$it.mp3" }))
+        // 2 and 1 by the plays, 1 and a half by the lists.
+        assertEquals(4.5 / 5.5, alike.blocks(drift, cedar).getValue(Block.GRAPH)!!, 1e-9)
+        assertEquals(4.5 / 5.5, alike.blocks(cedar, drift).getValue(Block.GRAPH)!!, 1e-9)
     }
 
     // The whole
@@ -176,6 +193,70 @@ class LikenessTest {
     fun `what is unknown never looks like a perfect match`() {
         val alike = likeness()
         assertTrue(alike.sim(lantern, qamar) < 0.5)
+    }
+
+    @Test
+    fun `a song whose tags changed is told by the new ones, whichever of the two was asked first`() {
+        val before = plain("Two", genre = "Folk")
+        val edited = before.copy(title = "قمر", artist = "فرقة", genre = "Techno")
+        val alike = Likeness(Library.of(listOf(edited), Settings()), emptyMap(), emptyMap(), emptyMap())
+        assertEquals(listOf(setOf("folk"), setOf("techno"), setOf("folk")), listOf(before, edited, before).map(alike::genres))
+        val other = plain("One", genre = "Techno")
+        assertEquals(listOf(1.0, 0.0), listOf(before, edited).map { alike.blocks(it, other).getValue(Block.SCRIPT) })
+        val (old, new) = listOf(before, edited).map { alike.from(it)(other) }
+        assertEquals(listOf(alike.sim(before, other), alike.sim(edited, other)), listOf(old, new))
+        assertTrue("$old, $new", old != new)
+    }
+
+    // Close at all
+
+    /** Songs by artists of their own with nothing else known, but for what a test gives them. */
+    private fun plain(title: String, artist: String = "By $title", genre: String? = null, year: Int? = null) = song("Music/$title/$title.mp3", title = title, artist = artist, genre = genre, year = year)
+
+    private fun close(a: Song, b: Song, follows: Map<String, List<Follow>> = emptyMap(), playlists: Map<String, List<String>> = emptyMap()) =
+        Likeness(Library.of(listOf(a, b), Settings()), follows, playlists, emptyMap()).let { alike -> alike.close(a, b).also { assertEquals("both ways", it, alike.close(b, a)) } }
+
+    @Test
+    fun `songs of one genre in one script are close, of one family or in another script they are not`() {
+        val one = plain("One", genre = "Techno")
+        assertTrue(close(one, plain("Two", genre = "Techno")))
+        assertFalse(close(one, plain("Two", genre = "Trance")))
+        assertFalse(close(one, plain("Two")))
+        assertFalse(close(one, plain("قمر", artist = "فرقة", genre = "Techno")))
+    }
+
+    @Test
+    fun `a play or a year never takes a song farther than knowing neither`() {
+        val one = plain("One", genre = "Techno", year = 1990)
+        val other = plain("Two", genre = "Techno", year = 2020)
+        assertTrue("thirty years apart", close(one, other))
+        val apart = mapOf(one.path to listOf(Follow("Music/x.mp3", 3.0)), other.path to listOf(Follow("Music/y.mp3", 3.0)))
+        assertTrue("each played, never together", close(one, other, follows = apart))
+        // The order still tells them from songs of the same years.
+        val alike = Likeness(Library.of(listOf(one, other), Settings()), apart, emptyMap(), emptyMap())
+        assertTrue("${alike.sim(one, other)}", alike.sim(one, other) < 0.38)
+    }
+
+    @Test
+    fun `songs by one artist are close whatever else they are, but not by a name that names nobody`() {
+        fun pair(artist: String) = plain("One", artist, "Techno", 1980) to plain("قمر الليل", artist, "Folk", 2020)
+        assertTrue(pair("Kestrel").let { (a, b) -> close(a, b) })
+        listOf("Various Artists", "various", "VA", "V.A.", "Unknown artist", "<unknown>", "Unknown").forEach { name ->
+            assertFalse(name, pair(name).let { (a, b) -> close(a, b) })
+            // Nor does the name make up for nothing else being known.
+            assertFalse(name, close(plain("One", name), plain("Two", name)))
+        }
+        // One genre still does.
+        assertTrue(close(plain("One", "Various Artists", "Techno"), plain("Two", "Various Artists", "Techno")))
+    }
+
+    @Test
+    fun `a short playlist brings two songs close, one of nearly everything does not`() {
+        val one = plain("One", genre = "Techno")
+        val other = plain("Two", genre = "Folk")
+        fun list(songs: Int) = mapOf("p1" to listOf(one.path, other.path) + (3..songs).map { "Music/List/$it.mp3" })
+        assertTrue(close(one, other, playlists = list(12)))
+        assertFalse(close(one, other, playlists = list(200)))
     }
 
     // Version B (KJB 4.2 sa1): the sound analysis, with version A as a part

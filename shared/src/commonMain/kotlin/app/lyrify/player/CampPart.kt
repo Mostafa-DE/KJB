@@ -250,7 +250,8 @@ enum class PlayerState { IDLE, BUFFERING, READY, ENDED }
  * The Camp as CampPart's loop does what a turn asks of it ([CampHands], [CampCall]; [app.lyrify.huddle.Camp], a fake in
  * tests): the player's Play, the user's own Pause, a queue that ran out, a step out, other music filling in for the Camp's
  * song, the Camp's song files, a handed-over host's song as long as its player decoded it (cs2 item 1), and this phone's
- * time from a move to its sound (ss1), and from a seek in the song playing to it (sync441).
+ * time from a move to its sound (ss1), and from a seek in the song playing to it (sync441); and whether this phone, hosting,
+ * chose the song at a path itself.
  */
 interface CampSide {
     suspend fun played()
@@ -266,6 +267,8 @@ interface CampSide {
     suspend fun decoded(hash: String, durationMs: Long)
 
     fun prepares(ms: Long, seekMs: Long)
+
+    fun chose(path: String): Boolean
 }
 
 /**

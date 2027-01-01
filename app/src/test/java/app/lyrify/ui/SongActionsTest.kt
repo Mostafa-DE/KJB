@@ -124,7 +124,7 @@ class SongActionsTest {
     private val before = listOf(
         Triple(SheetPlace.List, false, listRows),
         Triple(SheetPlace.Playlist("p1", 0), false, listRows + SheetRow.REMOVE_FROM_PLAYLIST),
-        Triple(SheetPlace.Suggestion, true, listRows + listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY)),
+        Triple(SheetPlace.Suggestion(), true, listRows + listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY)),
         Triple(SheetPlace.Queue("q1", 7), false, listOf(SheetRow.REMOVE_FROM_QUEUE)),
         Triple(SheetPlace.Queue("q1", 7), true, listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.MORE_LIKE, SheetRow.WHY, SheetRow.REMOVE_FROM_QUEUE)),
     )
@@ -165,7 +165,7 @@ class SongActionsTest {
         // A suggestion's own choices across the sheet, before the heart, under the big buttons.
         assertEquals(
             listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.FAVOURITE),
-            sheetRows(SheetPlace.Suggestion, album = false, artist = false, coversTags = false).filter { it.part == SheetPart.WIDE },
+            sheetRows(SheetPlace.Suggestion(), album = false, artist = false, coversTags = false).filter { it.part == SheetPart.WIDE },
         )
     }
 
@@ -184,7 +184,7 @@ class SongActionsTest {
 
     @Test
     fun `Remove from playlist shows only in a playlist and Remove from queue only in a queue`() {
-        listOf(SheetPlace.List, SheetPlace.Suggestion, SheetPlace.Playlist("p1", 2), SheetPlace.Queue("q1", 7)).forEach { place ->
+        listOf(SheetPlace.List, SheetPlace.Suggestion(), SheetPlace.Playlist("p1", 2), SheetPlace.Queue("q1", 7)).forEach { place ->
             val rows = sheetRows(place, album = true, artist = true, coversTags = true, cut = true)
             assertEquals(place.toString(), place is SheetPlace.Playlist, SheetRow.REMOVE_FROM_PLAYLIST in rows)
             assertEquals(place.toString(), place is SheetPlace.Queue, SheetRow.REMOVE_FROM_QUEUE in rows)

@@ -309,15 +309,13 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
         if (bookStatus(book, state) !is BookStatus.NotStarted) {
             SheetAction(glyph(Glyph.REPLAY), stringResource(Res.string.book_start_over)) {
-                store.chose(book)
-                store.change { it.startOver(book) }
+                store.startOver(book)
                 onDismiss()
             }
         }
         if (state.entryOf(book)?.finished != true) {
             SheetAction(glyph(Glyph.CHECK), stringResource(Res.string.book_mark_finished)) {
-                store.chose(book)
-                store.change { it.markFinished(book) }
+                store.markFinished(book)
                 onDismiss()
             }
         }

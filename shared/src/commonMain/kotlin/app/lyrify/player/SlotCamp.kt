@@ -150,6 +150,8 @@ class SlotCamp(
         override suspend fun decoded(hash: String, durationMs: Long) = camp.decoded(hash, durationMs)
 
         override fun prepares(ms: Long, seekMs: Long) = camp.prepares(ms, seekMs)
+
+        override fun chose(path: String) = camp.chose(path)
     }
 
     /** Once the player is made. */
@@ -279,9 +281,10 @@ class SlotCamp(
             // A podcast or a book plays: the Camp starts from the music after it.
             val away = at != queue.index
             val loaded = engine.loaded.getOrNull(engine.index) == item.uid
-            val music = queue.items.mapNotNull { queued -> lib.song(queued.song.path)?.takeIf(::music)?.let { queued.uid to it } }
-            val mine = music.indexOfFirst { it.first == item.uid }
+            val music = queue.items.mapNotNull { queued -> lib.song(queued.song.path)?.takeIf(::music)?.let { queued to it } }
+            val mine = music.indexOfFirst { it.first.uid == item.uid }
             val from = (mine - Timeline.CAMP_BEFORE_MAX).coerceAtLeast(0)
+            val camps = music.drop(from).take(Timeline.CAMP_QUEUE_MAX)
             val now = CampNow(
                 song = campCard(song, if (loaded) engine.durationMs else 0),
                 hash = "",
@@ -296,9 +299,10 @@ class SlotCamp(
                 buffering = engine.sounds && !engine.isPlaying && !phone().suppressed,
                 favourite = song.path in loved,
                 held = phone().suppressed,
-                queue = music.drop(from).take(Timeline.CAMP_QUEUE_MAX).map { Messages.song(it.second) to it.second.ref },
+                queue = camps.map { Messages.song(it.second) to it.second.ref },
                 at = mine - from,
                 away = away,
+                theirs = camps.indices.filterTo(HashSet()) { queue.othersChose(camps[it].first) },
             )
             // Read last: the hashes take a while, and the place is of now.
             val hash = hashOf(song) ?: return@withContext null
@@ -323,12 +327,12 @@ class SlotCamp(
         if (action == CampAction.PLAY) scope.launch { phone().play(tapped = true) }
     }
 
-    override fun endWith(songs: List<SongRef>) {
-        scope.launch { core.edit { book -> book.playNext(campPlaysOn(songs, book.current?.current?.song?.path), pickedSource(""), core.now())?.let { it.book to Unit } } }
+    override fun endWith(songs: List<SongRef>, theirs: Set<String>) {
+        scope.launch { core.edit { book -> book.campEnd(songs, theirs, pickedSource(""), core.now()) to Unit } }
     }
 
-    override fun keep(campId: String, hostName: String, songs: List<SongRef>) {
-        scope.launch { core.campWrite { Switched(it.campLeft(songs, QueueSource(SourceKind.CAMP, campId, hostName), core.now()), toRecent = false) } }
+    override fun keep(campId: String, hostName: String, songs: List<SongRef>, theirs: Set<String>) {
+        scope.launch { core.campWrite { Switched(it.campLeft(songs, QueueSource(SourceKind.CAMP, campId, hostName), core.now(), theirs), toRecent = false) } }
     }
 
     /** Release 1 on the iPhone suggests nothing. */

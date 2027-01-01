@@ -151,6 +151,9 @@ internal class OkioQueueFiles(
     }
 }
 
+/** A song's start in [queue], as it was then, which stood at the song [from] till then (null: at this one); [picked] by the user or not. */
+class SongStart(val queue: Queue?, val from: String?, val picked: Boolean)
+
 /**
  * The queues of the whole app, one per process: the [book] (every queue, the one playing, Recent and Saved), [repeat],
  * and the operations the screens and the player's session ask for. Read from storage as the process starts ([ready]), or
@@ -376,7 +379,8 @@ class PlayerCore(
             jumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.jumps else after.jumps,
             leftJumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.leftJumps else after.leftJumps,
         ).withoutCopies(before)
-        if (!touches(before, kept)) put(kept)
+        // With nothing else in it the queues stay as they were, the next ids too, or those who follow them would hear of a change.
+        if (!touches(before, kept)) put(if (kept.copy(nextId = before.nextId, nextUid = before.nextUid) == before) before else kept)
         false
     }
 
@@ -413,10 +417,28 @@ class PlayerCore(
     /** The user moved the player to the song [uid] ([move]), till it starts: how the play before ended (stats/). */
     fun moved(uid: Long, move: Move) {
         this.move = uid to move
+        chosen = uid.takeIf { move == Move.PICK }
     }
 
-    /** At the song [uid]'s start: the user's move to it, if that was the last one noted; none after, whichever song started. */
-    fun takeMove(uid: Long): Move? = move?.takeIf { it.first == uid }?.second.also { move = null }
+    /** The song the user picked itself, by its uid, till another one plays. */
+    var chosen: Long? = null
+        private set
+
+    /** The last song start told ([takeMove]). */
+    var started: SongStart? = null
+        private set
+
+    /**
+     * At the song [uid]'s start, before the queue goes on to it ([QueueBook.at]): the user's move to it, if that was the last
+     * one noted; none after, whichever song started.
+     */
+    fun takeMove(uid: Long): Move? {
+        val taken = move?.takeIf { it.first == uid }?.second
+        move = null
+        if (uid != chosen) chosen = null
+        started = SongStart(_book.value.current, _book.value.current?.current?.takeIf { it.uid != uid }?.song?.path, picked = taken != null)
+        return taken
+    }
 
     /** [change] applied now, for a result the caller shows (an Undo); null and nothing changed before the queues are read. */
     fun <T> edit(change: (QueueBook) -> Pair<QueueBook, T>?): T? {

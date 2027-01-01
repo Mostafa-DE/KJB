@@ -105,7 +105,7 @@ class LyrifyApplication : Application(), Configuration.Provider {
         Lyrify.background.launch { TagsGraph.readCoverVersions(this@LyrifyApplication) }
         // Similar artists' background lookups follow their switch in Settings (on by default).
         SimilarWorker.follow(this, Lyrify.background)
-        // So does the sound analysis, Keep this mood's (KJB 4.2): its Pause switch in Settings > Suggestions (off by default).
+        // So does the sound analysis, for Keep this mood, Autoplay and Smart shuffle: its Pause switch in Settings > Suggestions (off by default).
         SoundAnalysis.follow(this, Lyrify.background)
         // "Your weekly mix is ready" follows its switch in Settings > Suggestions (off by default).
         WeeklyMixWorker.follow(this, Lyrify.background)

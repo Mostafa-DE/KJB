@@ -3,6 +3,7 @@ package app.lyrify.player
 import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.library.SongRef
 import app.lyrify.library.search.searchSource
+import app.lyrify.stats.StartedBy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -114,6 +115,20 @@ class QueuesTest {
     }
 
     @Test
+    fun `each song of a friend's has its place in their one queue, also one the user had added, and what the user adds has none`() {
+        val first = playing(2).playAlong(folder[0], 0, wrenSource, now = 2).book
+        val added = first.addTo(first.currentId!!, listOf(folder[1], folder[2]))!!.book
+        assertEquals(listOf(0, null, null), added.current!!.items.map { it.sourceIndex })
+        val along = added.playAlong(folder[3], 0, wrenSource, now = 3).book.playAlong(folder[1], 0, wrenSource, now = 4).book
+        assertEquals("each song's place", listOf("Rips 1" to 0, "Rips 2" to 2, "Rips 3" to null, "Rips 4" to 1), paths(along.current).zip(along.current!!.items.map { it.sourceIndex }))
+        // Played again it keeps its place.
+        assertEquals(along.current!!.items, along.playAlong(folder[3], 0, wrenSource, now = 5).book.current!!.items)
+        // A Camp's queue has none for a song that came later, as before.
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        assertEquals("a Camp's", listOf(0, null), playing(2).playAlong(folder[0], 0, camp, now = 2).book.playAlong(folder[1], 0, camp, now = 3).book.current!!.items.map { it.sourceIndex })
+    }
+
+    @Test
     fun `a Camp's start carries the song playing into the Camp's queue as the same item, and the queue left keeps its own copy in Recent`() {
         val book = playing(2)
         val old = book.currentId!!
@@ -159,6 +174,52 @@ class QueuesTest {
     }
 
     @Test
+    fun `a Camp's songs its host plays on with come where Play next puts them, wait as none, and say who chose them, in any queue and once stored`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val theirs = setOf(folder[1].path, folder[3].path)
+        fun kinds(queue: Queue?, by: StartedBy = StartedBy.AUTO) = queue!!.items.filter { it.song in folder }.map { loggedKind(queue, it, by, liveCamp = null) }
+        // In the Camp's queue, and in one of the host's own that still plays as it takes over and ends the Camp.
+        for ((own, live) in listOf(SourceKind.PICKED to playing(2).playAlong(folder[0], 0, camp, now = 2).book.campNext("q2", folder[1]) { false }!!, SourceKind.PLAYLIST to playing(2).play(listOf(folder[0], album[0]), 0, playlistSource, now = 2).book)) {
+            val ended = live.campEnd(folder, theirs, picked, now = 3)
+            assertEquals("$own", listOf("Rips 1", "Rips 2", "Rips 3", "Rips 4"), paths(ended.current).take(4))
+            assertTrue("$own, none waits", ended.current!!.items.none { it.playNext })
+            val stored = QueuesJson.decode(QueuesJson.encode(ended))!!
+            assertEquals("$own", listOf(own, SourceKind.CAMP, own, SourceKind.CAMP), kinds(stored.current))
+            assertEquals("$own, tapped", List(4) { own }, kinds(stored.current, by = StartedBy.PICKED))
+            // Play next goes before them, and one of them played next or added is the user's own.
+            val next = stored.playNext(listOf(album[4], folder[3]), picked, now = 4)!!.book
+            assertEquals("$own", listOf("Rips 1", "Harbour Glass 5", "Rips 4", "Rips 2", "Rips 3"), paths(next.current).take(5))
+            val added = next.addTo(next.currentId!!, listOf(folder[1]))!!.book
+            assertEquals("$own, added", next.current!!.items.map { it.uid }, added.current!!.items.map { it.uid })
+            assertEquals("$own, added", List(4) { own }, kinds(added.current))
+        }
+        // Kept in Recent for a host on its own music.
+        val left = playing(2).campLeft(folder, camp, now = 3, theirs).let { it.queue(it.recent.first()) }
+        assertEquals("left", listOf(SourceKind.PICKED, SourceKind.CAMP, SourceKind.PICKED, SourceKind.CAMP), kinds(left))
+    }
+
+    @Test
+    fun `a Camp's queue says of its song playing and its next one who chose them as they go in, and a Camp started from a queue knows which the user did not`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val along = playing(2).playAlong(folder[0], 0, camp, now = 2).book
+        val live = along.campNext(along.currentId!!, folder[1]) { it == folder[1] }!!
+        assertEquals(listOf(false, true), live.current!!.items.map { it.theirs })
+        assertNull("so already: nothing changes", live.campNext(along.currentId!!, folder[1]) { it == folder[1] })
+        assertEquals("played next by the user meanwhile", listOf(false, false), live.campNext(along.currentId!!, folder[1]) { false }!!.current!!.items.map { it.theirs })
+        fun others(book: QueueBook) = book.current!!.run { items.filter(::othersChose).map { it.song } }
+        assertEquals("a Camp that is over", listOf(folder[1]), others(live))
+        val last = playing(0).current!!.items.last()
+        val suggested = playing(0).let { it.suggest(it.currentId!!, listOf(last.uid to folder[1], last.uid to folder[2]), Suggested.AUTOPLAY) }
+        assertEquals("suggestions", listOf(folder[1], folder[2]), others(suggested))
+        val starts = suggested.jump(suggested.currentId!!, suggested.current!!.items.indexOfFirst { it.song == folder[1] }, now = 2).book
+        assertEquals("suggestions, one playing and one next", listOf(true, true), starts.campNext(starts.currentId!!, folder[2]) { true }?.current?.items?.takeLast(2)?.map { it.theirs })
+        assertEquals("one the user added", listOf(folder[2]), others(suggested.addTo(suggested.currentId!!, listOf(folder[1]))!!.book))
+        val sent = playing(0).play(folder.take(2), 0, QueueSource(SourceKind.HUDDLE, "card-1", "Kit"), now = 2).book
+        assertEquals("a friend's card", folder.take(2), others(sent.addTo(sent.currentId!!, listOf(folder[3]))!!.book))
+        assertEquals("a list KJB suggested", folder.take(2), others(playing(0).play(folder.take(2), 0, QueueSource(SourceKind.SUGGESTIONS, "weekly", ""), now = 2).book))
+    }
+
+    @Test
     fun `a Camp's songs go into its one queue, each once, and another Camp has its own`() {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val first = playing(2).playAlong(folder[0], 61_000, camp, now = 2).book
@@ -177,32 +238,33 @@ class QueuesTest {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val along = playing(2).playAlong(folder[0], 61_000, camp, now = 2).book
         val id = along.currentId!!
-        val book = along.campNext(id, folder[1])!!
+        val book = along.campNext(id, folder[1]) { false }!!
         assertEquals(listOf("Rips 1", "Rips 2"), paths(book.current))
         val playingUid = book.current!!.current!!.uid
         // An ADD makes the Camp's next songs Rips 3 then Rips 2: Rips 3 is next, and Rips 2 no longer is.
-        val added = book.campNext(id, folder[2])!!
+        val added = book.campNext(id, folder[2]) { false }!!
         assertEquals(listOf("Rips 1", "Rips 3"), paths(added.current))
         assertEquals(playingUid, added.current!!.current!!.uid)
         assertEquals(61_000L, added.current!!.positionMs)
         assertEquals("no move of the player", book.jumps, added.jumps)
-        assertNull("so already: nothing changes", added.campNext(id, folder[2]))
+        assertNull("so already: nothing changes", added.campNext(id, folder[2]) { false })
+        assertEquals("a mood kept there is off", added, added.moodOn().campNext(id, folder[2]) { false })
         // Rips 3 plays; Rips 1, played before, is next again: it moves there, the same song, never in twice.
         val later = added.playAlong(folder[2], 0, camp, now = 3).book
-        val back = later.campNext(id, folder[0])!!
+        val back = later.campNext(id, folder[0]) { false }!!
         assertEquals(listOf("Rips 3", "Rips 1"), paths(back.current))
         assertEquals("Rips 3", currentName(back))
         assertEquals(playingUid, back.current!!.items.last().uid)
         // No next song (the Camp's last, or one not on this phone yet): nothing after the song playing.
-        val none = back.campNext(id, null)!!
+        val none = back.campNext(id, null) { false }!!
         assertEquals(listOf("Rips 3"), paths(none.current))
-        assertNull("the song playing next again: the queue holds it once", none.campNext(id, folder[2]))
+        assertNull("the song playing next again: the queue holds it once", none.campNext(id, folder[2]) { false })
         // The Camp's next song queued while it arrived (kjbfile://), then saved: the saved copy takes its place, not a
         // second one after it (Claude R1a').
         val arriving = SongRef("kjbfile://" + "f".repeat(22))
-        val streamed = none.campNext(id, arriving)!!
+        val streamed = none.campNext(id, arriving) { false }!!
         assertEquals(listOf("Rips 3", "f".repeat(22)), paths(streamed.current))
-        assertEquals(listOf("Rips 3", "Rips 4"), paths(streamed.campNext(id, folder[3])!!.current))
+        assertEquals(listOf("Rips 3", "Rips 4"), paths(streamed.campNext(id, folder[3]) { false }!!.current))
     }
 
     @Test
@@ -1414,5 +1476,81 @@ class QueuesTest {
         val toggled = withSuggestions.toggleShuffle(Random(2))
         assertEquals(paths(playing(0).current), paths(toggled.current))
         assertEquals(ShuffleStep.OFF, toggled.current!!.shuffleStep)
+    }
+
+    // What the user placed
+
+    /** The album's last song playing, [folder]'s songs waiting after it as Autoplay's. */
+    private fun withAutoplay(): QueueBook = playing(5).let { book -> book.suggest(book.currentId!!, folder.map { book.current!!.items.last().uid to it }, Suggested.AUTOPLAY) }
+
+    private fun QueueBook.item(song: SongRef) = current!!.items.single { it.song == song }
+
+    private fun placed(book: QueueBook) = book.current!!.items.filter { it.placed }.map { it.song.path.substringAfterLast('/').removeSuffix(".mp3") }
+
+    @Test
+    fun `a suggestion the user moves, adds or puts back stays as the others leave to be picked again`() {
+        val book = withAutoplay()
+        val id = book.currentId!!
+        assertEquals(emptyList<String>(), placed(book))
+        val moved = book.move(id, 9, 6)
+        assertEquals(listOf("Rips 4"), placed(moved))
+        val added = moved.addTo(id, listOf(folder[0], album[0]))!!
+        assertEquals("nothing new", 0 to 2, added.added to added.already)
+        assertEquals(paths(moved.current), paths(added.book.current))
+        val removed = added.book.remove(id, book.item(folder[1]).uid)!!
+        val back = removed.book.putBack(id, removed.item, removed.at, removed.order)
+        assertEquals(listOf("Rips 4", "Rips 1", "Rips 2"), placed(back))
+        assertEquals(paths(playing(5).current) + listOf("Rips 4", "Rips 1", "Rips 2"), paths(back.unsuggest(id, Suggested.AUTOPLAY, evenPlaced = false).current))
+        // Autoplay turned off takes them all.
+        assertEquals(paths(playing(5).current), paths(back.unsuggest(id, Suggested.AUTOPLAY).current))
+        // Neither the user's own song nor a suggestion it passes is one they placed, and one added beside a new song is.
+        assertEquals(emptyList<String>(), placed(book.move(id, 0, 9)))
+        val both = book.addTo(id, listOf(folder[2], song("Glass Steps")))!!
+        assertEquals(1 to 1, both.added to both.already)
+        assertEquals(listOf("Rips 3"), placed(both.book))
+        assertEquals("Glass Steps", paths(both.book.current).last())
+    }
+
+    @Test
+    fun `Shuffle on and off, a move of several, a file found elsewhere and a Play next taken back keep what the user placed`() {
+        val book = withAutoplay().let { it.addTo(it.currentId!!, listOf(folder[1]))!!.book }
+        val on = book.toggleShuffle(Random(7))
+        assertEquals(listOf("Rips 2"), placed(on))
+        assertEquals(listOf("Rips 2"), placed(on.toggleShuffle(Random(7))))
+        val several = controllerMove(withAutoplay(), withAutoplay().current!!.items.map { it.uid }, fromIndex = 6, toIndex = 8, newIndex = 8)
+        assertEquals(listOf("Rips 3", "Rips 4", "Rips 1", "Rips 2"), suggestedPaths(several.current!!))
+        assertEquals(listOf("Rips 1", "Rips 2"), placed(several))
+        assertEquals(listOf("Rips 2 moved"), placed(book.refresh { ref -> if (ref == folder[1]) song("Rips 2 moved") else ref }))
+        val next = book.playNext(listOf(song("Glass Steps")), picked, now = 3)!!
+        assertEquals(listOf("Rips 2"), placed(next.book))
+        assertEquals(listOf("Rips 2"), placed(next.book.restore(next.queueId, next.before)))
+        // It plays, and is left again: still the user's.
+        val played = book.at(book.item(folder[1]).uid, now = 4).at(book.item(album[0]).uid, now = 5)
+        assertEquals(listOf("Rips 2"), placed(played))
+    }
+
+    /** Autoplay's songs still to come picked again, [songs] in their place, as the suggestions' own part does. */
+    private fun QueueBook.again(vararg songs: SongRef): QueueBook = unsuggest(currentId!!, Suggested.AUTOPLAY, evenPlaced = false)
+        .let { left -> left.suggest(currentId!!, songs.map { left.current!!.items.last().uid to it }, Suggested.AUTOPLAY) }
+
+    @Test
+    fun `Undo after the suggestions were picked again puts the song back before the new ones, at its place while shuffled, and never twice`() {
+        val book = withAutoplay()
+        val removed = book.remove(book.currentId!!, book.item(folder[1]).uid)!!
+        val back = removed.book.again(song("Glass Steps"), song("Tide Bell")).putBack(removed.queueId, removed.item, removed.at, removed.order)
+        assertEquals(paths(playing(5).current) + listOf("Rips 2", "Glass Steps", "Tide Bell"), paths(back.current))
+        assertEquals(listOf("Rips 2"), placed(back))
+        assertEquals("picked once more", paths(playing(5).current) + listOf("Rips 2", "Ember Road"), paths(back.again(song("Ember Road")).current))
+
+        val on = playing(5).toggleShuffle(Random(7)).let { it.suggest(it.currentId!!, folder.map { song -> it.current!!.items.last().uid to song }, Suggested.AUTOPLAY) }
+        val out = on.remove(on.currentId!!, on.item(folder[1]).uid)!!
+        val shuffled = out.book.again(song("Glass Steps"), song("Tide Bell")).putBack(out.queueId, out.item, out.at, out.order)
+        assertEquals(listOf("Glass Steps", "Rips 2", "Tide Bell"), suggestedPaths(shuffled.current!!))
+        assertEquals(listOf("Rips 2"), placed(shuffled))
+
+        // Picked again itself meanwhile: there once, and the user's now.
+        val once = removed.book.again(song("Glass Steps"), folder[1]).putBack(removed.queueId, removed.item, removed.at, removed.order)
+        assertEquals(listOf("Glass Steps", "Rips 2"), suggestedPaths(once.current!!))
+        assertEquals(listOf("Rips 2"), placed(once))
     }
 }

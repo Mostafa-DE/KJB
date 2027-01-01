@@ -2772,6 +2772,96 @@ class CampTest {
         host.camp.end()
         runCurrent()
         assertEquals(listOf(listOf(lanternCopy, tinMine, copperMine, bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
+        assertEquals(listOf(setOf(tinMine.path, copperMine.path)), host.player.theirs, "the ones Kit chose")
+    }
+
+    @Test
+    fun `a member's song its host plays next is the host's choice too and its other songs are not`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val host = net["wren"]
+        net["kit"].player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copperMoon.path to CampSong(bell, "h-copper"))
+        host.player.mine += mapOf("h-tin" to tinRoof, "h-copper" to copperMoon)
+        host.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        assertTrue(net["kit"].camp.add(listOf(tinRoof, copperMoon)))
+        wait(2_000)
+        assertFalse(host.camp.chose(tinRoof.path))
+        assertTrue(host.camp.add(listOf(tinRoof)))
+        runCurrent()
+        assertEquals(listOf(true, false), listOf(tinRoof, copperMoon).map { host.camp.chose(it.path) })
+        host.camp.end()
+        runCurrent()
+        assertEquals(listOf(setOf(copperMoon.path)), host.player.theirs)
+        assertEquals(listOf(true, false), listOf(tinRoof, copperMoon).map { host.camp.chose(it.path) }, "still known as its player lets go")
+    }
+
+    @Test
+    fun `a song twice in a Camp is its host's choice where they chose it and not where they did not`() = runTest {
+        for (theirs in listOf(1, 3)) {
+            val net = Net(this, listOf("wren", "kit"))
+            val host = net["wren"]
+            val ferryCopy = SongRef("/storage/emulated/0/Music/Night Ferry.mp3")
+            host.player.now = playing.copy(queue = listOf(lantern to lanternCopy, bell to bellCopy, ferry to ferryCopy, bell to bellCopy), theirs = setOf(theirs))
+            assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+            runCurrent()
+            assertEquals(theirs != 1, host.camp.chose(bellCopy.path), "to come")
+            host.camp.control(CampAction.NEXT)
+            wait(2_000)
+            assertEquals("h-bell", host.view.state?.hash)
+            assertEquals(theirs != 1, host.camp.chose(bellCopy.path), "playing")
+            host.camp.control(CampAction.NEXT)
+            wait(2_000)
+            assertEquals("h-ferry", host.view.state?.hash)
+            assertEquals(theirs != 3, host.camp.chose(bellCopy.path), "to come again")
+            host.camp.end()
+            runCurrent()
+            assertEquals(if (theirs == 3) setOf(bellCopy.path) else emptySet(), host.player.theirs.last(), "left at the end")
+        }
+    }
+
+    @Test
+    fun `a friend that takes a Camp over chose what they add and not what was there`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        val copperMoon = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-copper" to copperMoon)
+        kit.player.songs = mapOf(copperMoon.path to CampSong(bell, "h-copper"))
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertTrue(kit.camp.add(listOf(copperMoon)))
+        wait(2_000)
+        assertEquals(listOf(false, true), listOf(bellCopy, copperMoon).map { kit.camp.chose(it.path) })
+        kit.camp.end()
+        runCurrent()
+        assertEquals(setOf(lanternCopy.path, bellCopy.path), kit.player.theirs.last())
+    }
+
+    @Test
+    fun `a host that hands its Camp over and hosts it again still knows the songs it did not choose`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        val ferryCopy = SongRef("/storage/emulated/0/Music/Night Ferry.mp3")
+        host.player.now = playing.copy(theirs = setOf(1))
+        host.player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to ferryCopy, "h-tin" to tinRoof)
+        host.player.autoplays = listOf(CardSong("Tin Roof", "Rook Ellery", null, 199_000) to tinRoof)
+        host.player.songs = mapOf(tinRoof.path to CampSong(host.player.autoplays.single().first, "h-tin"))
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val id = camp(net)
+        assertTrue(net["kit"].camp.join(id))
+        wait(2_000)
+        assertTrue(host.camp.leave(handTo = "f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertTrue(host.camp.join(id))
+        wait(2_000)
+        assertTrue(net["kit"].camp.leave(handTo = "f-wren"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        host.camp.end()
+        runCurrent()
+        assertEquals(listOf(lanternCopy, bellCopy, ferryCopy, tinRoof), host.player.nexts.last())
+        assertEquals(setOf(bellCopy.path, tinRoof.path), host.player.theirs.last())
     }
 
     @Test

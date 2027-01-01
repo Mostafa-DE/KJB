@@ -214,7 +214,7 @@
     <string name="suggest_never_line">It still plays when you pick it yourself</string>
     <string name="suggest_more_like">More like this</string>
     <string name="suggest_why">Why this?</string>
-    <string name="suggest_why_line">The reasons, and your mix right now</string>
+    <string name="suggest_why_line">The reasons, and your mix</string>
     <!-- The player (PlayerScreen.kt). -->
     <string name="player_from">From %1$s</string>
     <string name="suggest_from_autoplay">Autoplay · after %1$s</string>

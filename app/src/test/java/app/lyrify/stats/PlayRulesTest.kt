@@ -1,5 +1,6 @@
 package app.lyrify.stats
 
+import app.lyrify.audio.OutputKind
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.SourceKind
@@ -73,7 +74,7 @@ class PlayRulesTest {
             position = toMs
         }
 
-        fun end(atMs: Long = position, how: PlayEnd = PlayEnd.UNKNOWN) = counter.onEvent(PlayEvent.Ended(id, song, clock.now, atMs, how))
+        fun end(atMs: Long = position, how: PlayEnd = PlayEnd.UNKNOWN, stuck: Boolean = false) = counter.onEvent(PlayEvent.Ended(id, song, clock.now, atMs, how, stuck = stuck))
     }
 
     // The rule
@@ -393,7 +394,7 @@ class PlayRulesTest {
         }
         runCurrent()
 
-        assertEquals(listOf(LoggedPlay(lantern, T0, 900, counted = false, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.NEXT, 900), clockMs = 900)), store.plays)
+        assertEquals(listOf(LoggedPlay(lantern, T0, 900, counted = false, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.NEXT, 900), clockMs = 900, coveredMs = 900)), store.plays)
         assertTrue(store.plays.single().isShort)
         assertEquals(1, counter.written.value)
         assertEquals(emptyList<StoredPlay>(), store.openPlays())
@@ -601,9 +602,9 @@ class PlayRulesTest {
 
         assertEquals(
             listOf(
-                LoggedPlay(lantern, T0, SONG_MS, counted = true, start = begun, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, SONG_MS), clockMs = SONG_MS),
+                LoggedPlay(lantern, T0, SONG_MS, counted = true, start = begun, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, SONG_MS), clockMs = SONG_MS, coveredMs = SONG_MS),
                 // January in New York; a play the player said nothing of how it began keeps none.
-                LoggedPlay(kettle, T0 + SONG_MS, 40_000, counted = false, zoneOffsetMinutes = -300, end = PlayEnded(PlayEnd.NEXT, 40_000), clockMs = 40_000),
+                LoggedPlay(kettle, T0 + SONG_MS, 40_000, counted = false, zoneOffsetMinutes = -300, end = PlayEnded(PlayEnd.NEXT, 40_000), clockMs = 40_000, coveredMs = 40_000),
             ),
             store.plays.sortedBy { it.startedAt },
         )
@@ -636,7 +637,102 @@ class PlayRulesTest {
 
         // Heard to its end, so it counts; its real minutes are the 190 s of clock time it played alone (its fade is the next
         // song's time).
-        assertEquals(listOf(LoggedPlay(lantern, T0, SONG_MS, counted = true, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, 190_000), clockMs = 190_000)), store.plays)
+        assertEquals(listOf(LoggedPlay(lantern, T0, SONG_MS, counted = true, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, 190_000), clockMs = 190_000, coveredMs = SONG_MS)), store.plays)
+    }
+
+    @Test
+    fun `a short song crossfaded out right after the player last told where it is counts as heard to its end too`() = runTest {
+        val counter = counter()
+        Lap(counter, id = 1, durationMs = 40_000).apply {
+            play(25_000)
+            clock.now += 3_000
+            counter.onEvent(PlayEvent.Ended(id, song, clock.now, 40_000, PlayEnd.FINISHED, leftAtMs = 28_000))
+        }
+        // Told as its fade begins: no time at all since.
+        Lap(counter, id = 2, song = kettle, durationMs = 40_000).apply {
+            play(28_000)
+            counter.onEvent(PlayEvent.Ended(id, song, clock.now, 40_000, PlayEnd.FINISHED, leftAtMs = 28_000))
+        }
+        // Told once more in its fade: that part counts once.
+        Lap(counter, id = 3, durationMs = 40_000).apply {
+            play(30_000)
+            counter.onEvent(PlayEvent.Ended(id, song, clock.now, 40_000, PlayEnd.FINISHED, leftAtMs = 28_000))
+        }
+        runCurrent()
+
+        assertEquals("heard, covered, by the clock", listOf(28_000L, 28_000L, 30_000L).map { Triple(40_000L, 40_000L, it) }, store.plays.map { Triple(it.heardMs, it.coveredMs, it.clockMs) })
+    }
+
+    @Test
+    fun `a jump near a song's end is not heard, and does not count the song, with a fade after it or without`() = runTest {
+        val counter = counter()
+        // A jump the player did not tell, a second before the fade.
+        Lap(counter, id = 1, durationMs = 40_000).apply {
+            play(10_000)
+            clock.now += 1_000
+            counter.onEvent(PlayEvent.Ended(id, song, clock.now, 40_000, PlayEnd.FINISHED, leftAtMs = 38_000))
+        }
+        // One it told.
+        Lap(counter, id = 2, song = kettle, durationMs = 40_000).apply {
+            play(10_000)
+            seek(38_000)
+            counter.onEvent(PlayEvent.Ended(id, song, clock.now, 40_000, PlayEnd.FINISHED, leftAtMs = 38_000))
+        }
+        // No fade.
+        Lap(counter, id = 3, durationMs = 40_000).apply {
+            play(10_000)
+            clock.now += 1_000
+            end(atMs = 40_000, how = PlayEnd.FINISHED)
+        }
+        runCurrent()
+
+        assertEquals("covered, counted", listOf(13_000L to false, 12_000L to false, 11_000L to false), store.plays.map { it.coveredMs to it.counted })
+    }
+
+    @Test
+    fun `a play heard under a second and left where a TV couldn't play it leaves nothing, left otherwise it is kept`() = runTest {
+        val counter = counter()
+        fun played(id: Long, ms: Long, stuck: Boolean) = Lap(counter, id, start = begun.copy(output = OutputKind.TV)).apply {
+            play(ms)
+            end(stuck = stuck)
+            clock.now += 1_000
+        }
+        played(1, 0, stuck = true)
+        played(2, 500, stuck = true)
+        played(3, 5_000, stuck = true)
+        played(4, 120_000, stuck = true)
+        played(5, 0, stuck = false)
+        runCurrent()
+
+        val plays = store.plays.sortedBy { it.startedAt }
+        assertEquals(listOf(5_000L to false, 120_000L to true, 0L to false), plays.map { it.heardMs to it.counted })
+        assertEquals("the share heard", plays.map { it.heardMs }, plays.map { it.coveredMs })
+        assertEquals(List(3) { PlayEnd.UNKNOWN }, plays.map { it.end?.how })
+    }
+
+    @Test
+    fun `a play kept as it paused is closed when a TV couldn't play it on, and a shorter one is never kept`() = runTest {
+        val counter = counter()
+        val long = Lap(counter, id = 1, start = begun).apply {
+            play(1_000)
+            pause()
+        }
+        runCurrent()
+        assertEquals("kept as it paused", listOf(1_000L), store.openPlays().map { it.play.heardMs })
+        long.end(stuck = true)
+        clock.now += 1_000
+        val short = Lap(counter, id = 2, start = begun).apply {
+            play(999)
+            pause()
+            play(20_000)
+        }
+        runCurrent()
+        assertEquals("kept before its end", emptyList<StoredPlay>(), store.openPlays())
+        short.end(stuck = true)
+        runCurrent()
+
+        assertEquals(emptyList<StoredPlay>(), store.openPlays())
+        assertEquals(listOf(1_000L to PlayEnd.UNKNOWN), store.plays.map { it.heardMs to it.end?.how })
     }
 
     @Test
@@ -647,7 +743,7 @@ class PlayRulesTest {
         }
         runCurrent()
 
-        assertEquals(listOf(LoggedPlay(lantern, T0, 20_000, counted = false, start = begun, zoneOffsetMinutes = 180, clockMs = 20_000)), store.plays)
+        assertEquals(listOf(LoggedPlay(lantern, T0, 20_000, counted = false, start = begun, zoneOffsetMinutes = 180, clockMs = 20_000, coveredMs = 20_000)), store.plays)
     }
 
     @Test
@@ -659,7 +755,7 @@ class PlayRulesTest {
         Lap(counter, id = 3, song = kettle)
         runCurrent()
 
-        assertEquals(LoggedPlay(lantern, T0, 500, counted = false, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.UNKNOWN, 500), clockMs = 500), store.plays.firstOrNull { it.song == lantern })
+        assertEquals(LoggedPlay(lantern, T0, 500, counted = false, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.UNKNOWN, 500), clockMs = 500, coveredMs = 500), store.plays.firstOrNull { it.song == lantern })
     }
 
     @Test
@@ -693,7 +789,7 @@ class PlayRulesTest {
         }
         runCurrent()
 
-        assertEquals(listOf(LoggedPlay(lantern, T0, SONG_MS, counted = true, start = begun, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, SONG_MS), clockMs = SONG_MS)), store.plays)
+        assertEquals(listOf(LoggedPlay(lantern, T0, SONG_MS, counted = true, start = begun, zoneOffsetMinutes = 180, end = PlayEnded(PlayEnd.FINISHED, SONG_MS), clockMs = SONG_MS, coveredMs = SONG_MS)), store.plays)
     }
 
     // Seeks and replays (Keep this mood's signals, KJB 4.2)
@@ -712,6 +808,47 @@ class PlayRulesTest {
 
         assertEquals(listOf(PlaySeek(30_000, 10_000, 30_000), PlaySeek(30_000, 150_000, 50_000)), store.plays.single().seeks)
         assertFalse(store.plays.single().replay)
+    }
+
+    @Test
+    fun `a play keeps how much of its song was covered, a part heard again counted once, a part skipped over not at all`() = runTest {
+        val counter = counter()
+        Lap(counter, id = 1).apply {
+            play(100_000)
+            seek(0)
+            play(100_000)
+            seek(195_000)
+            play(5_000)
+            end(how = PlayEnd.FINISHED)
+        }
+        // A stream that never said how long it is: how much of it was covered is not known.
+        Lap(counter, id = 2, song = kettle, durationMs = 0).apply {
+            play(40_000)
+            end(how = PlayEnd.NEXT)
+        }
+        runCurrent()
+
+        assertEquals(listOf(205_000L to 105_000L, 40_000L to null), store.plays.sortedBy { it.startedAt }.map { it.heardMs to it.coveredMs })
+    }
+
+    @Test
+    fun `a play that goes on after a restart goes on from what it had covered`() = runTest {
+        Lap(counter(), id = 1).apply {
+            play(60_000)
+            seek(20_000)
+            play(40_000)
+            pause()
+        }
+        runCurrent()
+        assertEquals(60_000L, store.openPlays().single().play.coveredMs)
+
+        Lap(counter(), id = 1, from = 60_000).apply {
+            play(30_000)
+            end(how = PlayEnd.NEXT)
+        }
+        runCurrent()
+
+        assertEquals(listOf(130_000L to 90_000L), store.plays.map { it.heardMs to it.coveredMs })
     }
 
     @Test

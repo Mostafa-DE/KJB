@@ -20,6 +20,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.minus
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileSystem
 import okio.IOException
@@ -101,6 +104,19 @@ interface PlayLogStore {
 
     /** The offers made from [from] (inclusive) until [until] (exclusive), either end open, the oldest first; null when the log cannot be read. */
     suspend fun offers(from: Long? = null, until: Long? = null): List<MoodOffer>?
+
+    /**
+     * Notes [batches], the songs Autoplay and Smart shuffle put into queue [queue], which took the place of the ones at
+     * [replaced] still waiting there. An offered song's play in that queue ([put], [PlayStart.queue]) marks its latest offer
+     * played, once. What is older than [OFFERS_KEPT_MS] goes, its songs' paths after [SONGS_KEPT_DAYS].
+     */
+    suspend fun offered(queue: String, batches: List<OfferBatch>, replaced: List<String>): Boolean
+
+    /** Notes [look], its songs with those of the day's looks at the list before. Those older than [SONGS_KEPT_DAYS] go. */
+    suspend fun looked(look: Look): Boolean
+
+    /** The looks from the day [from] on; null when the log cannot be read. */
+    suspend fun looks(from: LocalDate): List<Look>?
 }
 
 /**
@@ -123,6 +139,21 @@ data class MoodOffer(
     val outcomeAt: Long? = null,
     val sim: String? = null,
 )
+
+/** What Autoplay or Smart shuffle ([surface]) put into a queue at [at], under [setting] (Familiar, Mix or Discover, by its code). */
+data class OfferBatch(val at: Long, val surface: Suggested, val setting: String, val offers: List<Offer>)
+
+/** A song of an [OfferBatch], by its path: its [kind] (familiar, rediscover or discover), and whether it was drawn as one [close] to the songs that led. */
+data class Offer(val song: String, val kind: String, val close: Boolean)
+
+/** How long offers are kept: a year. */
+const val OFFERS_KEPT_MS: Long = 365 * 86_400_000L
+
+/** How many days an offer keeps its song's path, and a look is kept: a first guess. */
+const val SONGS_KEPT_DAYS: Int = 90
+
+/** The [songs], by their paths, that somebody was shown on [day] in [list] ("for_you", "weekly_mix"). */
+data class Look(val day: LocalDate, val list: String, val songs: Set<String>)
 
 /** Where a play still going stands: the song's length, its position, and the parts of it heard. */
 data class OpenState(val durationMs: Long, val positionMs: Long, val spans: List<HeardSpan>)
@@ -154,14 +185,14 @@ fun spansOf(text: String?): List<HeardSpan> = text.orEmpty().split(',').mapNotNu
 
 /**
  * A kept play as a row of [PlaysSchema.OPEN_PLAYS] has it, read as leniently as [songPlaysOf]: a value missing or below
- * 0 is 0, a damaged part heard is dropped, real minutes missing none (a play from before they were kept). A row without
- * a song or a start is dropped.
+ * 0 is 0, a damaged part heard is dropped, real minutes and the time covered missing none (a play from before they were
+ * kept). A row without a song or a start is dropped.
  */
 @Suppress("LongParameterList")
-fun storedPlayOf(path: String?, startedAt: Long?, mediaId: Long?, heardMs: Long?, counted: Long?, durationMs: Long?, positionMs: Long?, spans: String?, clockMs: Long? = null): StoredPlay? {
+fun storedPlayOf(path: String?, startedAt: Long?, mediaId: Long?, heardMs: Long?, counted: Long?, durationMs: Long?, positionMs: Long?, spans: String?, clockMs: Long? = null, coveredMs: Long? = null): StoredPlay? {
     if (path.isNullOrBlank() || startedAt == null || startedAt <= 0) return null
     return StoredPlay(
-        LoggedPlay(SongRef(path, mediaId?.takeIf { it > 0 }), startedAt, (heardMs ?: 0).coerceAtLeast(0), (counted ?: 0) != 0L, clockMs = clockMs?.coerceAtLeast(0)),
+        LoggedPlay(SongRef(path, mediaId?.takeIf { it > 0 }), startedAt, (heardMs ?: 0).coerceAtLeast(0), (counted ?: 0) != 0L, clockMs = clockMs?.coerceAtLeast(0), coveredMs = coveredMs?.coerceAtLeast(0)),
         OpenState((durationMs ?: 0).coerceAtLeast(0), (positionMs ?: 0).coerceAtLeast(0), spansOf(spans)),
     )
 }
@@ -450,8 +481,10 @@ private fun unreadable(e: Exception): Boolean = SQLITE_CODE.find(e.message.orEmp
  * [LoggedPlay.start], one without how or where it ended no [LoggedPlay.end]. A row without a song or a start is dropped.
  */
 fun loggedPlayOf(row: PlayRow): LoggedPlay? {
-    val play = storedPlayOf(row.text("path"), row.number("started_at"), row.number("media_id"), row.number("heard_ms"), row.number("counted"), null, null, null, row.number("clock_ms"))?.play
-        ?: return null
+    val play = storedPlayOf(
+        row.text("path"), row.number("started_at"), row.number("media_id"), row.number("heard_ms"), row.number("counted"), null, null, null, row.number("clock_ms"),
+        row.number("covered_ms"),
+    )?.play ?: return null
     return play.copy(
         start = playStartOf(
             row.text("started_by"), row.text("source"), row.number("shuffled")?.let { it != 0L }, row.text("song_key"), row.text("output"), row.text("playlist_id"),
@@ -569,6 +602,14 @@ object PlaysSchema {
      * left files at version 11 without it. The Camps from before keep NULL there.
      * Version 13: whether a card a friend sent was played ([app.lyrify.huddle.Received.played]): the cards from before read
      * played, so only those that come from now on say "Not played yet".
+     * Version 15: how much of its song each play covered ([LoggedPlay.coveredMs]); the plays from before keep NULL there.
+     * Version 16: what Autoplay and Smart shuffle offered, a row per batch and one per song ([OfferBatch]): `outcome` is
+     * 'played' (`played_at` is its play's start), 'replaced', or none while it was never reached; its song is a row of
+     * its own, which goes sooner, as the songs that led the batch do, the strongest first (offer_leaders). `close` is what
+     * the picker drew it as: 1 from the songs close to those that led, for the setting's share of them or where no other
+     * song was left, or one that often follows in the place of one; 0 from the others. `led` (the number of the leader an
+     * offer is close to), offer_leaders and `floor` are not written yet. And the lists looked at ([Look]), a row per song.
+     * On the phone only: never in a backup.
      * Tables and columns only: no row is rewritten here.
      */
     val STEPS: List<List<String>> = listOf(
@@ -649,10 +690,29 @@ object PlaysSchema {
             "CREATE INDEX IF NOT EXISTS plays_by_write ON plays (written)",
             "CREATE TRIGGER IF NOT EXISTS plays_written_new AFTER INSERT ON plays BEGIN " +
                 "UPDATE play_writes SET n = n + 1; UPDATE plays SET written = (SELECT n FROM play_writes) WHERE path = NEW.path AND started_at = NEW.started_at; END",
-            // Every play column but written: a column added to plays later goes in this list too.
+            // Every play column but written: a column added to plays later goes in this list too, in a step that makes it again (step 15).
             "CREATE TRIGGER IF NOT EXISTS plays_written_changed AFTER UPDATE OF path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, " +
                 "song_key, ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested ON plays BEGIN " +
                 "UPDATE play_writes SET n = n + 1; UPDATE plays SET written = (SELECT n FROM play_writes) WHERE path = NEW.path AND started_at = NEW.started_at; END",
+        ),
+        listOf(
+            "ALTER TABLE plays ADD COLUMN covered_ms INTEGER",
+            // Made again with the new column: a file that has the trigger would keep the shorter list.
+            "DROP TRIGGER IF EXISTS plays_written_changed",
+            "CREATE TRIGGER IF NOT EXISTS plays_written_changed AFTER UPDATE OF path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, " +
+                "song_key, ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested, covered_ms ON plays BEGIN " +
+                "UPDATE play_writes SET n = n + 1; UPDATE plays SET written = (SELECT n FROM play_writes) WHERE path = NEW.path AND started_at = NEW.started_at; END",
+        ),
+        listOf(
+            "CREATE TABLE IF NOT EXISTS offer_batches (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, surface TEXT NOT NULL, queue TEXT NOT NULL, " +
+                "setting TEXT NOT NULL, floor REAL)",
+            "CREATE INDEX IF NOT EXISTS offer_batches_by_queue ON offer_batches (queue)",
+            "CREATE INDEX IF NOT EXISTS offer_batches_by_time ON offer_batches (at)",
+            "CREATE TABLE IF NOT EXISTS offers (batch INTEGER NOT NULL, n INTEGER NOT NULL, kind TEXT NOT NULL, close INTEGER NOT NULL DEFAULT 0, " +
+                "outcome TEXT, played_at INTEGER, PRIMARY KEY (batch, n)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS offer_songs (batch INTEGER NOT NULL, n INTEGER NOT NULL, path TEXT NOT NULL, led INTEGER, PRIMARY KEY (batch, n)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS offer_leaders (batch INTEGER NOT NULL, n INTEGER NOT NULL, path TEXT NOT NULL, PRIMARY KEY (batch, n)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS looks (day TEXT NOT NULL, list TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (day, list, path)) WITHOUT ROWID",
         ),
     )
 
@@ -702,6 +762,7 @@ object PlaysSchema {
         seeksText(play.seeks),
         flag(play.replay),
         play.start?.suggested?.let(::codeOf),
+        play.coveredMs,
     )
 
     private fun flag(on: Boolean): Long = if (on) 1L else 0L
@@ -711,12 +772,12 @@ object PlaysSchema {
      * began and its time zone as first written (a play that goes on after a restart began as it began; a part the first
      * write lacked, such as the song's key before the library was read, filled in by a later one; where it was heard and
      * its playlist too), how it ended as last
-     * written, its import mark once marked, and the most real minutes written (none until a write has them: NULL is no
-     * value to SQLite's max()); its seeks as last written with any (a restore that kept none takes none away), a replay
+     * written, its import mark once marked, and the most real minutes and the most of the song covered written (none until
+     * a write has them: NULL is no value to SQLite's max()); its seeks as last written with any (a restore that kept none takes none away), a replay
      * once marked, and the suggestion behind it as first written. Its values: [putArgs].
      */
     const val PUT: String = "INSERT INTO plays (path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
-        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested, covered_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (path, started_at) DO UPDATE SET media_id = coalesce(excluded.media_id, media_id), " +
         "heard_ms = max(heard_ms, excluded.heard_ms), counted = max(counted, excluded.counted), " +
         "started_by = coalesce(started_by, excluded.started_by), source = coalesce(source, excluded.source), " +
@@ -725,23 +786,24 @@ object PlaysSchema {
         "ended_at_ms = coalesce(excluded.ended_at_ms, ended_at_ms), imported = max(imported, excluded.imported), " +
         "clock_ms = coalesce(max(clock_ms, excluded.clock_ms), clock_ms, excluded.clock_ms), " +
         "output = coalesce(output, excluded.output), playlist_id = coalesce(playlist_id, excluded.playlist_id), " +
-        "seeks = coalesce(excluded.seeks, seeks), replay = max(coalesce(replay, 0), coalesce(excluded.replay, 0)), suggested = coalesce(suggested, excluded.suggested)"
+        "seeks = coalesce(excluded.seeks, seeks), replay = max(coalesce(replay, 0), coalesce(excluded.replay, 0)), suggested = coalesce(suggested, excluded.suggested), " +
+        "covered_ms = coalesce(max(covered_ms, excluded.covered_ms), covered_ms, excluded.covered_ms)"
 
     /** The log's last write (step 14's triggers number each play written or changed), 0 before any: it never goes down, a play taken out or not. */
     const val WRITES: String = "SELECT coalesce(max(n), 0) FROM play_writes"
 
     /** [SINCE]'s plays written after a write ([WRITES]), new or changed in place. */
     const val WRITTEN: String = "SELECT path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
-        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested FROM plays " +
+        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested, covered_ms FROM plays " +
         "WHERE written > CAST(? AS INTEGER) AND started_at >= CAST(? AS INTEGER) ORDER BY started_at, path"
 
     /** Every play, the short ones too, the oldest first, with all it keeps (a backup; [loggedPlayOf] reads them). */
     const val ALL: String = "SELECT path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
-        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested FROM plays ORDER BY started_at, path"
+        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested, covered_ms FROM plays ORDER BY started_at, path"
 
     /** [ALL] from a start on (inclusive), by plays_by_start: suggestions read only the plays since they last read. */
     const val SINCE: String = "SELECT path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
-        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested FROM plays WHERE started_at >= CAST(? AS INTEGER) ORDER BY started_at, path"
+        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested, covered_ms FROM plays WHERE started_at >= CAST(? AS INTEGER) ORDER BY started_at, path"
 
     const val KEEP_OPEN: String = "INSERT OR REPLACE INTO open_plays (path, started_at, duration_ms, position_ms, spans) VALUES (?, ?, ?, ?, ?)"
 
@@ -781,6 +843,38 @@ object PlaysSchema {
     /** The offers between two bounds, the oldest first ([moodOfferOf] reads them). */
     const val OFFERS: String = "SELECT session, at, path, slot, chance, explore, reason, outcome, outcome_at, sim FROM mood_offers " +
         "WHERE at >= CAST(? AS INTEGER) AND at < CAST(? AS INTEGER) ORDER BY at, path"
+
+    /** Values: when, the surface's code, the queue's id, the setting's code. */
+    const val BATCH: String = "INSERT INTO offer_batches (at, surface, queue, setting) VALUES (?, ?, ?, ?)"
+
+    /** A song of the batch just written, in one transaction with it, then its path ([OFFER_SONG]). Values: its number from 0, its kind, close or not. */
+    const val BATCH_OFFER: String = "INSERT INTO offers (batch, n, kind, close) SELECT max(id), ?, ?, ? FROM offer_batches"
+
+    /** Values: the song's number in the batch just written, its path. */
+    const val OFFER_SONG: String = "INSERT INTO offer_songs (batch, n, path) SELECT max(id), ?, ? FROM offer_batches"
+
+    /** A song still waiting that made way for others. Values: its path, the queue's id. */
+    const val OFFER_REPLACED: String = "UPDATE offers SET outcome = 'replaced' WHERE outcome IS NULL AND (batch, n) IN " +
+        "(SELECT s.batch, s.n FROM offer_batches AS b JOIN offer_songs AS s ON s.batch = b.id WHERE s.path = ? AND b.queue = ?)"
+
+    /** The latest offer of a play's song in its queue, unless it has an outcome. Values: the play's start, its path, the queue's id. */
+    const val OFFER_PLAYED: String = "UPDATE offers SET outcome = 'played', played_at = ? WHERE outcome IS NULL AND (batch, n) = " +
+        "(SELECT s.batch, s.n FROM offer_batches AS b JOIN offer_songs AS s ON s.batch = b.id WHERE s.path = ? AND b.queue = ? ORDER BY s.batch DESC LIMIT 1)"
+
+    /** The offers' songs from before a time let go; and later the offers, then their batches ([BATCHES_BEFORE]). */
+    const val OFFER_SONGS_BEFORE: String = "DELETE FROM offer_songs WHERE batch IN (SELECT id FROM offer_batches WHERE at < ?)"
+
+    const val OFFER_LEADERS_BEFORE: String = "DELETE FROM offer_leaders WHERE batch IN (SELECT id FROM offer_batches WHERE at < ?)"
+
+    const val OFFERS_BEFORE: String = "DELETE FROM offers WHERE batch IN (SELECT id FROM offer_batches WHERE at < ?)"
+
+    const val BATCHES_BEFORE: String = "DELETE FROM offer_batches WHERE at < ?"
+
+    const val LOOK: String = "INSERT OR IGNORE INTO looks (day, list, path) VALUES (?, ?, ?)"
+
+    const val LOOKS_BEFORE: String = "DELETE FROM looks WHERE day < ?"
+
+    const val LOOKS: String = "SELECT day, list, path FROM looks WHERE day >= ? ORDER BY day, list"
 
     /** A search's words forgotten (Recent searches' "×"), the search kept. */
     const val FORGET: String = "UPDATE interactions SET words = NULL WHERE at = ? AND kind = 'search'"
@@ -940,8 +1034,8 @@ object PlaysSchema {
     /** A dedication to a friend forgotten, with its note; values: the dedication's kind, the friend's id. */
     const val FORGET_FRIEND_DEDICATED: String = "UPDATE camp_moments SET code = NULL, note = NULL WHERE kind = ? AND code = ?"
 
-    /** Per play still going: path, start, id hint, time heard, counted, length, position, parts heard, real minutes ([storedPlayOf]). */
-    const val OPEN_PLAYS: String = "SELECT o.path, o.started_at, p.media_id, p.heard_ms, p.counted, o.duration_ms, o.position_ms, o.spans, p.clock_ms AS clock_ms " +
+    /** Per play still going: path, start, id hint, time heard, counted, length, position, parts heard, real minutes, time covered ([storedPlayOf]). */
+    const val OPEN_PLAYS: String = "SELECT o.path, o.started_at, p.media_id, p.heard_ms, p.counted, o.duration_ms, o.position_ms, o.spans, p.clock_ms AS clock_ms, p.covered_ms AS covered_ms " +
         "FROM open_plays AS o JOIN plays AS p ON p.path = o.path AND p.started_at = o.started_at"
 
     /**
@@ -969,6 +1063,14 @@ class SqlPlayLog(private val db: Sql, private val io: CoroutineDispatcher = Disp
                     db.execute(PlaysSchema.KEEP_OPEN, arrayOf<Any?>(path, play.startedAt, open.durationMs, open.positionMs, spansText(open.spans)))
                 }
             }
+            play.start?.queue?.let { queue ->
+                // On its own: an offer not marked never costs the play.
+                try {
+                    db.execute(PlaysSchema.OFFER_PLAYED, arrayOf<Any?>(play.startedAt, path, queue))
+                } catch (e: Exception) {
+                    log("offers: a play not marked (${e::class.simpleName})")
+                }
+            }
             true
         } catch (e: Exception) {
             log("plays: not written (${e::class.simpleName})")
@@ -980,7 +1082,8 @@ class SqlPlayLog(private val db: Sql, private val io: CoroutineDispatcher = Disp
         try {
             buildList {
                 db.query(PlaysSchema.OPEN_PLAYS, emptyArray()) { row ->
-                    storedPlayOf(row.text(0), row.number(1), row.number(2), row.number(3), row.number(4), row.number(5), row.number(6), row.text(7), row.number("clock_ms"))?.let(::add)
+                    storedPlayOf(row.text(0), row.number(1), row.number(2), row.number(3), row.number(4), row.number(5), row.number(6), row.text(7), row.number("clock_ms"), row.number("covered_ms"))
+                        ?.let(::add)
                 }
             }
         } catch (e: Exception) {
@@ -1106,6 +1209,50 @@ class SqlPlayLog(private val db: Sql, private val io: CoroutineDispatcher = Disp
             buildList { db.query(PlaysSchema.OFFERS, bounds) { row -> moodOfferOf(row)?.let(::add) } }
         } catch (e: Exception) {
             log("mood offers: not read (${e::class.simpleName})")
+            null
+        }
+    }
+
+    override suspend fun offered(queue: String, batches: List<OfferBatch>, replaced: List<String>): Boolean = withContext(io) {
+        try {
+            db.transaction {
+                replaced.forEach { path -> db.execute(PlaysSchema.OFFER_REPLACED, arrayOf<Any?>(path, queue)) }
+                batches.forEach { batch ->
+                    listOf(PlaysSchema.OFFER_SONGS_BEFORE, PlaysSchema.OFFER_LEADERS_BEFORE).forEach { db.execute(it, arrayOf<Any?>(batch.at - SONGS_KEPT_DAYS * 86_400_000L)) }
+                    listOf(PlaysSchema.OFFERS_BEFORE, PlaysSchema.BATCHES_BEFORE).forEach { db.execute(it, arrayOf<Any?>(batch.at - OFFERS_KEPT_MS)) }
+                    db.execute(PlaysSchema.BATCH, arrayOf<Any?>(batch.at, codeOf(batch.surface), queue, batch.setting))
+                    batch.offers.forEachIndexed { n, offer ->
+                        db.execute(PlaysSchema.BATCH_OFFER, arrayOf<Any?>(n.toLong(), offer.kind, if (offer.close) 1L else 0L))
+                        db.execute(PlaysSchema.OFFER_SONG, arrayOf<Any?>(n.toLong(), offer.song))
+                    }
+                }
+            }
+            true
+        } catch (e: Exception) {
+            log("offers: ${batches.size} batches not written (${e::class.simpleName})")
+            false
+        }
+    }
+
+    override suspend fun looked(look: Look): Boolean = withContext(io) {
+        try {
+            db.transaction {
+                db.execute(PlaysSchema.LOOKS_BEFORE, arrayOf<Any?>(look.day.minus(SONGS_KEPT_DAYS, DateTimeUnit.DAY).toString()))
+                look.songs.forEach { db.execute(PlaysSchema.LOOK, arrayOf<Any?>(look.day.toString(), look.list, it)) }
+            }
+            true
+        } catch (e: Exception) {
+            log("looks: not written (${e::class.simpleName})")
+            false
+        }
+    }
+
+    override suspend fun looks(from: LocalDate): List<Look>? = withContext(io) {
+        try {
+            buildList { db.query(PlaysSchema.LOOKS, arrayOf(from.toString())) { row -> add(Triple(row.text(0)!!, row.text(1)!!, row.text(2)!!)) } }
+                .groupBy({ it.first to it.second }, { it.third }).map { (at, songs) -> Look(LocalDate.parse(at.first), at.second, songs.toSet()) }
+        } catch (e: Exception) {
+            log("looks: not read (${e::class.simpleName})")
             null
         }
     }

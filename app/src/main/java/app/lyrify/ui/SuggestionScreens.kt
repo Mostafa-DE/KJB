@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.os.Build
 import android.text.format.DateUtils
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
@@ -38,15 +39,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,15 +73,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.player.OWN_QUEUE_KEY
+import app.lyrify.player.Queue
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.SuggestionSettings
@@ -87,14 +96,17 @@ import app.lyrify.stats.ON_REPEAT_FROM
 import app.lyrify.stats.OnRepeat
 import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.Basis
+import app.lyrify.suggestions.ForYou
 import app.lyrify.suggestions.HealthNow
 import app.lyrify.suggestions.MoreLike
 import app.lyrify.suggestions.Pick
+import app.lyrify.suggestions.Reason
 import app.lyrify.suggestions.Seed
 import app.lyrify.suggestions.Suggestions
 import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.suggestions.WEEKLY_FIRST_PLAYS
 import app.lyrify.suggestions.WeeklyMix
+import app.lyrify.suggestions.kept
 import java.text.NumberFormat
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -102,6 +114,9 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toJavaDayOfWeek
@@ -122,19 +137,102 @@ internal fun rememberSuggestions(): Suggestions {
 
 // For you
 
-/** For you plays as one list, "From For you". */
+/** For you plays as one list, "From For you"; its key says which list it was, by when it was made ([ForYou.at]). */
 @Composable
-private fun forYouSource(): QueueSource = QueueSource(SourceKind.SUGGESTIONS, FOR_YOU_KEY, stringResource(R.string.suggest_for_you))
+private fun forYouSource(at: Long?): QueueSource = QueueSource(SourceKind.SUGGESTIONS, listOfNotNull(FOR_YOU_KEY, at).joinToString(" "), stringResource(R.string.suggest_for_you))
 
 private const val FOR_YOU_KEY = "for-you"
 
-/** Today's For you; null while it is worked out. */
+/** For you's pages drawn now, one on its way off the screen too ([rememberForYou]). Main thread only. */
+internal var forYouPages = 0
+    private set
+
+/**
+ * For you; null while it is worked out. Read only while its layer is drawn ([LocalLayerDrawn]) and the app is on screen.
+ * The list on screen is never replaced: from its first look on, this keeps to the list it shows, also when another For you
+ * drawn beside it (under a back swipe) made a newer one. As a play ends, a song is held out or the library is read again,
+ * its songs only leave it (one comes back by Undo), and a line goes, or says its number anew, or more of an artist where it
+ * said new. A new one comes at the first look, as this comes on screen, also from under a page, or the app comes back; but
+ * the newest there is as it comes back from For you's own page, which had the list on it ([fromForYou]: noted before the
+ * look, as Insights' stats may outlast that page), and as the phone turns. The songs heard since bring none while For you's
+ * page is on a tab's stack (but for that page's own opening), nor while For you plays, its queue's last song too, or
+ * waits at a song of its own before that one. The list of a first look is noted as looked at once, as soon as [own] (null: the
+ * root) of [tab] is on screen ([shows]); the newest is not, unless the phone turned before that.
+ */
 @Composable
-private fun rememberForYou(library: Library?, settings: SuggestionSettings?): List<Pick>? {
+private fun rememberForYou(library: Library?, settings: SuggestionSettings, tab: DockTab, own: Page? = null, fromForYou: Kept<Boolean>? = null): ForYou? {
+    val page = own == Page.ForYou
     val suggestions = rememberSuggestions()
-    return produceState<List<Pick>?>(null, library, settings?.never, settings?.notNow, settings?.adventure) {
-        if (library != null) value = suggestions.forYou()
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val nav = LocalNavigator.current
+    val player = LocalUiGraph.current.player
+    val shown = LocalLayerDrawn.current
+    val songs by rememberUpdatedState(library?.let { Triple(it, settings.never, settings.notNow) })
+    var opened by rememberSaveable { mutableStateOf(!page) }
+    var turned by rememberSaveable { mutableStateOf(false) }
+    // A new list nobody has looked at yet: a view covers it, another tab or page shows, or it is on its way off or only seen under a back swipe.
+    var unseen by rememberSaveable { mutableStateOf(false) }
+    // A first look's list is still to come, so a turned phone has none to keep.
+    var asking by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { turned = shown && !asking && activity?.isChangingConfigurations == true }
+    if (page) {
+        DisposableEffect(Unit) {
+            forYouPages++
+            onDispose { forYouPages-- }
+        }
+    }
+    return produceState<ForYou?>(null, shown) {
+        if (!shown) {
+            unseen = false
+            return@produceState
+        }
+        var before = turned || (!page && forYouPages > 0) || fromForYou?.value == true
+        turned = false
+        fromForYou?.value = false
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val newest = before
+            before = false
+            asking = !newest
+            var list: ForYou? = null
+            merge(StatsGraph.counter(context).closed, snapshotFlow { songs }).collect {
+                val open = nav.state.stacks.values.flatten().count { it.page == Page.ForYou } > if (opened) 0 else 1
+                val plays = player.ui.value?.run {
+                    queue.source.kind == SourceKind.SUGGESTIONS && queue.source.key.startsWith(FOR_YOU_KEY) && item.sourceIndex != null && (playing || item.uid != queue.items.last().uid)
+                }
+                val now = list?.let { suggestions.stillForYou(it) } ?: suggestions.forYou(stays = open || plays == true, newest = newest)
+                if (page) {
+                    suggestions.showWithFacts(weekly = false, now.picks, now.at, shown = value?.takeIf { it.at == now.at && it.day == now.day }) { value = now.copy(picks = it) }
+                } else {
+                    value = now
+                }
+                opened = true
+                // Without a day the library or the plays couldn't be read, so there is no list to keep to yet.
+                if (list == null && now.day != null) {
+                    asking = false
+                    if (!newest) unseen = true
+                    if (unseen) launch {
+                        snapshotFlow { nav.state.shows(tab, own) }.first { it }
+                        val there = value.orEmpty()
+                        // The card and Insights' row show the covers on their tile alone.
+                        val covers = if (page) emptyList() else mosaicCovers(there.map { it.song.ref })
+                        suggestions.looked(weekly = false, if (page) there else there.filter { it.song.ref in covers })
+                        unseen = false
+                    }
+                }
+                list = now.takeIf { it.day != null }
+            }
+        }
     }.value
+}
+
+/** Whether [page] (null: the root) of [tab], the one this composition is on, is on screen for a look to count: that tab shows, no view covers it, and it is neither on its way off nor only seen under a back swipe. */
+private fun NavState.shows(tab: DockTab, page: Page?): Boolean = views.isEmpty() && this.tab == tab && pages.lastOrNull() == page
+
+/** [look] at once and as each play ends, while the app is on screen; one that ends during the first look is not missed. */
+internal suspend fun Lifecycle.asPlaysEnd(context: Context, look: suspend () -> Unit) = repeatOnLifecycle(Lifecycle.State.STARTED) {
+    StatsGraph.counter(context).closed.onSubscription { look() }.collect { look() }
 }
 
 /** The Weekly mix plays as one list, "From Weekly mix". */
@@ -143,6 +241,33 @@ private fun weeklySource(): QueueSource = QueueSource(SourceKind.SUGGESTIONS, WE
 
 private const val WEEKLY_KEY = "weekly-mix"
 
+private const val MORE_LIKE_KEY = "more-like"
+
+/**
+ * Why the song at [path] is in the list of suggestions [source] plays, or its New queue was made from: the reason the list's
+ * page has, without what the plays say of it there ([Pick.fact]); null when nothing stood out, it is there no more, or its
+ * reason is not known (More like this from a KJB before 4.7.2, which did not keep its parts; a For you kept no more).
+ */
+internal suspend fun Suggestions.listReason(source: QueueSource, library: Library, path: String): Reason? = when (val list = source.key.replace(OWN_QUEUE_KEY, "")) {
+    WEEKLY_KEY -> keptReason(weekly = true, path, at = null)
+    else -> {
+        if (list.startsWith(FOR_YOU_KEY)) return keptReason(weekly = false, path, list.substringAfter(' ', "").toLongOrNull())
+        val (kind, parts, key) = list.removePrefix("$MORE_LIKE_KEY ").split(' ', limit = 3).takeIf { it.size == 3 } ?: return null
+        val bases = parts.split(',').map { name -> Basis.entries.firstOrNull { it.name == name } ?: return null }.toSet()
+        val seed = SeedKind.entries.firstOrNull { it.name == kind }?.let { seedOf(it, key, library) }
+        seed?.let { moreLike(it, bases).picks.firstOrNull { pick -> pick.song.path == path }?.reason }
+    }
+}
+
+/**
+ * Whether the list of suggestions [queue] plays leaves out the songs just heard: For you, and the Weekly mix kept now, but
+ * for one made after a quiet week. False for an older mix, as nothing says how it was made.
+ */
+internal suspend fun Suggestions.leavesOutHeard(queue: Queue): Boolean {
+    val list = queue.source.key.replace(OWN_QUEUE_KEY, "")
+    return list.startsWith(FOR_YOU_KEY) || (list == WEEKLY_KEY && weeklyLeavesOutHeard(queue))
+}
+
 /** On Repeat plays as a list of its own, as Insights' top songs do: the user's own plays, not a suggestion. */
 @Composable
 private fun onRepeatSource(): QueueSource = QueueSource(SourceKind.PICKED, ON_REPEAT_KEY, stringResource(R.string.suggest_on_repeat))
@@ -150,17 +275,26 @@ private fun onRepeatSource(): QueueSource = QueueSource(SourceKind.PICKED, ON_RE
 private const val ON_REPEAT_KEY = "on-repeat"
 
 /**
- * This week's mix; null while it is worked out. Read again on each play logged (how many of its songs were played),
- * as the day turns (a new mix on the mix day), and as the songs held out or the mix day change.
+ * This week's mix; null while it is worked out. Read again as each play ends (how many of its songs were played), while
+ * the app is on screen, as the day turns (a new mix on the mix day), and as the songs held out or the mix day change.
+ * [looked]: its songs show, so somebody looks at them. [page]: for its own page, whose rows may have a fact.
  */
 @Composable
-internal fun rememberWeekly(library: Library?, settings: SuggestionSettings?): WeeklyMix? {
+internal fun rememberWeekly(library: Library?, settings: SuggestionSettings?, looked: Boolean = false, page: Boolean = false): WeeklyMix? {
     val suggestions = rememberSuggestions()
     val context = LocalContext.current
-    val written by remember(context) { StatsGraph.counter(context).written }.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val today = rememberToday()
-    return produceState<WeeklyMix?>(null, library, settings?.never, settings?.notNow, settings?.adventure, settings?.weeklyDay, written, today) {
-        if (library != null) value = suggestions.weekly()
+    return produceState<WeeklyMix?>(null, library, settings?.never, settings?.notNow, settings?.adventure, settings?.weeklyDay, today, looked) {
+        if (library != null) lifecycle.asPlaysEnd(context) {
+            val mix = suggestions.weekly()
+            if (page && mix is WeeklyMix.Made) {
+                suggestions.showWithFacts(weekly = true, mix.picks, made = mix.made, shown = (value as? WeeklyMix.Made)?.takeIf { it.made == mix.made }?.picks) { value = mix.copy(picks = it) }
+            } else {
+                value = mix
+            }
+            if (looked) (mix as? WeeklyMix.Made)?.let { suggestions.looked(weekly = true, it.picks) }
+        }
     }.value
 }
 
@@ -218,7 +352,7 @@ internal fun weekdayText(day: LocalDate): String =
  * Built for you at the top of Library (KJB 4.2, the approved mockup recap/preview-recap-v1.html, option B; compact cards
  * since fx7, the owner after r5): For you, the Weekly mix, On Repeat and Favourites as [ShelfCard]s in a row that scrolls
  * sideways from the page's start margin, a card that is left out leaving no room. A card opens its list and its art
- * plays it. For you's Play and Hide (a long press, or TalkBack's action) hide it until tomorrow's mix, the Weekly
+ * plays it. For you's Play and Hide (a long press, or TalkBack's action) hide it until tomorrow, the Weekly
  * mix's until the next mix, as For you's card did; before the first mix it counts up to it. On Repeat stays, counting up
  * to its first 5 songs. Favourites stays, with how many songs it has ([favouritesRow]). For you is left out while it is
  * off (its page's menu) or has no mix, the Weekly mix while it is off (Settings > Suggestions) or hidden.
@@ -233,12 +367,14 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val playback = rememberPlayback()
     val settings = ui.settings.suggestions
-    val picks = rememberForYou(ui.library, settings).orEmpty()
     val weekly = rememberWeekly(ui.library, settings)
     val repeat = rememberOnRepeat(ui.library)
     val today = rememberToday().toJavaLocalDate()
     val now = System.currentTimeMillis()
-    val forYouSource = forYouSource()
+    // Hidden, it isn't looked at: it comes back with the new day's list, not with the one it went with.
+    val forYou = if (settings.forYouCard && settings.forYouHiddenUntil?.let { now < it } != true) rememberForYou(ui.library, settings, DockTab.LIBRARY) else null
+    val picks = forYou.orEmpty()
+    val forYouSource = forYouSource(forYou?.at)
     val weeklySource = weeklySource()
     val onRepeatSource = onRepeatSource()
     // On Library's tabs a sideways finger on the row scrolls it, and turns the tab only at its ends (LocalSidewaysRows).
@@ -256,14 +392,14 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
             contentPadding = PaddingValues(horizontal = ScreenPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (settings.forYouCard && settings.forYouHiddenUntil?.let { now < it } != true && picks.isNotEmpty()) {
+            if (picks.isNotEmpty()) {
                 item(key = "for you", contentType = "card") {
                     val refs = picks.map { it.song.ref }
                     ShelfCard(
                         stringResource(R.string.suggest_for_you),
                         stringResource(R.string.suggest_for_you_tile),
                         onOpen = { nav.open(Page.ForYou) },
-                        // Play hides the card until tomorrow too: its mix is playing (user 2026-11-22).
+                        // Play hides the card until tomorrow too: its list is playing (user 2026-11-22).
                         onPlay = {
                             playback.play(refs, 0, forYouSource)
                             scope.launch { store.update { it.copy(suggestions = it.suggestions.hiddenTillTomorrow(ZonedDateTime.now())) } }
@@ -458,7 +594,7 @@ private val SHELF_CORNER = 10.dp
 private val SHELF_COUNT_SMALLEST = 7.dp
 
 /**
- * For you's card hidden until the next day's mix ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
+ * For you's card hidden until the next day ([SuggestionSettings.forYouHiddenUntil]: the next midnight in [now]'s
  * zone): its Hide, and its Play, which plays the mix the card stood for.
  */
 internal fun SuggestionSettings.hiddenTillTomorrow(now: ZonedDateTime): SuggestionSettings =
@@ -472,17 +608,18 @@ internal fun SuggestionSettings.hiddenTillNextMix(next: LocalDate, zone: ZoneId)
  * For you on the Insights page, one item of its list right under your time (agreed with lane in1, which calls it), as
  * the Insights mockup draws it: on suggestions' teal ground, four of its covers, the compass mark, how many songs and
  * where they come from, and a teal Play; a tap on the row opens For you. Nothing while there is no mix; the Library
- * card's on/off and Hide are the card's only, so For you stays findable here.
+ * card's on/off and Hide are the card's only, so For you stays findable here. [page]: the page it is on, on [tab]; null
+ * on the bar's Insights. [fromForYou]: Insights came back from For you's page, true until the row's first look.
  */
 @Composable
-fun ForYouInsights(modifier: Modifier = Modifier) {
+fun ForYouInsights(tab: DockTab, modifier: Modifier = Modifier, page: Page? = null, fromForYou: Kept<Boolean>? = null) {
     val nav = LocalNavigator.current
     val ui = rememberLibraryUi() ?: return
     val playback = rememberPlayback()
-    val picks = rememberForYou(ui.library, ui.settings.suggestions).orEmpty()
+    val picks = rememberForYou(ui.library, ui.settings.suggestions, tab, page, fromForYou) ?: return
     if (picks.isEmpty()) return
     val refs = picks.map { it.song.ref }
-    val source = forYouSource()
+    val source = forYouSource(picks.at)
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
     Row(
@@ -508,34 +645,38 @@ fun ForYouInsights(modifier: Modifier = Modifier) {
     }
 }
 
-/** For you, More like this, the Weekly mix or On Repeat. */
+/** For you, More like this, the Weekly mix or On Repeat, on [tab]. */
 @Composable
-fun SuggestionPage(page: Page.SuggestionPages) {
+fun SuggestionPage(page: Page.SuggestionPages, tab: DockTab) {
     val ui = rememberLibraryUi() ?: return
     val library = ui.library ?: return MissingPage(ui)
     when (page) {
-        Page.ForYou -> ForYouPage(ui, library)
+        Page.ForYou -> ForYouPage(ui, library, tab)
         is Page.MoreLike -> MoreLikePage(ui, library, page)
-        Page.WeeklyMix -> WeeklyMixPage(ui, library)
+        Page.WeeklyMix -> WeeklyMixPage(ui, library, tab)
         Page.OnRepeat -> OnRepeatPage(ui, library)
     }
 }
 
-/** Each pick's reason in words, by its song's path; none with Show reasons off. */
+/** The line under each of [picks] that has a fact or a reason, by its song's path; none with Show reasons off. */
 private fun reasonsOf(context: Context, picks: List<Pick>, ui: LibraryUi): Map<String, String> =
-    if (ui.settings.suggestions.showReasons) picks.associate { it.song.path to reasonWords(context, it.reason, ui::title) } else emptyMap()
+    if (!ui.settings.suggestions.showReasons) emptyMap() else picks.mapNotNull { pick -> (pick.fact?.let { factWords(context, it, ui) } ?: pick.reason?.let { reasonWords(context, it, ui) })?.let { pick.song.path to it } }.toMap()
+
+/** Where the song sheet opens for the pick at [at]: with its reason and its fact, also with Show reasons off, and whether its list [leavesOutHeard]. */
+private fun placeOf(context: Context, picks: List<Pick>, at: Int, ui: LibraryUi, leavesOutHeard: Boolean): SheetPlace =
+    SheetPlace.Suggestion(picks.getOrNull(at)?.reason?.kept()?.toString(), leavesOutHeard, picks.getOrNull(at)?.fact?.let { factWords(context, it, ui) })
 
 /**
- * The For you page: today's date, its size and length, Play, Shuffle and Add all, then its songs each with its reason; ⋯
+ * The For you page: its list's date, its size and length, Play, Shuffle and Add all, then its songs each with its reason; ⋯
  * on a song has Not now, Never suggest this, More like this and Why this?. The page's ⋯ hides or shows the Library card.
  */
 @Composable
-private fun ForYouPage(ui: LibraryUi, library: Library) {
+private fun ForYouPage(ui: LibraryUi, library: Library, tab: DockTab) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val store = rememberSettingsStore()
     val scope = rememberCoroutineScope()
-    val listed = rememberForYou(library, ui.settings.suggestions)
+    val listed = rememberForYou(library, ui.settings.suggestions, tab, Page.ForYou)
     val picks = listed.orEmpty()
     val songs = picks.map { it.song }
     val reasons = reasonsOf(context, picks, ui)
@@ -543,7 +684,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
     val card = ui.settings.suggestions.forYouCard
     val title = stringResource(R.string.suggest_for_you)
     // Picks in their own order: a long list of them has the handle.
-    SongListFrame(ui, songs, forYouSource(), loaded = listed != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
+    SongListFrame(ui, songs, forYouSource(listed?.at), loaded = listed != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop ->
         BackTopBar(title, under, backdrop, actions = {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.suggest_for_you_more), { menu = true })
@@ -560,7 +701,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
             val minutes = TimeUnit.MILLISECONDS.toMinutes(songs.sumOf { it.durationMs.coerceAtLeast(0) }).toInt()
             Text(
                 listOf(
-                    DateUtils.formatDateTime(context, System.currentTimeMillis(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
+                    DateUtils.formatDateTime(context, (listed?.day ?: LocalDate.now()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
                     pluralStringResource(R.plurals.lib_songs, songs.size, songs.size),
                     pluralStringResource(R.plurals.lib_minutes, minutes, minutes),
                 ).joinToString(" · "),
@@ -571,9 +712,9 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
         }
         item(key = "header", contentType = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) }
         if (listed != null && songs.isEmpty()) {
-            item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), title, text = stringResource(R.string.suggest_for_you_empty)) }
+            item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), title, text = stringResource(if (library.songs.isEmpty()) R.string.suggest_for_you_empty else R.string.suggest_for_you_none)) }
         }
-        songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+        songRows(list, place = { placeOf(context, picks, it, ui, leavesOutHeard = true) }, reason = { reasons[it.path] })
     }
 }
 
@@ -586,10 +727,11 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
  * far. The page's ⋯ opens Settings > Suggestions, where its day is.
  */
 @Composable
-private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
+private fun WeeklyMixPage(ui: LibraryUi, library: Library, tab: DockTab) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
-    val weekly = rememberWeekly(library, ui.settings.suggestions)
+    val looked by remember(nav, tab) { derivedStateOf { nav.state.shows(tab, Page.WeeklyMix) } }
+    val weekly = rememberWeekly(library, ui.settings.suggestions, looked = looked, page = true)
     val picks = (weekly as? WeeklyMix.Made)?.picks.orEmpty()
     val songs = picks.map { it.song }
     val reasons = reasonsOf(context, picks, ui)
@@ -634,7 +776,7 @@ private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
                         )
                     }
                 }
-                songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+                songRows(list, place = { placeOf(context, picks, it, ui, leavesOutHeard = !weekly.quiet) }, reason = { reasons[it.path] })
             }
             is WeeklyMix.Waiting -> item(key = "empty", contentType = "empty") {
                 EmptyState(
@@ -709,11 +851,11 @@ private fun OnRepeatPage(ui: LibraryUi, library: Library) {
 
 // More like this
 
-/** What [page] starts from in [library]; null when it is gone. */
-private fun seedOf(page: Page.MoreLike, library: Library): Seed? = when (page.seed) {
-    SeedKind.SONG -> library.resolver.find(SongRef(page.key))?.let(Seed::OfSong)
-    SeedKind.ALBUM -> library.album(page.key)?.let(Seed::OfAlbum)
-    SeedKind.ARTIST -> library.artist(page.key)?.let(Seed::OfArtist)
+/** What More like this starts from in [library], the [kind] of it at [key]; null when it is gone. */
+private fun seedOf(kind: SeedKind, key: String, library: Library): Seed? = when (kind) {
+    SeedKind.SONG -> library.resolver.find(SongRef(key))?.let(Seed::OfSong)
+    SeedKind.ALBUM -> library.album(key)?.let(Seed::OfAlbum)
+    SeedKind.ARTIST -> library.artist(key)?.let(Seed::OfArtist)
 }
 
 /**
@@ -726,7 +868,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val suggestions = rememberSuggestions()
-    val seed = remember(library, page) { seedOf(page, library) } ?: return MissingPage(ui)
+    val seed = remember(library, page) { seedOf(page.seed, page.key, library) } ?: return MissingPage(ui)
     // The parts turned off, by name, so a turn of the phone keeps them.
     var off by rememberSaveable { mutableStateOf("") }
     val bases = Basis.entries.filterNot { it.name in off.split(',') }.toSet()
@@ -740,7 +882,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
         is Seed.OfArtist -> seed.artist.name to pluralStringResource(R.plurals.lib_songs, seed.artist.songs.size, seed.artist.songs.size)
     }
     val title = stringResource(R.string.suggest_like_title, name)
-    val source = QueueSource(SourceKind.SUGGESTIONS, "more-like ${page.seed} ${page.key}", title)
+    val source = QueueSource(SourceKind.SUGGESTIONS, "$MORE_LIKE_KEY ${page.seed} ${bases.joinToString(",")} ${page.key}", title)
     SongListFrame(ui, songs, source, loaded = found != null, index = rememberSongIndex(songs, null, ui.settings.library), topBar = { under, backdrop -> BackTopBar(stringResource(R.string.suggest_more_like), under, backdrop) { nav.back() } }) { list ->
         item(key = "seed", contentType = "seed") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) {
@@ -785,7 +927,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
         if (found != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), stringResource(R.string.suggest_more_like), text = stringResource(R.string.suggest_more_like_empty)) }
         }
-        songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+        songRows(list, place = { placeOf(context, picks, it, ui, leavesOutHeard = false) }, reason = { reasons[it.path] })
     }
 }
 
@@ -917,8 +1059,8 @@ fun NeverSuggestPage() {
 }
 
 /**
- * Suggestions health (plan Q2.5): three plain numbers over the last 30 days, worked out on the phone. How often the next
- * song was in KJB's top 10 beside simple guessing, suggested songs skipped beside plain Shuffle's, and discoveries kept;
+ * Suggestions health (plan Q2.5): three plain numbers over the last 30 days, worked out on the phone. How often a simple
+ * guess had the next song, beside a simpler one, suggested songs skipped beside plain Shuffle's, and discoveries kept;
  * when they were last worked out, and Check again.
  */
 @Composable

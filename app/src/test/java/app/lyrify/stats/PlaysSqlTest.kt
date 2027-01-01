@@ -140,6 +140,38 @@ class PlaysSqlTest {
     }
 
     @Test
+    fun `a play keeps the most of its song covered, and a write without it takes none away, by every read`() = runBlocking {
+        val store = store()
+        val begun = LoggedPlay(salt, T0, 30_000, counted = false, coveredMs = 25_000)
+        store.put(begun, OpenState(210_000, 30_000, listOf(HeardSpan(0, 25_000))))
+        assertEquals(listOf(begun), store.openPlays().map { it.play })
+
+        store.put(begun.copy(heardMs = 60_000, coveredMs = 45_000))
+        // A restore of a backup from before, or the same play told again from scratch.
+        store.putAll(listOf(begun.copy(coveredMs = null), begun.copy(coveredMs = 2_000)))
+        // A play from before, without it, gets it from a later write.
+        store.put(LoggedPlay(ember, T0 + 1, 20_000, counted = false))
+        store.put(LoggedPlay(ember, T0 + 1, 20_000, counted = false, coveredMs = 20_000))
+
+        val covered = listOf(45_000L, 20_000L)
+        assertEquals(covered, store.all().map { it.coveredMs })
+        assertEquals(covered, store.since(T0)!!.map { it.coveredMs })
+        assertEquals(covered, store.written(0, T0)!!.map { it.coveredMs })
+    }
+
+    @Test
+    fun `in an updated file too, a play is a changed one when only what it covered changes`() = runBlocking {
+        val store = store(version = 14)
+        store.update("INSERT INTO plays (path, started_at, media_id, heard_ms, counted) VALUES (?, ?, ?, ?, ?)", salt.path, T0, 12, 200_000, 1)
+        store.upgrade(14, PlaysSchema.VERSION)
+        val before = store.writes()
+
+        store.update("UPDATE plays SET covered_ms = ? WHERE path = ?", 60_000, salt.path)
+
+        assertEquals(listOf(60_000L), store.written(before, T0).map { it.coveredMs })
+    }
+
+    @Test
     fun `a play keeps how it began and its time zone as first written, and how it ended as last written`() = runBlocking {
         val store = store()
         val begun = LoggedPlay(salt, T0, 15_000, counted = false, start = picked, zoneOffsetMinutes = 120)
@@ -659,7 +691,7 @@ class PlaysSqlTest {
 
         val PLAYS_310: Set<String> = setOf("path", "started_at", "media_id", "heard_ms", "counted")
         val OPEN_PLAYS_310: Set<String> = setOf("path", "started_at", "duration_ms", "position_ms", "spans")
-        val NEW_COLUMNS: Set<String> = setOf("started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested", "written")
+        val NEW_COLUMNS: Set<String> = setOf("started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested", "written", "covered_ms")
         val OFFER_COLUMNS: Set<String> = setOf("session", "at", "path", "slot", "chance", "explore", "reason", "outcome", "outcome_at", "sim")
         val INTERACTION_COLUMNS: Set<String> = setOf("at", "kind", "zone_offset_min", "words", "target", "target_key")
 

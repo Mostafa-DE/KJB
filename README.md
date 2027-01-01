@@ -36,10 +36,15 @@ in an app store.
   amounts) and Large (4 by 3, with the current queue: tap a song to play it). A tap anywhere opens KJB. Their theme
   (light, dark, as your phone, or from the cover), transparency, cover and buttons are in Settings > Display > Widget,
   or the widget's Reconfigure on the home screen.
-- Suggestions from your own plays (Settings > Suggestions): Autoplay goes on with songs like your queue when it ends,
-  Smart shuffle (the Shuffle button's third step) mixes suggestions in, For you has 20 songs a day, and More like this
-  starts from any song, album or artist. Each one says why; Not now and Never suggest this keep a song out. KJB also
-  learns slowly, in the background, which artists are like the ones you play (see "What leaves your phone").
+- Suggestions from your own plays (Settings > Suggestions): when your queue ends, Autoplay goes on with songs like the
+  last ones you stayed with, Smart shuffle (the Shuffle button's third step) mixes suggestions in, For you has up to 20
+  songs and a new set through the day as you listen, and More like this starts from any song, album or artist. Familiar,
+  Mix and Discover set how close Autoplay, Smart shuffle and For you stay to what you know. In Autoplay
+  and Smart shuffle, songs that sound alike can go together when their genres are of the same kind. Each suggestion says
+  why when there's a clear reason to show; Not now and Never suggest this keep a song out, and one you swipe out of a
+  queue stays out of that queue while KJB runs. A song you skip early on isn't suggested for a while, instead of being
+  liked less. KJB also learns slowly, in the background, which artists are like the ones you play (see "What leaves your
+  phone").
 - Keep this mood (the player's menu, or a song's): the queue goes on with songs of the same mood, learning from what
   you keep and skip. KJB listens to each song once, on your phone, while it charges and you are not using it, to know
   how songs sound (Settings > Suggestions shows how far it is, with a Pause switch). Its sound models download once,
@@ -192,8 +197,8 @@ gets covers from the Cover Art Archive and archive.org.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from
   KJB's release page on GitHub.
 - The AI add-on downloads its models once, from Qualcomm AI Hub, GitHub and Hugging Face. The AI itself runs offline.
-- Keep this mood's sound analysis downloads its models once, over Wi-Fi, from KJB's release page on GitHub. It listens
-  to your songs on your phone; nothing about them leaves it.
+- The sound analysis, for Keep this mood, Autoplay and Smart shuffle, downloads its models once, over Wi-Fi, from KJB's
+  release page on GitHub. It listens to your songs on your phone; nothing about them leaves it.
 - The Downloads add-on goes online for the links you share: it gets each one from that link's own site. Its
   downloader, yt-dlp, gets its updates from yt-dlp's releases on GitHub.
 - Search YouTube in Downloads sends the words you search for to YouTube, through the Downloads add-on. KJB then gets
@@ -205,8 +210,9 @@ gets covers from the Cover Art Archive and archive.org.
   Runtime's telemetry is switched off.
 - Backups hold no songs, no `.lrc` files, no Bluetooth addresses and no sound analysis (after a restore it runs again,
   once, while the phone charges). Without a backup passphrase they hold your Huddle friends and their keys as they
-  are, so anyone with the file can read them. Past Camps aren't in them, but what a Camp left in your
-  queues, playlists, plays and settings is, such as its host's name, its id or its date. A passphrase doesn't lock that.
+  are, so anyone with the file can read them. A passphrase locks your friends, their keys and
+  your history with them. Everything else in a backup, such as the names of your songs, your playlists, plays and
+  settings, isn't locked. Past Camps aren't in backups.
 - The app's log (logcat) holds counts, status codes and error types only: never titles, artists, paths, web addresses
   or lyrics. See "Logs".
 
@@ -237,14 +243,14 @@ over.
 
 ## Install
 
-1. On your phone, download `KJB-4.7.1.apk` (about 25 MB) from the
+1. On your phone, download `KJB-4.7.2.apk` (about 30 MB) from the
    [release page](https://github.com/Mostafa-DE/KJB/releases/latest).
 2. Open it. If asked, allow your browser or file manager to install apps.
 3. Open KJB and allow All files access. "See what's playing" and "Keep running" are optional.
 4. If a switch is greyed out ("Restricted setting"), your phone blocks it for apps from outside an app store: in KJB tap
    **Greyed out?**, open App info, tap the three dots at the top right, then **Allow restricted settings**, and try again.
 
-With adb instead: `adb install -r KJB-4.7.1.apk`.
+With adb instead: `adb install -r KJB-4.7.2.apk`.
 
 ## Add-ons
 
@@ -306,7 +312,7 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME is not s
   test reaches the real one. To try Huddle in KJB dev, on a phone too, build it with
   `./gradlew assembleDebug -PhuddleHost=<your server>`. No build but the release one takes the real
   server's name, and `:app`'s unit and device tests refuse to run with any server named.
-- The release APK is `app/build/outputs/apk/release/KJB-<version>.apk`, arm64-v8a only, about 25 MB. The add-ons
+- The release APK is `app/build/outputs/apk/release/KJB-<version>.apk`, arm64-v8a only, about 30 MB. The add-ons
   build beside it, to `ai-addon/build/outputs/apk/release/KJB-AI-<version>.apk` and
   `dl-addon/build/outputs/apk/release/KJB-Downloads-<version>.apk`. All three are signed when
   `~/.android-keys/lyrify-keystore.properties` (or the file named by `LYRIFY_KEYSTORE_PROPS`) gives `storeFile`,

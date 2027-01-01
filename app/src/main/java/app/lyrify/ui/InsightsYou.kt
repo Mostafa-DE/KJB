@@ -80,6 +80,8 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
 import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.Messages
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
 import app.lyrify.stats.CampCard
 import app.lyrify.stats.Comeback
@@ -87,6 +89,7 @@ import app.lyrify.stats.FavouritesCard
 import app.lyrify.stats.FoundCard
 import app.lyrify.stats.FriendName
 import app.lyrify.stats.FriendsCard
+import app.lyrify.stats.FromPlays
 import app.lyrify.stats.ListeningPeriod
 import app.lyrify.stats.LyricsCard
 import app.lyrify.stats.Moment
@@ -107,7 +110,7 @@ import org.jetbrains.compose.resources.stringResource
 // Insights' cards about you (the approved mockup, handoff/insights/preview-insights-v1.html): new to you and back
 // again, you and your friends, Camp (KJB 4.4), read along with new favourites, your searches, where you listen with top playlists,
 // books and podcasts, your library, your listening type, milestones and badges; and the monthly recap's card on
-// Library's start tab. The other cards are in InsightsCards.kt.
+// Library's start tab. From your plays (KJB 4.7.2) is no part of the mockup. The other cards are in InsightsCards.kt.
 
 // New to you
 
@@ -237,6 +240,44 @@ internal fun NewToYou(found: FoundCard?, comebacks: List<Comeback>, forgotten: L
         }
     }
 }
+
+// From your plays
+
+/**
+ * From your plays: a song or two your own plays say something of, each an ordinary song's row with a list's words for it
+ * ([factWords]), a tap playing the card's songs from that one on and "⋯" opening its sheet; and Don't show again, which
+ * ends the card.
+ */
+@Composable
+internal fun FromYourPlays(rows: List<FromPlays>, onSong: (SongRef) -> Unit, onEnd: () -> Unit) {
+    val ui = rememberLibraryUi() ?: return
+    val context = LocalContext.current
+    val playback = rememberPlayback()
+    val title = stringResource(R.string.insights_from_plays)
+    val source = QueueSource(SourceKind.PICKED, FROM_PLAYS_KEY, title)
+    // One said after a song that has just left the phone has no words.
+    val said = rows.mapNotNull { row -> factWords(context, row.fact, ui)?.let { row.song to it } }
+    if (said.isEmpty()) return
+    // The rows have room of their own at the sides.
+    InsightsCard(padding = PaddingValues(vertical = 18.dp)) {
+        Box(Modifier.padding(horizontal = 18.dp)) { CardHead(title, R.drawable.ic_history) }
+        said.forEachIndexed { at, (song, words) ->
+            key(song.path) {
+                SongRow(
+                    song, ui, selecting = false, selected = false,
+                    onTap = { playback.play(said.map { it.first.ref }, at, source) },
+                    onLongPress = null,
+                    onMore = { onSong(song.ref) },
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                    reason = words,
+                )
+            }
+        }
+        LyrifyButton(stringResource(R.string.insights_from_plays_end), onClick = onEnd, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp), kind = ButtonKind.SECONDARY, compact = true)
+    }
+}
+
+private const val FROM_PLAYS_KEY = "insights-from-plays"
 
 // You and your friends
 

@@ -199,6 +199,10 @@ class TvEngine(
     /** The song playing that can't go on, and why. */
     val stuck: StateFlow<TvStuck?> = _stuck.asStateFlow()
 
+    /** The song before got stuck and hasn't played since: set while listeners hear of the new start, as [stuck] is gone by then. */
+    var leftStuck = false
+        private set
+
     override var items: List<MediaItem> = emptyList()
         private set
     override var loaded: List<Long> = emptyList()
@@ -686,12 +690,17 @@ class TvEngine(
     // What the TV is asked
 
     private fun start(at: Int, positionMs: Long, natural: Boolean = false, lap: Boolean = false) {
+        val wasStuck = tries > 0
         index = at
         tries = 0
         lengthMs = null
         baseMs = positionMs
         val uid = loaded[at]
-        tell { it.onSongStarted(uid, lap, natural) }
+        tell {
+            leftStuck = wasStuck
+            it.onSongStarted(uid, lap, natural)
+            leftStuck = false
+        }
         give()
     }
 

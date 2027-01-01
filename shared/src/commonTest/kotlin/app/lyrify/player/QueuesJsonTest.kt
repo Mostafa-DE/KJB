@@ -41,10 +41,12 @@ class QueuesJsonTest {
     }
 
     @Test
-    fun `the jumps an edit made are counted only while KJB runs`() {
+    fun `the jumps an edit made and the songs it took out are kept only while KJB runs`() {
         val book = book().let { assertNotNull(it.remove(assertNotNull(it.currentId), assertNotNull(it.current?.current).uid)).book }
         assertEquals(1L, book.leftJumps)
-        assertEquals(book.copy(jumps = 0, leftJumps = 0), QueuesJson.decode(QueuesJson.encode(book)))
+        assertEquals(1, book.current?.takenOut?.size)
+        val stored = book.copy(queues = book.queues.map { it.copy(takenOut = emptySet()) }, jumps = 0, leftJumps = 0)
+        assertEquals(stored, QueuesJson.decode(QueuesJson.encode(book)))
     }
 
     @Test
@@ -116,6 +118,19 @@ class QueuesJsonTest {
         val read = QueuesJson.decode(text)!!.current!!
         assertEquals(listOf(Suggested.AUTOPLAY), read.items.mapNotNull { it.suggested })
         assertTrue(read.smart)
+    }
+
+    @Test
+    fun `a suggestion the user placed is stored with a mark only it has and a KJB that does not know the mark keeps its song`() {
+        val book = book().let { it.suggest(it.currentId!!, listOf(it.current!!.items.last().uid to song("Glass Steps"), it.current!!.items.last().uid to song("Copper Moon")), Suggested.AUTOPLAY) }
+        val placed = book.addTo(book.currentId!!, listOf(song("Copper Moon")))!!.book
+        val before = QueuesJson.encode(book)
+        val text = QueuesJson.encode(placed)
+        assertFalse("placed" in before)
+        val item = "\"path\":\"/storage/emulated/0/Music/Copper Moon.flac\",\"suggested\":\"AUTOPLAY\""
+        assertEquals(before.replace(item, "$item,\"placed\":true"), text)
+        assertEquals(placed.copy(jumps = 0), QueuesJson.decode(text))
+        assertEquals(book.copy(jumps = 0), QueuesJson.decode(text.replace("\"placed\"", "\"a later KJB's\"")))
     }
 
     @Test

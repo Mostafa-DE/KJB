@@ -87,9 +87,14 @@ class HeardTime(val durationMs: Long, heardMs: Long = 0, spans: List<HeardSpan> 
         positionMs = toMs
     }
 
-    /** The play stopped at [positionMs]. */
-    fun ended(positionMs: Long, at: Long) {
-        moveTo(positionMs, at)
+    /** The play stopped at [positionMs]; from [leftAtMs] on it fades out under the next song, heard though its time is still to come. */
+    fun ended(positionMs: Long, at: Long, leftAtMs: Long = positionMs) {
+        val fadesFrom = minOf(positionMs, maxOf(leftAtMs, this.positionMs ?: 0))
+        moveTo(fadesFrom, at)
+        if (playing) {
+            heardMs += positionMs - fadesFrom
+            cover(fadesFrom, positionMs)
+        }
         playing = false
     }
 
@@ -154,6 +159,8 @@ data class PlayEnded(val how: PlayEnd, val atMs: Long)
  * Since KJB 4.2: its [seeks], at most [PlayCounter.MAX_SEEKS], and whether it was a [replay], the user playing the song
  * again on purpose (picked again or sent back by Previous right after a play of it, or sent back to its start from half
  * a minute in); none for a play from before.
+ * [coveredMs]: how much of the song was heard at least once ([HeardTime.coveredMs]), a part heard again counted once; none
+ * for a play from before, or of a song whose length the player did not know.
  */
 data class LoggedPlay(
     val song: SongRef,
@@ -167,6 +174,7 @@ data class LoggedPlay(
     val clockMs: Long? = null,
     val seeks: List<PlaySeek> = emptyList(),
     val replay: Boolean = false,
+    val coveredMs: Long? = null,
 ) {
     /**
      * Heard under [PlayCounter.MIN_LOGGED_MS] and not counted: a skip, which the log keeps only since it keeps how plays
@@ -192,7 +200,7 @@ data class LoggedPlay(
  *   and a kept play a restart does not go on with ends as stopped where it was kept.
  * - A skip, a play that sounded but was heard under [MIN_LOGGED_MS] and never counted ([LoggedPlay.isShort]), is
  *   written once, as it closes, and never kept while it goes on; one that never sounded (a song loaded paused, then
- *   left) leaves nothing.
+ *   left) leaves nothing, nor does one this short left where a TV could not play it.
  * - Each play keeps its seeks ([PlaySeek], the first [MAX_SEEKS]) and whether it was a replay ([LoggedPlay.replay]):
  *   picked again or sent back by Previous within [REPLAY_GAP_MS] of the last play closed, of the same song, or sent
  *   back to its first [REPLAY_START_MS] from [REPLAY_FROM_MS] on. Each play closed and written is told on [closed].
@@ -266,8 +274,10 @@ class PlayCounter(
                 if (play.seeks.size < MAX_SEEKS) play.seeks += PlaySeek(event.fromMs, event.toMs, (event.at - play.startedAt).coerceAtLeast(0))
             }
             is PlayEvent.Ended -> {
-                play.heard.ended(event.positionMs, event.at)
+                play.heard.ended(event.positionMs, event.at, event.leftAtMs)
                 play.end = PlayEnded(event.how, event.leftAtMs)
+                // Left where a TV couldn't play it: what was heard counts, not that it began.
+                if (event.stuck) play.sounded = false
             }
         }
         if (play.heard.playing) play.sounded = true
@@ -325,7 +335,7 @@ class PlayCounter(
 
     private fun row(play: Live, end: PlayEnded? = null): LoggedPlay = LoggedPlay(
         play.song, play.startedAt, play.heard.heardMs, play.counted, play.start, play.zoneOffsetMinutes, end, clockMs = play.heard.clockMs, seeks = play.seeks.toList(),
-        replay = play.replay,
+        replay = play.replay, coveredMs = play.heard.coveredMs.takeIf { play.heard.durationMs > 0 },
     )
 
     private suspend fun keep(play: Live, at: Long) {

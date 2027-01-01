@@ -42,7 +42,9 @@ data class Timeline(
      * One song of the Camp: its [id] for the Camp's life (never reused), its [card] (its length included), its audio's
      * [hash] once read (null till then), who added it ([by]) and whether it is their [favourite], [fed] by Autoplay,
      * [playNext] while a Play next song still waits its turn, [gone] while a removed song still plays as the current, and
-     * [measured] once a phone's player named its length (section 7); its [dedication] (4.5, social).
+     * [measured] once a phone's player named its length (section 7); its [dedication] (4.5, social). [own], where [by] does
+     * not tell whether this phone's user chose it: false for one others chose in the queue their Camp began with, true for
+     * a friend's they played next. Never sent.
      */
     data class Entry(
         val id: Long,
@@ -55,7 +57,11 @@ data class Timeline(
         val gone: Boolean = false,
         val measured: Boolean = false,
         val dedication: CampDedication? = null,
-    )
+        val own: Boolean? = null,
+    ) {
+        /** Whether the user of this phone ([self]) chose it. */
+        fun chosenBy(self: String): Boolean = own ?: (by == self && !fed)
+    }
 
     /** One beginning of an entry (17.1, 18.1): its [entryId] and its start number [n]. */
     data class Start(val entryId: Long, val n: Long)
@@ -177,8 +183,8 @@ data class Timeline(
      * COALESCE_MS, [seekLead] for a seek in the song playing (a tap's seek, or a Previous back to its start, sync441): moved on to [serverNow] first ([rebased]), then changed, then [settled]. A tap is folded once (a resend is
      * answered as before, 18.2), its phone's taps in order, so one at or below the phone's last logged counter is a resend
      * even once the log dropped its record, or a tap that came after a later one and was never folded: either changes nothing
-     * and leaves no record (18.21 item 3); any other is logged with its outcome. [rev] rises when the place, the order, a hash, a length or the
-     * mode changed. Once ENDED nothing changes.
+     * and leaves no record (18.21 item 3); any other is logged with its outcome. [rev] rises when the place, the order, a hash, a length, the
+     * mode or who chose a song changed. Once ENDED nothing changes.
      */
     fun apply(command: Command, serverNow: Long, lead: Long, seekLead: Long = lead): Timeline {
         if (mode == Mode.ENDED || command is Command.Tapping && taps.any { it.by.phone == command.by.phone && it.by.t >= command.by.t }) return this
@@ -588,7 +594,7 @@ data class Timeline(
     /**
      * [songs] added (section 3, 5.6), ids given from [nextId]: with Play next ([next]) after the cursor and its earlier Play
      * next songs, a song already coming moving there. A member's or a dedicated add takes it over as the adder's, no more
-     * Autoplay's, its favourite kept (4.5: with the add's dedication); the host's plain one moves it, its credit kept, a pick now. One already
+     * Autoplay's, its favourite kept (4.5: with the add's dedication); the host's plain one moves it, its credit kept, the host's choice now ([Entry.own]). One already
      * coming with a dedication keeps it, moving up as it is, and a dedicated add goes in as its own entry right after it.
      * Else at the end before the songs Autoplay fed, a song already coming staying where it is. Up to CAMP_QUEUE_MAX, but a
      * member's song always fits: the songs played go first, the oldest first, then Autoplay's still to come, the last
@@ -611,8 +617,8 @@ data class Timeline(
             val twin = coming.firstOrNull { song.hash != null && it.hash == song.hash }
             when {
                 twin != null && !next -> null
-                twin != null && twin.dedication == null && (song.by != host || song.dedication != null) -> twin.copy(by = song.by, dedication = song.dedication, fed = false, playNext = true) to null
-                twin != null && song.dedication == null -> twin.copy(playNext = true, fed = twin.fed && song.fed) to null
+                twin != null && twin.dedication == null && (song.by != host || song.dedication != null) -> twin.copy(by = song.by, dedication = song.dedication, fed = false, playNext = true, own = null) to null
+                twin != null && song.dedication == null -> twin.copy(playNext = true, fed = twin.fed && song.fed, own = if (song.by == host) true else twin.own) to null
                 room-- > 0 || song.by != null && song.by != host && !song.fed && (spare.hasNext() && dropped.add(spare.next().id) || over-- > 0) -> song.copy(id = id++, playNext = next, gone = false) to twin?.id
                 else -> null
             }

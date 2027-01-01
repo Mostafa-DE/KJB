@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.R
 import app.lyrify.library.Album
@@ -83,6 +85,7 @@ import app.lyrify.stats.dayOf
 import app.lyrify.stats.phoneCalendar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
 import java.time.YearMonth
 import java.time.ZoneId
 import kotlinx.datetime.toKotlinLocalDate
@@ -94,13 +97,13 @@ import kotlinx.datetime.toKotlinLocalDate
 /** The period Insights and its top lists show: Month at first, then the one last picked while the app runs. */
 private var shownPeriod by mutableStateOf(ListeningPeriod.MONTH)
 
-/** Insights ([root]: on its own bottom bar item, without a back arrow), the "View all" of a top list, or the songs left out. */
+/** Insights ([root]: on its own bottom bar item, without a back arrow), the "View all" of a top list, or the songs left out; on [tab]. */
 @Composable
-fun ListeningPage(page: Page.ListeningPages, root: Boolean = false) {
+fun ListeningPage(page: Page.ListeningPages, tab: DockTab, root: Boolean = false) {
     val nav = LocalNavigator.current
     val back: () -> Unit = { nav.back() }
     when (page) {
-        Page.Listening -> InsightsPage(back.takeUnless { root }, nav::open)
+        Page.Listening -> InsightsPage(tab, back.takeUnless { root }, nav::open)
         is Page.TopList -> TopListPage(page.kind, page.month, back, nav::open)
         Page.InsightsLeftOut -> LeftOutPage(back)
         Page.CampRecaps -> CampRecapsPage(rememberPage(shownPeriod), stringResource(shownPeriod.named), back)
@@ -110,20 +113,46 @@ fun ListeningPage(page: Page.ListeningPages, root: Boolean = false) {
 
 /**
  * Insights (the approved mockup, handoff/insights/preview-insights-v1.html): your story at the top and the period switch
- * under it, then the stories row, your time, For you (lane sg1), and a card for each thing the period has enough of
- * ([insightsCards]); each card arrives as it scrolls into view, and a new period swaps them in. With nothing heard in
- * the period, the empty state.
+ * under it, then the stories row, your time, For you (lane sg1) and From your plays (KJB 4.7.2), which the mockup lacks,
+ * and a card for each thing the period has enough of ([insightsCards]); each card arrives as it scrolls into view, and a
+ * new period swaps them in. With nothing heard in the period, the empty state.
  */
 @Composable
-private fun InsightsPage(onBack: (() -> Unit)?, onOpen: (Page) -> Unit) {
+private fun InsightsPage(tab: DockTab, onBack: (() -> Unit)?, onOpen: (Page) -> Unit) {
     val period = shownPeriod
     val page = rememberPage(period)
     val settings = rememberSettings()
     val sheets = rememberSongSheets()
     val nav = LocalNavigator.current
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
+    val store = rememberSettingsStore()
+    // From your plays goes once it is ended; what ends it, and its message, outlive it.
+    val scope = LocalLifecycleOwner.current.lifecycleScope
+    // As stored, null until read: the settings drawn first are the defaults, by which an ended card would show.
+    val stored by remember(store) { store.settings }.collectAsState(null)
+    val asked = stored?.suggestions?.fromPlaysCard == true && page?.cards?.time != null
+    // Beside the page, which never waits for it.
+    val fromPlays = rememberStats(asked to stored?.suggestions?.never) { if (asked) StatsGraph.stats(it).fromPlays(System.currentTimeMillis(), ZoneId.systemDefault()) else null }
+    val endFromPlays: () -> Unit = {
+        scope.launch {
+            val notSaved = Toast(resources.getString(R.string.suggest_not_saved), R.drawable.ic_sync_problem, Tone.ERROR)
+            if (!store.update { it.copy(suggestions = it.suggestions.copy(fromPlaysCard = false)) }) {
+                toasts.show(notSaved)
+                return@launch
+            }
+            val undo = resources.getString(R.string.player_undo)
+            var said = Toast(resources.getString(R.string.insights_from_plays_ended), R.drawable.ic_visibility_off, action = undo)
+            // Nothing else brings the card back, so an Undo that can't be saved is offered again.
+            while (toasts.show(said) && !store.update { it.copy(suggestions = it.suggestions.copy(fromPlaysCard = true)) }) said = notSaved.copy(action = undo)
+        }
+    }
     val list = rememberLazyListState()
     // The cards that came on screen, so none arrives twice; kept while the page is.
     val arrived = remember { HashSet<String>() }
+    // Seen now: For you's page may be gone by the time the stats are read and the row is there.
+    val fromForYou = remember { Kept(forYouPages > 0) }
     var picture by rememberSaveable { mutableStateOf<Picture?>(null) }
     var counting by rememberSaveable { mutableStateOf(false) }
     if (onBack == null) ReselectToTop(nav.state.reselectsOf(DockTab.INSIGHTS)) { list.animateScrollToItem(0) }
@@ -158,8 +187,11 @@ private fun InsightsPage(onBack: (() -> Unit)?, onOpen: (Page) -> Unit) {
     ) { padding ->
         val reduced = LocalReducedMotion.current
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 28.dp)) {
-            if (page == null) return@LazyColumn
-            insightsCards(page, list, arrived, settings, onOpen, sheets::openSong, { picture = it }, reduced)
+            // The page read the settings too, so they are here with it: no card comes in above others for want of them.
+            if (page == null || stored == null) return@LazyColumn
+            val shown = page.copy(cards = page.cards.copy(fromPlays = if (asked) fromPlays ?: StatsGraph.stats(context).lastFromPlays else emptyList()))
+            // sheets::openSong is another each time: by that alone From your plays' words follow the day as it turns.
+            insightsCards(shown, list, arrived, tab, onBack == null, fromForYou, settings, onOpen, sheets::openSong, { picture = it }, endFromPlays, reduced)
         }
     }
     picture?.let { kind -> page?.let { PictureSheet(kind, it, settings) { picture = null } } }
@@ -170,16 +202,18 @@ private fun InsightsPage(onBack: (() -> Unit)?, onOpen: (Page) -> Unit) {
 }
 
 /** A card of the Insights page, in the page's order ([insightsCardsOf]). */
-enum class InsightsCardKind { STORIES, TIME, EMPTY, FOR_YOU, DAYS, CLOCK, ARTISTS, SONGS, ALBUMS, TASTE, HOW, MOMENTS, FOUND, FRIENDS, CAMP, LYRICS, SEARCHES, OUTPUTS, SPOKEN, LIBRARY, TRAITS, MILESTONES, PRIVATE }
+enum class InsightsCardKind { STORIES, TIME, EMPTY, FOR_YOU, FROM_PLAYS, DAYS, CLOCK, ARTISTS, SONGS, ALBUMS, TASTE, HOW, MOMENTS, FOUND, FRIENDS, CAMP, LYRICS, SEARCHES, OUTPUTS, SPOKEN, LIBRARY, TRAITS, MILESTONES, PRIVATE }
 
 /**
- * The cards [cards] shows, in the page's order (the approved mockup's), each only with enough behind it: no empty boxes.
- * The stories row follows its rings (this month's and this year's own time, the recaps), not the period's time; with no
- * time in the period, the empty state stands in for your time and For you.
+ * The cards [cards] shows, in the page's order (the approved mockup's, with From your plays after For you), each only with
+ * enough behind it: no empty boxes. The stories row follows its rings (this month's and this year's own time, the
+ * recaps), not the period's time; with no time in the period, the empty state stands in for your time, For you and From
+ * your plays.
  */
 fun insightsCardsOf(cards: InsightsCards): List<InsightsCardKind> = buildList {
     if (cards.monthSoFar != null || cards.yearSoFar != null || cards.recaps.isNotEmpty()) add(InsightsCardKind.STORIES)
     if (cards.time != null) addAll(listOf(InsightsCardKind.TIME, InsightsCardKind.FOR_YOU)) else add(InsightsCardKind.EMPTY)
+    if (cards.time != null && cards.fromPlays.isNotEmpty()) add(InsightsCardKind.FROM_PLAYS)
     if (cards.days != null) add(InsightsCardKind.DAYS)
     if (cards.clock != null) add(InsightsCardKind.CLOCK)
     if (cards.artists?.rows.orEmpty().isNotEmpty()) add(InsightsCardKind.ARTISTS)
@@ -203,7 +237,7 @@ fun insightsCardsOf(cards: InsightsCards): List<InsightsCardKind> = buildList {
 
 /**
  * The page's cards in the mockup's order, each only when its period has enough of it, each arriving as it scrolls in
- * ([Arriving]): the stories row, your time, For you, every day you listened, your day on a record, the top artists,
+ * ([Arriving]): the stories row, your time, For you, from your plays, every day you listened, your day on a record, the top artists,
  * songs and albums, your taste, how you listen, moments, new to you, you and your friends, Camp, read along with new
  * favourites and your searches, where you listen with top playlists, books and podcasts, your library, your listening
  * type, milestones and badges, and where it all comes from. With nothing heard in the period, the empty state in place of the time.
@@ -213,10 +247,14 @@ private fun LazyListScope.insightsCards(
     page: InsightsPage,
     list: LazyListState,
     arrived: MutableSet<String>,
+    tab: DockTab,
+    root: Boolean,
+    fromForYou: Kept<Boolean>,
     settings: Settings,
     onOpen: (Page) -> Unit,
     onSong: (SongRef) -> Unit,
     onPicture: (Picture) -> Unit,
+    onEndFromPlays: () -> Unit,
     reduced: Boolean,
 ) {
     val cards = page.cards
@@ -226,7 +264,7 @@ private fun LazyListScope.insightsCards(
             when (key) {
                 InsightsCardKind.STORIES -> StoriesRow(page, rowMotion(reduced))
                 InsightsCardKind.EMPTY -> EmptyState(EmptyArt.Icon(R.drawable.ic_bar_chart), stringResource(R.string.stats_empty_title), rowMotion(reduced), text = stringResource(R.string.stats_empty_text))
-                InsightsCardKind.FOR_YOU -> ForYouInsights(rowMotion(reduced))
+                InsightsCardKind.FOR_YOU -> ForYouInsights(tab, rowMotion(reduced), Page.Listening.takeUnless { root }, fromForYou)
                 InsightsCardKind.PRIVATE -> Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = rowMotion(reduced).padding(start = ScreenPadding + 8.dp, end = ScreenPadding + 8.dp, top = 20.dp),
@@ -238,6 +276,7 @@ private fun LazyListScope.insightsCards(
                 else -> Arriving(key.name, list, arrived, period.kind, rowMotion(reduced).padding(top = 12.dp)) {
                     when (key) {
                         InsightsCardKind.TIME -> cards.time?.let { YourTime(it, period) { onPicture(Picture.SUMMARY) } }
+                        InsightsCardKind.FROM_PLAYS -> FromYourPlays(cards.fromPlays, onSong, onEndFromPlays)
                         InsightsCardKind.DAYS -> cards.days?.let { EveryDay(it, period) }
                         InsightsCardKind.CLOCK -> cards.clock?.let { DayOnARecord(it) }
                         InsightsCardKind.ARTISTS -> cards.artists?.let { TopArtists(it, period, onOpen) }

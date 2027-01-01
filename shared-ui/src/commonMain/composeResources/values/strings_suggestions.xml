@@ -6,9 +6,9 @@
     <string name="set_smart_shuffle">Smart shuffle</string>
     <string name="set_smart_shuffle_detail">Tap Shuffle twice in the player</string>
     <string name="set_adventure">How adventurous</string>
-    <string name="set_adventure_detail">Where your mix starts</string>
+    <string name="set_adventure_detail">Your mix</string>
     <string name="set_reasons">Show reasons</string>
-    <string name="set_reasons_detail">A line under each suggestion</string>
+    <string name="set_reasons_detail">Shown when one thing stood out</string>
     <string name="set_weekly">Weekly mix</string>
     <string name="set_weekly_detail">A new mix of 30 songs each week</string>
     <string name="set_weekly_day">Mix day</string>
@@ -18,5 +18,5 @@
     <string name="set_never">Songs you said never to suggest</string>
     <string name="set_health">Suggestions health</string>
     <string name="never_sentence">Songs you said never to suggest. KJB leaves them out of Autoplay, Smart shuffle, For you and More like this. They still play when you pick them.</string>
-    <string name="health_sentence">Your last 30 days, worked out on your phone.</string>
+    <string name="health_sentence">A simple look at your last 30 days of plays, worked out on your phone.</string>
 </resources>

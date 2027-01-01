@@ -844,6 +844,9 @@ class TvScreensTest {
         room.volumeMs = 2_000
         for (volume in 31..32) key(volume, tenths = 6)
         hears("the slow TV") { room.volume == 32 && casting.volume.value == 32 / 60f }
+        // A key's number stands on the phone before the TV tells it; its remote's only after.
+        room.volume = 33
+        hears("its remote") { casting.volume.value == 33 / 60f }
         noMore(0)
         assertEquals("it follows", null, fixed())
 

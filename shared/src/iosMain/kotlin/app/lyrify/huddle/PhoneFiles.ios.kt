@@ -70,7 +70,7 @@ internal class IosPhoneFiles(
     private val queues: Flow<QueueBook?>,
     /** The playlists and Favourites; null while they cannot be read. */
     private val playlists: Flow<PlaylistsState?>,
-    /** A change made in them; false when it was not stored. */
+    /** A change made in them, with no other change of them meanwhile; false when it was not stored. */
     private val updateLists: suspend ((PlaylistsState) -> PlaylistsState) -> Boolean,
 ) : FilePhone {
     private val keys = ContentKeys()

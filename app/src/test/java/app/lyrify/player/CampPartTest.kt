@@ -466,6 +466,7 @@ class CampPartTest {
                 override val files: CampFiles get() = error("no files")
                 override suspend fun decoded(hash: String, durationMs: Long) {}
                 override fun prepares(ms: Long, seekMs: Long) {}
+                override fun chose(path: String) = true
             }, follower, real.scope, { 0 }, {}, {}, {}) {}
             // The host's move made, held silent for its start, and ready.
             real.engine.load(listOf(Projected(1, tones(1).single())), 0, 0)
@@ -779,6 +780,8 @@ class CampPartTest {
                 override suspend fun decoded(hash: String, durationMs: Long) {}
 
                 override fun prepares(ms: Long, seekMs: Long) {}
+
+                override fun chose(path: String) = true
             }
             // The host's own move made as CampPart makes it (ss1).
             val make = { move: HostMove ->
@@ -1902,7 +1905,7 @@ class CampPartTest {
         assertFalse(campCopy(view, own, playing = false))
         // Rejoin: the follower puts the Camp's song on in a new copy, the song after it next; the edited queue keeps all four.
         view = CampView(phase = CampPhase.LISTENING, campId = "c")
-        made.campWrite(Move.PICK) { book -> book.playAlong(songs[0], 0, camp, now = 2).let { it.copy(book = it.book.campNext(it.book.currentId!!, songs[1]) ?: it.book) } }
+        made.campWrite(Move.PICK) { book -> book.playAlong(songs[0], 0, camp, now = 2).let { it.copy(book = it.book.campNext(it.book.currentId!!, songs[1]) { false } ?: it.book) } }
         val book = made.book.value
         assertTrue(book.currentId != id)
         assertEquals(camp, book.current!!.source)
@@ -1944,7 +1947,7 @@ class CampPartTest {
         assertTrue("shuffled at once", made.book.value.queue(id)!!.unshuffled != null)
         // Rejoin: the follower puts the Camp's song on in a new copy; this one stays whole in Recent.
         view = CampView(phase = CampPhase.LISTENING, campId = "c")
-        made.campWrite(Move.PICK) { book -> book.playAlong(songs[0], 0, camp, now = 2).let { it.copy(book = it.book.campNext(it.book.currentId!!, songs[1]) ?: it.book) } }
+        made.campWrite(Move.PICK) { book -> book.playAlong(songs[0], 0, camp, now = 2).let { it.copy(book = it.book.campNext(it.book.currentId!!, songs[1]) { false } ?: it.book) } }
         val book = made.book.value
         assertTrue(book.currentId != id)
         assertEquals(camp, book.current!!.source)
@@ -2579,11 +2582,11 @@ class CampPartTest {
         val (lantern, bell, ferry) = listOf(song("Paper Lantern"), song("Brass Bell"), song("Night Ferry")).map { it.ref }
         // Its player ran on into the bell at the lantern's end, a moment before its Camp's line did.
         val ranOn = QueueBook().play(listOf(lantern, bell), 1, camp, now = 1).book
-        val ended = ranOn.playNext(campPlaysOn(listOf(lantern, bell, ferry), bell.path), camp, now = 2)!!.book
+        val ended = ranOn.campEnd(listOf(lantern, bell, ferry), emptySet(), camp, now = 2)
         assertEquals(listOf(lantern, bell, ferry), ended.current!!.items.map { it.song })
         assertEquals(1, ended.current!!.index)
         val inStep = QueueBook().play(listOf(lantern, bell), 0, camp, now = 1).book
-        val onLantern = inStep.playNext(campPlaysOn(listOf(lantern, bell, ferry), lantern.path), camp, now = 2)!!.book
+        val onLantern = inStep.campEnd(listOf(lantern, bell, ferry), emptySet(), camp, now = 2)
         assertEquals(listOf(lantern, bell, ferry), onLantern.current!!.items.map { it.song })
         assertEquals(0, onLantern.current!!.index)
     }

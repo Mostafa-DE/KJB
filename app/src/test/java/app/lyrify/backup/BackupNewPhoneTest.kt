@@ -32,6 +32,7 @@ import app.lyrify.player.SongState
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.settings.AdvancedSettings
+import app.lyrify.settings.Adventure
 import app.lyrify.settings.AudioSettings
 import app.lyrify.settings.BackupSettings
 import app.lyrify.settings.ConnectDevice
@@ -53,6 +54,7 @@ import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.PlayerUiSettings
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SortAlbums
 import app.lyrify.settings.SortArtists
 import app.lyrify.settings.SortSongs
@@ -874,6 +876,28 @@ class BackupNewPhoneTest {
         // Version 1 had Playlists last among the Library tabs: it moves right after Songs, as on disk.
         val tabs = restoreSettings("""{"version":1,"library":{"tabs":[{"tab":"SONGS","shown":true},{"tab":"ALBUMS","shown":true},{"tab":"PLAYLISTS","shown":true}]}}""").library.tabs
         assertEquals(listOf(LibraryTab.SONGS, LibraryTab.PLAYLISTS, LibraryTab.ALBUMS), tabs.take(3).map { it.tab })
+    }
+
+    @Test
+    fun `From your plays, ended, stays ended on a new phone, and a backup of 4_7_0, which has no word of it, leaves it as the phone has it`() {
+        val phone = newPhone()
+        move(old = oldPhone().apply { settings = settings.copy(suggestions = settings.suggestions.copy(fromPlaysCard = false)) }, phone = phone)
+        assertEquals("ended on the old phone", false, phone.settings.suggestions.fromPlaysCard)
+        // 4.7.0's own text of its suggestions.
+        val before = """{"version":7,"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":true,"forYouCard":false,"soundPaused":false,"forYouHiddenUntil":null,"never":[],"notNow":[],"weeklyMix":true,"weeklyDay":"MONDAY","weeklyNotify":false,"weeklyHiddenUntil":null}}"""
+        for (shown in listOf(true, false)) {
+            val mine = mine.copy(suggestions = mine.suggestions.copy(fromPlaysCard = shown))
+            assertEquals("shown: $shown", mine.copy(suggestions = mine.suggestions.copy(autoplay = false, adventure = Adventure.DISCOVER, forYouCard = false)), restoreSettings(before, phone = mine))
+        }
+        assertEquals("4.7.0's settings after the update", true, SettingsJson.decode(before)?.suggestions?.fromPlaysCard)
+    }
+
+    @Test
+    fun `From your plays, ended on the phone or in the backup, stays ended`() {
+        for (onPhone in listOf(true, false)) for (inBackup in listOf(true, false)) {
+            val restored = restoreSettings("""{"version":7,"suggestions":{"fromPlaysCard":$inBackup}}""", phone = mine.copy(suggestions = mine.suggestions.copy(fromPlaysCard = onPhone)))
+            assertEquals("on the phone $onPhone, in the backup $inBackup", onPhone && inBackup, restored.suggestions.fromPlaysCard)
+        }
     }
 
     @Test

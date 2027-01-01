@@ -103,6 +103,9 @@ class PlayLogTest {
         // Its real minutes when kept (none from before they were: 3.1.1's), none below 0.
         assertEquals(45_000L, storedPlayOf(path, T0, 12, 60_000, 1, 200_000, 60_000, "0-60000", clockMs = 45_000)?.play?.clockMs)
         assertEquals(0L, storedPlayOf(path, T0, 12, 60_000, 1, 200_000, 60_000, "0-60000", clockMs = -4)?.play?.clockMs)
+        // How much of the song it covered, the same way.
+        assertEquals(50_000L, storedPlayOf(path, T0, 12, 60_000, 1, 200_000, 60_000, "0-60000", coveredMs = 50_000)?.play?.coveredMs)
+        assertEquals(0L, storedPlayOf(path, T0, 12, 60_000, 1, 200_000, 60_000, "0-60000", coveredMs = -4)?.play?.coveredMs)
         assertNull(storedPlayOf(" ", T0, 12, 60_000, 1, 200_000, 60_000, "0-60000"))
         assertNull(storedPlayOf(path, null, 12, 60_000, 1, 200_000, 60_000, "0-60000"))
         assertNull(storedPlayOf(path, 0, 12, 60_000, 1, 200_000, 60_000, "0-60000"))
@@ -124,7 +127,8 @@ class PlayLogTest {
     fun `every step only adds, and runs safely again after a downgrade`() {
         PlaysSchema.STEPS.flatten().forEach { sql ->
             val words = sql.uppercase()
-            assertFalse(sql, "DROP " in words || "DELETE " in words)
+            // Nothing goes but step 14's trigger, which the statement after it makes again.
+            assertFalse(sql, ("DROP " in words && words != "DROP TRIGGER IF EXISTS PLAYS_WRITTEN_CHANGED") || "DELETE " in words)
             if (words.startsWith("CREATE ")) assertTrue(sql, "IF NOT EXISTS" in words)
             // A column added is left out where the table has it ([PlaysSchema.upgrade] with what it has): the plays', and
             // since version 9 the offers' (the similarity each came from, KJB 4.2 sa1), and since version 11 a Camp's host,
@@ -141,10 +145,10 @@ class PlayLogTest {
     fun `an upgrade leaves out the columns a table has already, and adds those it lacks`() {
         val added = PlaysSchema.upgrade(2, PlaysSchema.VERSION).filter { it.startsWith("ALTER ") }
         // Steps 3, 4, 7 and 8 (seeks, replay, suggested: KJB 4.2) add 14 columns to the plays, step 9 one to the offers, step
-        // 11 three to the Camps, step 13 one to the cards, step 14 one to the plays.
-        assertEquals(20, added.size)
+        // 11 three to the Camps, step 13 one to the cards, steps 14 and 15 one each to the plays.
+        assertEquals(21, added.size)
         // A file a newer KJB left, then 3.1.0 kept: every column there, so no column is added twice.
-        val all = setOf("path", "started_at", "started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested", "written")
+        val all = setOf("path", "started_at", "started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested", "written", "covered_ms")
         assertEquals(
             PlaysSchema.upgrade(2, PlaysSchema.VERSION) - added.toSet(),
             PlaysSchema.upgrade(2, PlaysSchema.VERSION) {
@@ -251,7 +255,6 @@ class PlayLogTest {
 
     @Test
     fun `step 14 numbers each play with the log's write that last changed it, never a number used before, and every way ends at one schema`() = runBlocking {
-        assertEquals(14, PlaysSchema.VERSION)
         val fresh = JdbcPlayLog()
         val from13 = JdbcPlayLog(version = 13)
         try {
@@ -296,6 +299,55 @@ class PlayLogTest {
             log.update("UPDATE plays SET heard_ms = ?, counted = ? WHERE path = ? AND started_at = ?", 120_000, 1, path, T0)
             assertEquals(3L, log.writes())
             assertEquals(listOf(120_000L), log.written(2, 0)!!.map { it.heardMs })
+        }
+    }
+
+    @Test
+    fun `step 15 adds how much of the song each play covered, none on the plays from before, numbers its change too, and every way ends at one schema`() = runBlocking {
+        val fresh = JdbcPlayLog()
+        val from14 = JdbcPlayLog(version = 14)
+        try {
+            from14.update("INSERT INTO plays (path, started_at, heard_ms, counted, clock_ms) VALUES (?, ?, ?, ?, ?)", path, T0, 60_000, 1, 58_000)
+            from14.upgrade(14, PlaysSchema.VERSION)
+            assertEquals(listOf(LoggedPlay(SongRef(path), T0, 60_000, counted = true, clockMs = 58_000)), from14.all())
+            assertEquals("the step itself writes no play", 1L, from14.writes())
+            from14.update("UPDATE plays SET covered_ms = ? WHERE path = ? AND started_at = ?", 40_000, path, T0)
+            assertEquals(2L, from14.writes())
+            assertEquals(listOf(40_000L), from14.written(1, 0)!!.map { it.coveredMs })
+            // The step again, as after a downgrade.
+            from14.upgrade(14, PlaysSchema.VERSION)
+            assertEquals(2L, from14.writes())
+            assertEquals(listOf(40_000L), from14.all().map { it.coveredMs })
+            from14.update("UPDATE plays SET covered_ms = ?, heard_ms = ? WHERE path = ? AND started_at = ?", 50_000, 70_000, path, T0)
+            assertEquals("one change, one write", 3L, from14.writes())
+            assertEquals(schema(fresh), schema(from14))
+
+            fresh.put(LoggedPlay(SongRef(path), T0, 60_000, counted = false))
+            fresh.update("UPDATE plays SET covered_ms = ? WHERE path = ? AND started_at = ?", 40_000, path, T0)
+            assertEquals(2L, fresh.writes())
+        } finally {
+            listOf(fresh, from14).forEach(JdbcPlayLog::close)
+        }
+    }
+
+    @Test
+    fun `step 16 keeps every row of a 4_6_0 and a 4_7_0 file and of one at 15, once more after a downgrade too, and every way ends at one schema`() {
+        assertEquals(16, PlaysSchema.VERSION)
+        assertEquals("one at 15 gets step 16 alone", PlaysSchema.STEPS[15], PlaysSchema.upgrade(15, 16))
+        for (version in listOf(12, 14, 15)) JdbcPlayLog(version = version).use { old ->
+            val columns = (tables(old) - "sqlite_sequence").associateWith { old.columns(it).toList() }
+            assertEquals("at $version: what a play covered, what was offered", (version == 15) to false, ("covered_ms" in columns.getValue("plays")) to ("offers" in columns))
+            fun rows() = columns.mapValues { (table, names) -> old.query("SELECT ${names.joinToString()} FROM $table") { rows -> buildList { while (rows.next()) add(names.indices.map { rows.getString(it + 1) }) } } }
+            (columns - "play_writes").forEach { (table, names) -> old.update("INSERT INTO $table (${names.joinToString()}) VALUES (${names.joinToString { "1" }})") }
+            // It has its one row from the start.
+            if ("play_writes" in columns) old.update("UPDATE play_writes SET n = 7")
+            val before = rows()
+            assertEquals("a row in each", columns.mapValues { 1 }, before.mapValues { it.value.size })
+            repeat(2) {
+                old.upgrade(version, PlaysSchema.VERSION)
+                assertEquals("from $version", before, rows())
+            }
+            assertEquals(JdbcPlayLog().use(::schema), schema(old))
         }
     }
 

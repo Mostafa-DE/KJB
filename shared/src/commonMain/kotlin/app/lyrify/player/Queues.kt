@@ -2,6 +2,7 @@ package app.lyrify.player
 
 import app.lyrify.huddle.SONG_FILE_SCHEME
 import app.lyrify.library.SongRef
+import app.lyrify.stats.StartedBy
 import kotlin.random.Random
 
 /** "Repeat": one setting for the whole app, kept in `playback.json`. */
@@ -9,10 +10,22 @@ enum class Repeat { OFF, ALL, ONE }
 
 /**
  * One song in a queue. [uid] is the item's own for the queue's life (reorders, Shuffle, Undo); [sourceIndex] its place in
- * the list the queue came from, null for songs added with Play next or Add to queue; [playNext] while a Play next song
- * still waits its turn; [suggested] when a suggestion put it there, not the user (v4).
+ * the list the queue came from, null for songs added with Play next or Add to queue, till one is tapped at the friend's
+ * whose queue it is ([QueueBook.playAlong]); [playNext] while a Play next song still waits its turn; [suggested] when a
+ * suggestion put it there, not the user (v4); [placed] once the user moved, added or put back that suggestion: it stays as
+ * the others are picked again. On a song no suggestion put there it says that others chose it, in a Camp ([theirs]).
  */
-data class QueueItem(val uid: Long, val song: SongRef, val sourceIndex: Int? = null, val playNext: Boolean = false, val suggested: Suggested? = null)
+data class QueueItem(
+    val uid: Long,
+    val song: SongRef,
+    val sourceIndex: Int? = null,
+    val playNext: Boolean = false,
+    val suggested: Suggested? = null,
+    val placed: Boolean = false,
+) {
+    /** A Camp put this song here and others chose it: a friend, its host or Autoplay. Until the user adds it or plays it next. */
+    val theirs: Boolean get() = placed && suggested == null
+}
 
 /**
  * What put a song in a queue without the user picking it: Autoplay after the queue's end, Smart shuffle among its songs,
@@ -30,7 +43,7 @@ enum class ShuffleStep { OFF, SHUFFLE, SMART }
  * [startedAt] is when it was made, [updatedAt] when it last played or was left, wall-clock millis. [smart]: Smart shuffle
  * is on, so suggestions are mixed in among its songs (only while shuffled). [mood]: Keep this mood is on, from the song
  * at that path (its seed, KJB 4.2): songs like it come right after the song playing, picked again as the user keeps or
- * skips them.
+ * skips them. [takenOut]: the paths of the songs the user removed, but for those Undo put back; not in the file.
  */
 data class Queue(
     val id: String,
@@ -44,6 +57,7 @@ data class Queue(
     val startedAt: Long = 0,
     val smart: Boolean = false,
     val mood: String? = null,
+    val takenOut: Set<String> = emptySet(),
 ) {
     val shuffled: Boolean get() = unshuffled != null
 
@@ -57,8 +71,14 @@ data class Queue(
 
     val current: QueueItem? get() = items.getOrNull(index)
 
+    /** The paths suggestions leave alone here: the queue's own songs, and those the user took out of it. */
+    val notToSuggest: Set<String> get() = items.mapTo(HashSet(takenOut)) { it.song.path }
+
     /** Whether [item] is a suggestion (v4): one a suggestion put here, or a song of a list KJB suggested, not one added to it. */
     fun suggests(item: QueueItem): Boolean = item.suggested != null || (source.kind == SourceKind.SUGGESTIONS && item.sourceIndex != null)
+
+    /** Whether the user did not choose [item]: others did, in a Camp or as a friend's own here, or a suggestion they did not place. */
+    fun othersChose(item: QueueItem): Boolean = item.theirs || source.kind == SourceKind.HUDDLE && item.sourceIndex != null || suggests(item) && !item.placed
 
     /** Whether this queue came from the place [other] names: the same kind and key, whatever the name says now. */
     fun from(other: QueueSource): Boolean = source.kind == other.kind && source.key == other.key
@@ -69,6 +89,19 @@ data class Queue(
  * off, so nothing offers Shuffle, Repeat or Keep this mood on it. Once that Camp is over it is a queue like any other.
  */
 fun onLiveCamp(queue: Queue?, liveCamp: String?): Boolean = queue?.source?.let { it.kind == SourceKind.CAMP && it.key == liveCamp } == true
+
+/**
+ * The kind of list the play log keeps for a play of [item] in [queue], begun [by]: the queue's, but a Camp's for a song
+ * others chose there ([QueueItem.theirs]), unless the user picked it now, and this phone's own picked songs where nobody
+ * else chose it: any other song of a Camp's queue once that Camp is over ([liveCamp], [onLiveCamp]), and in a friend's
+ * queue one that isn't theirs (added here, or a suggestion: no [QueueItem.sourceIndex]).
+ */
+fun loggedKind(queue: Queue, item: QueueItem, by: StartedBy, liveCamp: String?): SourceKind = when {
+    item.theirs && by != StartedBy.PICKED -> SourceKind.CAMP
+    queue.source.kind == SourceKind.CAMP -> if (onLiveCamp(queue, liveCamp)) SourceKind.CAMP else SourceKind.PICKED
+    queue.source.kind == SourceKind.HUDDLE -> if (item.sourceIndex != null) SourceKind.HUDDLE else SourceKind.PICKED
+    else -> queue.source.kind
+}
 
 /** A change that may have moved the queue left into Recent ([toRecent]), for the one-time "Your last queue is in Recent". */
 data class Switched(val book: QueueBook, val toRecent: Boolean)
@@ -147,8 +180,8 @@ data class QueueBook(
      * A friend's song from [positionMs] (Huddle's Play from the top, and a Camp's), in that friend's one queue
      * ([source], user 2026-11-25): playing or in Recent, it plays again with [song] where it is in it, else added at its
      * end ([addTo]), under the friend's name and key as you see them now; with none, a new queue of the song. Their queue
-     * from before 4.1 counts too, keyed by the friend's id and their play's time. The queue left goes to Recent as from a
-     * tap ([switchTo]).
+     * from before 4.1 counts too, keyed by the friend's id and their play's time. A friend's song has its place among
+     * theirs ([QueueItem.sourceIndex]), also when the user had added it. The queue left goes to Recent as from a tap ([switchTo]).
      */
     fun playAlong(song: SongRef, positionMs: Long, source: QueueSource, now: Long): Switched {
         val before = source.key.removePrefix("friend:") + ":"
@@ -156,7 +189,10 @@ data class QueueBook(
         val moved = if (theirs == null) {
             play(listOf(song), 0, source, now)
         } else {
-            val added = addTo(theirs, listOf(song))!!.book.edit(theirs) { it.copy(source = source) }
+            val added = addTo(theirs, listOf(song))!!.book.edit(theirs) { queue ->
+                val place = if (source.kind == SourceKind.HUDDLE) queue.items.maxOf { it.sourceIndex ?: -1 } + 1 else null
+                queue.copy(source = source, items = queue.items.map { if (it.song.path == song.path) it.copy(sourceIndex = it.sourceIndex ?: place) else it })
+            }
             added.jumpTo(theirs, added.queue(theirs)!!.items.indexOfFirst { it.song.path == song.path }, now)
         }
         return moved.copy(book = moved.book.place(moved.book.current!!.index, positionMs))
@@ -193,47 +229,65 @@ data class QueueBook(
 
     /**
      * [songs] at the end of queue [queueId], in their order, without the ones it holds already: a queue never holds a song
-     * twice. A queue that is not playing changes and nothing else does. Null when there is no such queue.
+     * twice; a suggestion among those stays where it is, placed by the user from then on, and so does a song others chose
+     * ([QueueItem.theirs]), the user's own from then on. A queue that is not playing changes and nothing else does. Null
+     * when there is no such queue.
      */
     fun addTo(queueId: String, songs: List<SongRef>): Added? {
         val queue = queue(queueId) ?: return null
         val all = songs.distinctBy { it.path }
+        val paths = all.mapTo(HashSet()) { it.path }
+        val held = queue.items.placed(paths).map { if (it.theirs && it.song.path in paths) it.copy(placed = false) else it }
         val have = queue.items.map { it.song.path }.toSet()
         val add = all.filterNot { it.path in have }
-        if (add.isEmpty()) return Added(this, queueId, added = 0, already = all.size, uids = emptyList())
+        if (add.isEmpty()) return Added(edit(queueId) { it.copy(items = held) }, queueId, added = 0, already = all.size, uids = emptyList())
         val items = add.mapIndexed { i, song -> QueueItem(nextUid + i, song) }
         val uids = items.map { it.uid }
-        val book = edit(queueId) { it.copy(items = it.items + items, unshuffled = it.unshuffled?.plus(uids)) }
+        val book = edit(queueId) { it.copy(items = held + items, unshuffled = it.unshuffled?.plus(uids)) }
         return Added(book.copy(nextUid = nextUid + items.size), queueId, add.size, all.size - add.size, uids)
     }
 
     /**
      * A live Camp's queue [queueId] as the Camp goes on (player/CampPart.kt): its song playing, then exactly the Camp's
      * [next] song, or none. An earlier copy of [next] moves there (a queue never holds a song twice), the songs after the
-     * one playing that the Camp no longer plays next go, and the song playing stays as it is. Null when nothing changes.
+     * one playing that the Camp no longer plays next go, and the song playing keeps its place. A mood kept there
+     * ([Queue.mood]) is off: the songs are the Camp's. Each of the two says at once whether others chose it ([theirs],
+     * [QueueItem.theirs]), so it does too once the Camp is over, also the suggestion playing as it started. Null when
+     * nothing changes.
      */
-    fun campNext(queueId: String, next: SongRef?): QueueBook? {
+    fun campNext(queueId: String, next: SongRef?, theirs: (SongRef) -> Boolean): QueueBook? {
         val queue = queue(queueId) ?: return null
         val playing = queue.current ?: return null
         val moved = queue.items.firstOrNull { it.uid != playing.uid && it.song.path == next?.path }
         val kept = queue.items.take(queue.index + 1).filter { it !== moved }
         val added = next?.takeIf { it.path != playing.song.path && moved == null }?.let { QueueItem(nextUid, it) }
-        val items = kept + listOfNotNull(moved ?: added)
-        if (items == queue.items) return null
+        val items = (kept + listOfNotNull(moved ?: added)).map { if (it.uid == playing.uid || it.song.path == next?.path) it.copy(suggested = null, placed = theirs(it.song)) else it }
+        if (items == queue.items && queue.mood == null) return null
         val uids = items.mapTo(HashSet()) { it.uid }
-        val book = edit(queueId) { it.copy(items = items, index = kept.lastIndex, unshuffled = it.unshuffled?.filter { uid -> uid in uids }?.plus(listOfNotNull(added?.uid))) }
+        val book = edit(queueId) { it.copy(items = items, index = kept.lastIndex, unshuffled = it.unshuffled?.filter { uid -> uid in uids }?.plus(listOfNotNull(added?.uid)), mood = null) }
         return if (added == null) book else book.copy(nextUid = nextUid + 1)
     }
 
     /**
-     * A Camp's [songs] left at its End (5.2): at the end of its queue from [source] in Recent that is not playing, each once,
-     * else a new queue of them at the front of Recent. The queue playing stays as it is, the Camp's own too (its host on its
-     * own in it), and so does one the user saved.
+     * A Camp's [songs], the one it names now first, played on with here at its End (5.2): those after the song playing
+     * ([campPlaysOn]) go where Play next puts them ([picked] without a queue), but none waits as one: the user picked none.
+     * Others chose those at [theirs] ([QueueItem.theirs]).
      */
-    fun campLeft(songs: List<SongRef>, source: QueueSource, now: Long): QueueBook {
-        queues.lastOrNull { it.from(source) && it.id != currentId && it.id in recent }?.let { return addTo(it.id, songs)!!.book }
+    fun campEnd(songs: List<SongRef>, theirs: Set<String>, picked: QueueSource, now: Long): QueueBook {
+        val book = playNext(campPlaysOn(songs, current?.current?.song?.path), picked, now)?.book ?: this
+        return book.campOver(book.currentId ?: return this, songs, theirs)
+    }
+
+    /**
+     * A Camp's [songs] left at its End (5.2): at the end of its queue from [source] in Recent that is not playing, each once,
+     * else a new queue of them at the front of Recent. Others chose those at [theirs]. The queue playing stays as it is, the
+     * Camp's own too (its host on its own in it), and so does one the user saved.
+     */
+    fun campLeft(songs: List<SongRef>, source: QueueSource, now: Long, theirs: Set<String> = emptySet()): QueueBook {
+        queues.lastOrNull { it.from(source) && it.id != currentId && it.id in recent }?.let { return addTo(it.id, songs)!!.book.campOver(it.id, songs, theirs) }
         if (songs.isEmpty()) return this
-        val (book, queue) = made(source, songs, startPath = null, now, shuffle = null)
+        val (made, queue) = made(source, songs, startPath = null, now, shuffle = null)
+        val book = made.campOver(queue.id, songs, theirs)
         val kept = recentKept(listOf(queue.id) + recent) { book.queue(it)?.items?.size ?: 0 }
         return book.copy(recent = kept).dropped(recent.toSet() - kept.toSet(), evenCurrent = false)
     }
@@ -276,7 +330,7 @@ data class QueueBook(
         val queue = queue(queueId) ?: return this
         if (from == to || from !in queue.items.indices || to !in queue.items.indices) return this
         val currentUid = queue.current?.uid
-        val items = queue.items.toMutableList().apply { add(to, removeAt(from)) }
+        val items = queue.items.placed(setOf(queue.items[from].song.path)).toMutableList().apply { add(to, removeAt(from)) }
         return edit(queueId) { it.copy(items = items, index = items.indexOfFirst { item -> item.uid == currentUid }.coerceAtLeast(0)) }
     }
 
@@ -298,7 +352,7 @@ data class QueueBook(
             else -> queue.index
         }
         val book = edit(queueId) {
-            it.copy(items = items, index = index, positionMs = if (current) 0 else it.positionMs, unshuffled = it.unshuffled?.minus(uid))
+            it.copy(items = items, index = index, positionMs = if (current) 0 else it.positionMs, unshuffled = it.unshuffled?.minus(uid), takenOut = it.takenOut + item.song.path)
         }
         val moved = if (current && queueId == currentId) book.copy(jumps = jumps + 1, leftJumps = leftJumps + 1) else book
         return Removed(moved, queueId, item, at, queueGone = false, order = queue.unshuffled ?: queue.items.map { it.uid })
@@ -318,7 +372,8 @@ data class QueueBook(
         val i = order.indexOf(item.uid)
         val before = order.take(i.coerceAtLeast(0)).toSet()
         val after = if (i < 0) emptySet() else order.drop(i + 1).toSet()
-        if (queue.items.any { it.uid == item.uid || (it.song.path == item.song.path && it.uid !in before && it.uid !in after) }) return this
+        val back = setOf(item.song.path)
+        if (queue.items.any { it.uid == item.uid || (it.song.path == item.song.path && it.uid !in before && it.uid !in after) }) return edit(queueId) { it.copy(items = it.items.placed(back)) }
         val next = queue.items.indexOfFirst { it.uid in after }
         val last = queue.items.indexOfLast { it.uid in before } + 1
         val place = when {
@@ -326,11 +381,11 @@ data class QueueBook(
             next >= last -> next
             else -> maxOf(last, queue.index + 1).let { p -> p + queue.items.drop(p).takeWhile { it.playNext || it.suggested == Suggested.MOOD }.size }
         }
-        val items = queue.items.take(place) + item + queue.items.drop(place)
+        val items = (queue.items.take(place) + item + queue.items.drop(place)).placed(back)
         val unshuffled = queue.unshuffled?.let { uids ->
             if (i < 0) uids else uids.toMutableList().apply { add(uids.indexOfFirst { it in after }.takeIf { it >= 0 } ?: (uids.indexOfLast { it in before } + 1), item.uid) }
         }
-        return edit(queueId) { it.copy(items = items, index = if (place <= it.index) it.index + 1 else it.index, unshuffled = unshuffled) }
+        return edit(queueId) { it.copy(items = items, index = if (place <= it.index) it.index + 1 else it.index, unshuffled = unshuffled, takenOut = it.takenOut - back) }
     }
 
     /** Undo of Play next: the songs as they were [before]; the song current since stays current. */
@@ -543,7 +598,7 @@ data class QueueBook(
     }
 
     /**
-     * The mood's songs to come in queue [queueId] picked again: the first [keep] of them stay (the next song is fixed), the
+     * The mood's songs to come in queue [queueId] picked again: the first [keep] of them stay (the next song, or none), the
      * others leave, and [songs] come after the ones kept (when none is, after the song playing and the Play next songs
      * still waiting), none the queue holds.
      */
@@ -557,10 +612,13 @@ data class QueueBook(
         return book.suggest(queueId, songs.map { after to it }, Suggested.MOOD)
     }
 
-    /** The suggestions marked [by] still to come in queue [queueId] leave it; the song playing stays, even one of them. */
-    fun unsuggest(queueId: String, by: Suggested): QueueBook {
+    /**
+     * The suggestions marked [by] still to come in queue [queueId] leave it, those the user placed too when [evenPlaced];
+     * the song playing stays, even one of them.
+     */
+    fun unsuggest(queueId: String, by: Suggested, evenPlaced: Boolean = true): QueueBook {
         val queue = queue(queueId) ?: return this
-        val gone = queue.items.drop(queue.index + 1).filter { it.suggested == by }.mapTo(HashSet()) { it.uid }
+        val gone = queue.items.drop(queue.index + 1).filter { it.suggested == by && (evenPlaced || !it.placed) }.mapTo(HashSet()) { it.uid }
         return if (gone.isEmpty()) this else removeUids(queueId, gone)
     }
 
@@ -727,6 +785,12 @@ data class QueueBook(
         return moved.copy(book = book.copy(jumps = book.jumps + 1))
     }
 
+    /** A Camp's [songs] in queue [queueId] once it is over: none waits as a Play next, and others chose those at [theirs] alone. */
+    private fun campOver(queueId: String, songs: List<SongRef>, theirs: Set<String>): QueueBook {
+        val paths = songs.mapTo(HashSet()) { it.path }
+        return edit(queueId) { queue -> queue.copy(items = queue.items.map { if (it.suggested == null && it.song.path in paths) it.copy(playNext = false, placed = it.song.path in theirs) else it }) }
+    }
+
     private fun edit(queueId: String, change: (Queue) -> Queue): QueueBook = copy(queues = queues.map { if (it.id == queueId) change(it) else it })
 
     /** [ids] removed everywhere; never a saved queue unless [evenSaved], never the current one unless [evenCurrent]. */
@@ -783,6 +847,10 @@ private fun Queue.without(paths: Set<String>): Queue? {
 /** These items with the one at [index] no longer waiting as a Play next song: it is playing. */
 private fun List<QueueItem>.unmarked(index: Int): List<QueueItem> =
     if (getOrNull(index)?.playNext == true) mapIndexed { i, item -> if (i == index) item.copy(playNext = false) else item } else this
+
+/** These items with the suggestions among the songs at [paths] placed by the user ([QueueItem.placed]). */
+private fun List<QueueItem>.placed(paths: Set<String>): List<QueueItem> =
+    if (any { it.suggested != null && !it.placed && it.song.path in paths }) map { if (it.suggested != null && it.song.path in paths) it.copy(placed = true) else it } else this
 
 /**
  * The names the queues show, by id: the user's name as given, else [made] (the list the queue came from and the time it

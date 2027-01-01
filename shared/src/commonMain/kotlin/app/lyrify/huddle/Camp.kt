@@ -1354,9 +1354,10 @@ private fun List<CampSong>.entry(hash: String, nth: Int): Long? = nth(hash, nth)
  * player's queue ([moveUid], never sent); [held], its player is held by
  * the phone (a call), its place standing though it is still asked to play (cs1 item 15); [queue], its queue's music around
  * the song playing for a Camp to start from (5.1), up to [Timeline.CAMP_BEFORE_MAX] songs before it and
- * [Timeline.CAMP_QUEUE_MAX] in all, the song playing at [at].
+ * [Timeline.CAMP_QUEUE_MAX] in all, the song playing at [at]; others chose those at the places [theirs] before the Camp
+ * ([app.lyrify.player.Queue.othersChose]).
  */
-data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false, val favourite: Boolean = false, val move: Long? = null, val held: Boolean = false, val moveUid: Long? = null, val queue: List<Pair<CardSong, SongRef>> = emptyList(), val at: Int = 0, val away: Boolean = false)
+data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false, val favourite: Boolean = false, val move: Long? = null, val held: Boolean = false, val moveUid: Long? = null, val queue: List<Pair<CardSong, SongRef>> = emptyList(), val at: Int = 0, val away: Boolean = false, val theirs: Set<Int> = emptySet())
 
 /** This phone's copies of a song: the [same] audio, or [other] tags-alike version (another hash). */
 data class CampCopy(val same: SongRef? = null, val other: SongRef? = null)
@@ -1460,11 +1461,14 @@ interface CampPlayer {
      */
     fun playNext(songs: List<SongRef>, play: Boolean)
 
-    /** The host plays on with its Camp's [songs] at End or a hand-over (5.2): after the song playing, as Play next does, past the ones up to it. */
-    fun endWith(songs: List<SongRef>)
+    /**
+     * The host plays on with its Camp's [songs] at End or a hand-over (5.2): after the song playing, where Play next puts
+     * songs, past the ones up to it. Others chose those at [theirs], by path: a friend or Autoplay.
+     */
+    fun endWith(songs: List<SongRef>, theirs: Set<String>)
 
-    /** The Camp [campId]'s [songs] stay in its queue in Recent, [hostName]'s, the queue playing untouched: a host on its own music at End (5.2). */
-    fun keep(campId: String, hostName: String, songs: List<SongRef>)
+    /** The Camp [campId]'s [songs] stay in its queue in Recent, [hostName]'s, the queue playing untouched: a host on its own music at End (5.2). [theirs] as in [endWith]. */
+    fun keep(campId: String, hostName: String, songs: List<SongRef>, theirs: Set<String>)
 
     /**
      * The number and song (uid) of the host's own move waiting for its start now ([CampNow.move], [CampNow.moveUid]; null
@@ -1742,9 +1746,15 @@ class Camp(
      */
     private var line: Timeline? = null
         set(value) {
+            // Before it goes, for whoever still asks ([chose]).
+            if (value == null) field?.let { wrote = _view.value.campId to it }
             field = value
             _lines.value = value
         }
+
+    /** The last Timeline this phone wrote, by its Camp's id: who chose its songs, which no state tells ([chose], [rebuild]). */
+    @Volatile
+    private var wrote: Pair<String?, Timeline>? = null
     private val _lines = MutableStateFlow<Timeline?>(null)
 
     /** This host's Timeline as it changes ([line]): its Camp queue reads it at the shared clock ([queue], [ranOutAt]). */
@@ -2228,7 +2238,8 @@ class Camp(
         val self = huddle.self.orEmpty()
         val songs = now.queue.mapIndexed { at, (card, _) ->
             val read = now.next.takeIf { at > now.at }?.firstOrNull { it.song == card }
-            if (at == now.at) Timeline.Entry(at + 1L, now.song, now.hash, self, now.favourite) else Timeline.Entry(at + 1L, card, read?.hash, self, read?.favourite == true)
+            val entry = if (at == now.at) Timeline.Entry(at + 1L, now.song, now.hash, self, now.favourite) else Timeline.Entry(at + 1L, card, read?.hash, self, read?.favourite == true)
+            if (at in now.theirs) entry.copy(own = false) else entry
         }
         val line = Timeline.started(self, songs, now.at, now.placeMs(), serverNow)
         lock.withLock {
@@ -2405,7 +2416,24 @@ class Camp(
      * file it queued or a copy known; empty for a member. Worked out at each read, so it follows a song's own end with no send.
      */
     fun queue(line: Timeline? = lines.value, serverNow: Long? = serverNow()): List<Pair<Timeline.Entry, SongRef?>> =
-        line?.rows(serverNow).orEmpty().map { it to (refs[it.id] ?: it.hash?.let(_view.value.copies::get)) }
+        line?.rows(serverNow).orEmpty().map { it to fileOf(it) }
+
+    /** [entry]'s song on this phone: the file it queued, or a copy known. */
+    private fun fileOf(entry: Timeline.Entry): SongRef? = refs[entry.id] ?: entry.hash?.let(_view.value.copies::get)
+
+    /**
+     * Whether this phone's user chose the song its player plays from [path] in the Camp it hosts, or hosted till now: its
+     * End comes here before the player hears of it. Of a song there twice, the one it names or the first to come after it,
+     * else the last played. The player has a Camp's song by its hash, from [CampView.copies] or as a file that came from a
+     * friend ([CampFiles.playable]): only the first can be this user's choice.
+     */
+    fun chose(path: String): Boolean {
+        val v = _view.value
+        val line = (lines.value ?: wrote?.takeIf { it.first == v.campId }?.second ?: return false).let { line -> serverNow()?.let(line::rebased) ?: line }
+        val found = line.entries.filter { it.hash?.let(v.copies::get)?.path == path }
+        val coming = line.entries.dropWhile { it.id != line.named?.entryId }
+        return (found.firstOrNull { it in coming } ?: found.lastOrNull())?.chosenBy(line.host) == true
+    }
 
     /** Whether a Timeline host's Camp on [line] has run out of songs at [serverNow] (5.7, tl3). */
     fun ranOutAt(line: Timeline? = lines.value, serverNow: Long? = serverNow()): Boolean = line?.let { serverNow?.let(it::rebased) ?: it }?.mode == Timeline.Mode.RAN_OUT
@@ -2593,7 +2621,7 @@ class Camp(
         val v = _view.value
         val line = line?.takeIf { v.phase == CampPhase.HOSTING }?.let { line -> serverNow()?.let(line::rebased) ?: line } ?: return emptyList()
         val at = awayFrom?.c?.takeIf { c -> v.away == StepOut.PAUSED && line.entries.any { it.id == c } } ?: line.named?.entryId
-        return line.entries.dropWhile { it.id != at }.filterNot { it.gone }.map { it to (refs[it.id] ?: it.hash?.let(v.copies::get)) }
+        return line.entries.dropWhile { it.id != at }.filterNot { it.gone }.map { it to fileOf(it) }
     }
 
     /**
@@ -2602,11 +2630,16 @@ class Camp(
      */
     private suspend fun playOn(rest: List<Pair<Timeline.Entry, SongRef?>>, keepIn: CampView?) {
         val player = player ?: return
-        val songs = rest.mapNotNull { (entry, ref) -> ref ?: entry.hash?.let { player.copy(entry.card, it)?.same } }
+        val found = rest.mapNotNull { (entry, ref) -> (ref ?: entry.hash?.let { player.copy(entry.card, it)?.same })?.let { entry to it } }
+        val self = link.huddle().self.orEmpty()
+        val songs = found.map { it.second }
+        // A queue holds a song once: one there twice, once as the host's own, is its own.
+        val (own, others) = found.partition { (entry) -> entry.chosenBy(self) }
+        val theirs = others.mapTo(HashSet()) { it.second.path } - own.mapTo(HashSet()) { it.second.path }
         when {
             songs.isEmpty() -> Unit
-            keepIn != null -> player.keep(keepIn.campId!!, keepIn.hostName.orEmpty(), songs)
-            else -> player.endWith(songs)
+            keepIn != null -> player.keep(keepIn.campId!!, keepIn.hostName.orEmpty(), songs, theirs)
+            else -> player.endWith(songs, theirs)
         }
     }
 
@@ -4578,7 +4611,7 @@ class Camp(
      * or from a host on its own queue, which names none, given in play order with a fresh start count (18.27 item 6); its seq
      * on from [base]'s, [gap] past it on a deliberate hand-over (13.6); a member's tap made on the old host's state folds
      * GONE once (18.27 item 6). The songs others added stay before the ones added from now on, as Play next songs (cf2). It
-     * always plays (18.14). Under [lock].
+     * always plays (18.14). Who chose a song is as this phone had it when it hosted this Camp before ([wrote]). Under [lock].
      */
     private fun rebuild(base: Message.CampState, self: String, from: String?, gap: Long): Timeline {
         val ids = base.c?.let { listOf(it) + base.next.mapNotNull(CampSong::id) } ?: (1L..base.next.size + 1L).toList()
@@ -4587,7 +4620,9 @@ class Camp(
         pausedAll = false
         lineSent.clear()
         val rebuilt = Timeline.rebuilt(self, last, seq, (base.rev ?: 0) + 1, serverNow() ?: base.serverMs)
-        return rebuilt.copy(entries = rebuilt.entries.take(1) + rebuilt.entries.drop(1).map { if (it.by != null && it.by != from) it.copy(playNext = true) else it }).also { line = it }
+        val before = wrote?.takeIf { it.first == base.campId }?.second?.entries.orEmpty().associateBy { it.id }
+        val entries = rebuilt.entries.map { entry -> before[entry.id]?.takeIf { it.hash == entry.hash && it.by == entry.by }?.let { entry.copy(own = it.chosenBy(self)) } ?: entry }
+        return rebuilt.copy(entries = entries.take(1) + entries.drop(1).map { if (it.by != null && it.by != from) it.copy(playNext = true) else it }).also { line = it }
     }
 
     /**
@@ -5510,7 +5545,7 @@ class Camp(
             lines.map { line -> line?.takeIf { it.mode == Timeline.Mode.PLAYING }?.let { it.entries.dropWhile { entry -> entry.id != (it.pending ?: it.current)?.entryId }.drop(1).count { entry -> !entry.gone } < FEED_AT } == true }
                 .distinctUntilChanged().collectLatest { low ->
                     val player = player?.takeIf { low } ?: return@collectLatest
-                    val picks = player.autoplay(lock.withLock { line?.entries?.mapNotNull { refs[it.id] } }.orEmpty())
+                    val picks = player.autoplay(lock.withLock { line?.entries?.mapNotNull(::fileOf) }.orEmpty())
                     if (picks.isEmpty()) return@collectLatest
                     val self = link.huddle().self.orEmpty()
                     withContext(NonCancellable) {

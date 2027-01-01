@@ -254,6 +254,30 @@ class QueuePlaceTest {
     }
 
     @Test
+    fun aSongTheUserPicksIsTheChosenOneTillAnotherPlays() = runTest {
+        val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
+        runCurrent()
+        fun playing(): Long = core.book.value.current!!.current!!.uid
+        assertEquals(null, core.chosen)
+
+        core.switch { it.play(songs, 3, album, currentTime) }
+        val tapped = playing()
+        // At once, before the player has started it; and through its laps with Repeat one.
+        assertEquals(tapped, core.chosen)
+        repeat(2) { core.takeMove(tapped) }
+        assertEquals(tapped, core.chosen)
+        // The next song by itself, or by Next.
+        core.takeMove(tapped + 1)
+        assertEquals(null, core.chosen)
+        core.switch { it.play(songs, 3, album, currentTime) }
+        core.moved(playing() + 1, Move.NEXT)
+        assertEquals(null, core.chosen)
+        // Shuffle and Resume choose a list, not a song.
+        core.switch(Move.START) { it.shuffle(songs, songsTab, Random(7), currentTime) }
+        assertEquals(null, core.chosen)
+    }
+
+    @Test
     fun eachLibraryReadGivesMovedSongsTheirNewPathAndTakesSongsGoneOutOfTheSavedQueues() = runTest {
         val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
         val read = MutableStateFlow<LibraryState>(LibraryState.Loading)

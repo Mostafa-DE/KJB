@@ -144,6 +144,8 @@ class SlotFollowTest {
                 override suspend fun decoded(hash: String, durationMs: Long) = camp.decoded(hash, durationMs)
 
                 override fun prepares(ms: Long, seekMs: Long) = camp.prepares(ms, seekMs)
+
+                override fun chose(path: String) = camp.chose(path)
             },
             follower,
             scope.backgroundScope,
@@ -235,7 +237,7 @@ class SlotFollowTest {
         kit.assertInStep(forMs = 5_000)
         val queue = kit.core.book.value.current
         assertEquals(SourceKind.CAMP, queue?.source?.kind)
-        assertEquals(refs.take(2), queue?.items?.map { it.song })
+        assertEquals(refs.take(2).map { it to true }, queue?.items?.map { it.song to it.theirs }, "the host's choice")
         assertEquals(queue?.items?.map { it.uid }, kit.engine.loaded)
         assertTrue(kit.following)
         assertFalse(kit.filled.last())

@@ -398,15 +398,15 @@ enum class FavouritesTab { SONGS, ALBUMS, ARTISTS, FOLDERS, PLAYLISTS }
 data class SuggestionSettings(
     /** "Autoplay": when the queue ends, KJB keeps playing songs picked from your listening. */
     val autoplay: Boolean = true,
-    /** "How adventurous": where the mix starts. */
+    /** "How adventurous": the mix of songs loved, rediscovered and new. */
     val adventure: Adventure = Adventure.MIX,
     /** "Show reasons": a line under each suggested song; the Suggested mark stays either way. */
     val showReasons: Boolean = true,
     /** The For you card at the top of Library; the For you page's menu turns it off and on. */
     val forYouCard: Boolean = true,
-    /** The For you card's Hide: hidden until this moment (the next day's mix), wall-clock millis; null while it shows. */
+    /** The For you card's Hide: hidden until this moment (the next day), wall-clock millis; null while it shows. */
     val forYouHiddenUntil: Long? = null,
-    /** "Never suggest this": songs left out of every suggestion, each with when it was said; they still play when picked. */
+    /** "Never suggest this": songs left out of every suggestion and of Insights' From your plays, each with when it was said; they still play when picked. */
     val never: List<HeldSong> = emptyList(),
     /** "Not now": songs left out of suggestions until their [HeldSong.at]. */
     val notNow: List<HeldSong> = emptyList(),
@@ -420,6 +420,8 @@ data class SuggestionSettings(
     val weeklyNotify: Boolean = false,
     /** The Weekly mix tile's Play and Hide: hidden until this moment (the next mix), wall-clock millis; null while it shows. */
     val weeklyHiddenUntil: Long? = null,
+    /** Insights' From your plays; its Don't show again turns it off for good. */
+    val fromPlaysCard: Boolean = true,
 )
 
 /**
@@ -482,8 +484,8 @@ data class HuddleSettings(
 data class HeldSong(val song: SongRef, val at: Long)
 
 /**
- * Suggestions' "How adventurous": where the mix starts. Familiar: mostly songs you love, a few rediscoveries, rarely a
- * new one; Mix (the default): about 1 suggestion in 3 a rediscovery or a new song; Discover: more of both.
+ * Suggestions' "How adventurous": the mix, which only you change. Familiar: mostly songs you love, a few rediscoveries,
+ * rarely a new one; Mix (the default): about 1 suggestion in 3 a rediscovery or a new song; Discover: more of both.
  */
 enum class Adventure { FAMILIAR, MIX, DISCOVER }
 
@@ -651,6 +653,7 @@ object SettingsJson {
                         "adventure" to it.adventure.name,
                         "showReasons" to it.showReasons,
                         "forYouCard" to it.forYouCard,
+                        "fromPlaysCard" to it.fromPlaysCard,
                         "soundPaused" to it.soundPaused,
                         "forYouHiddenUntil" to it.forYouHiddenUntil?.let(::JsonPrimitive),
                         "never" to JsonArray(it.never.map(::heldSong)),
@@ -794,6 +797,7 @@ object SettingsJson {
                     adventure = it.choice("adventure", d.suggestions.adventure),
                     showReasons = it.flag("showReasons", d.suggestions.showReasons),
                     forYouCard = it.flag("forYouCard", d.suggestions.forYouCard),
+                    fromPlaysCard = it.flag("fromPlaysCard", d.suggestions.fromPlaysCard),
                     soundPaused = it.flag("soundPaused", d.suggestions.soundPaused),
                     forYouHiddenUntil = (it["forYouHiddenUntil"] as? JsonPrimitive)?.takeUnless { at -> at.isString }?.longOrNull,
                     never = (it["never"] as? JsonArray)?.let(::heldSongs) ?: d.suggestions.never,

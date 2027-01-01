@@ -1,6 +1,9 @@
 package app.lyrify.ui
 
+import app.lyrify.library.song
 import app.lyrify.settings.LibraryTab
+import app.lyrify.stats.Fact
+import app.lyrify.stats.FromPlays
 import app.lyrify.stats.InsightsCards
 import app.lyrify.stats.TopCard
 import app.lyrify.stats.Totals
@@ -14,6 +17,7 @@ import app.lyrify.ui.InsightsCardKind.EMPTY
 import app.lyrify.ui.InsightsCardKind.FOR_YOU
 import app.lyrify.ui.InsightsCardKind.FOUND
 import app.lyrify.ui.InsightsCardKind.FRIENDS
+import app.lyrify.ui.InsightsCardKind.FROM_PLAYS
 import app.lyrify.ui.InsightsCardKind.HOW
 import app.lyrify.ui.InsightsCardKind.LIBRARY
 import app.lyrify.ui.InsightsCardKind.LYRICS
@@ -63,8 +67,9 @@ class ListeningScreenTest {
         assertEquals(
             // Changed on purpose (IN3): Where you listen and Top playlists after your searches, as the mockup has them.
             // Camp (KJB 4.4, ci1) follows you and your friends.
-            listOf(STORIES, TIME, FOR_YOU, DAYS, CLOCK, ARTISTS, SONGS, ALBUMS, TASTE, HOW, MOMENTS, FOUND, FRIENDS, CAMP, LYRICS, SEARCHES, OUTPUTS, SPOKEN, LIBRARY, TRAITS, MILESTONES, PRIVATE),
-            insightsCardsOf(fakeInsightsPage().cards),
+            // TEST CHANGED (4.7.2): From your plays right after For you, once it has a row.
+            listOf(STORIES, TIME, FOR_YOU, FROM_PLAYS, DAYS, CLOCK, ARTISTS, SONGS, ALBUMS, TASTE, HOW, MOMENTS, FOUND, FRIENDS, CAMP, LYRICS, SEARCHES, OUTPUTS, SPOKEN, LIBRARY, TRAITS, MILESTONES, PRIVATE),
+            insightsCardsOf(fakeInsightsPage().cards.copy(fromPlays = listOf(FromPlays(song("Music/Mira Solen/Harbour Glass.mp3"), Fact.Times(9, 0))))),
         )
     }
 
@@ -235,7 +240,7 @@ class ListeningScreenTest {
         // recap page, which plays the story from its top.
         assertTrue(card.contains("nav.open(Page.MonthRecap(month.toString()))"))
         // On its own bar item Insights has no back arrow.
-        assertTrue(source("AndroidShell.kt").contains("DockTab.INSIGHTS -> ListeningPage(Page.Listening, root = true)"))
+        assertTrue(source("AndroidShell.kt").contains("DockTab.INSIGHTS -> ListeningPage(Page.Listening, DockTab.INSIGHTS, root = true)"))
     }
 
     private fun source(name: String): String = File("src/main/java/app/lyrify/ui", name).readText()

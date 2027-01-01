@@ -7,9 +7,12 @@ import app.lyrify.library.song
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
 import app.lyrify.suggestions.FriendPlay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -321,6 +324,30 @@ class InsightsCacheTest {
     }
 
     @Test
+    fun `a play written is counted though the page that read it was left meanwhile, in a month that is over too`() = runBlocking {
+        val log = FakePlayLog(history)
+        var reads = CompletableDeferred(Unit)
+        val slow = object : PlayLogStore by log {
+            override suspend fun since(from: Long): List<LoggedPlay>? {
+                reads.await()
+                return log.since(from)
+            }
+        }
+        val stats = stats(slow)
+        val written = WatchedPlayLog(log, stats::changed)
+        val october = YearMonth.of(2026, 10)
+        stats.recap(october, now, berlin)
+
+        reads = CompletableDeferred()
+        written.put(play(3, oct15 + HOUR))
+        val left = launch(start = CoroutineStart.UNDISPATCHED) { stats.recap(october, now, berlin) }
+        left.cancel()
+        reads.complete(Unit)
+        left.join()
+        assertEquals("the play written", fresh(log) { recap(october, now, berlin) }, stats.recap(october, now, berlin))
+    }
+
+    @Test
     fun `a page worked out while the book log could not be read is not kept`() = runBlocking {
         val books = FakePlayLog(bookHistory).apply { failing = true }
         val stats = stats(FakePlayLog(history), books)
@@ -439,10 +466,10 @@ class InsightsCacheTest {
     }
 
     @Test
-    fun `the app's play log and book log tell Insights each play written`() {
+    fun `the app's play log and book log tell Insights each play written, and the play log suggestions too`() {
         val graph = java.io.File("src/main/java/app/lyrify/stats/PlaysQuery.kt").readText()
         // plays.db's helper is one, shared with Huddle's history (HY1): changed on purpose from a helper of the play log's own.
-        assertTrue(graph.contains("WatchedPlayLog(SqlPlayLog(OpenHelperSql(db(context)), log = log)) { startedAt -> stats?.changed(startedAt) }"))
+        assertTrue(graph.contains("WatchedPlayLog(SqlPlayLog(OpenHelperSql(db(context)), log = log)) { startedAt ->\n            stats?.changed(startedAt)\n            SuggestionsGraph.changed(startedAt)\n        }"))
         assertTrue(graph.contains("fun db(context: Context): PlaysDb = db ?: PlaysDb(context.applicationContext, log = { Log.w(LOG_TAG, it) }).also { db = it }"))
         assertTrue(graph.contains("WatchedPlayLog(SqlPlayLog(OpenHelperSql(PlaysDb(context.applicationContext, name = BOOK_PLAYS, log = log)), log = log)) { startedAt -> stats?.booksChanged(startedAt) }"))
         // Seen at once by the threads that write.

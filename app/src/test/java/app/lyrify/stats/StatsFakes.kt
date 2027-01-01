@@ -31,7 +31,7 @@ fun List<StoredPlay>.as310(): List<StoredPlay> = map { it.copy(play = it.play.as
  * PlaysSqlTest its SQL on the laptop): a play written again is the one of the same song and start, and keeps the most
  * time heard, its count once counted, its id hint unless a newer one is given, how it began and its time zone as first
  * written (a part the first write lacked filled in by a later one), how it ended as last written, its import mark
- * once marked, the most real minutes written (none until a write has them), its seeks as last written with any, a replay
+ * once marked, the most real minutes and the most of the song covered written (none until a write has them), its seeks as last written with any, a replay
  * once marked; with an [OpenState] it is kept as still going,
  * without one it is let go. A song's totals count its plays that counted, the last of those, and the time heard in all
  * its plays, the short ones ([LoggedPlay.isShort]) left out; its id hint is its latest play's of those. The plays heard
@@ -42,6 +42,7 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
     val plays: MutableList<LoggedPlay> = plays.toMutableList()
     val interactions: MutableList<Interaction> = interactions.toMutableList()
     val offers: MutableList<MoodOffer> = mutableListOf()
+    val looks: MutableList<Look> = mutableListOf()
     private val open = LinkedHashMap<Pair<String, Long>, OpenState>()
     private var writes = 0L
     private val written = HashMap<Pair<String, Long>, Long>()
@@ -66,6 +67,7 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
                 clockMs = listOfNotNull(old.clockMs, play.clockMs).maxOrNull(),
                 seeks = play.seeks.ifEmpty { old.seeks },
                 replay = old.replay || play.replay,
+                coveredMs = listOfNotNull(old.coveredMs, play.coveredMs).maxOrNull(),
             )
         }
         plays.remove(old)
@@ -144,6 +146,18 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
         offers.filter { (from == null || it.at >= from) && (until == null || it.at < until) }.sortedWith(compareBy({ it.at }, { it.song }))
     }
 
+    /** What became of each offer is in the file's own SQL alone. */
+    override suspend fun offered(queue: String, batches: List<OfferBatch>, replaced: List<String>): Boolean = !failing
+
+    override suspend fun looked(look: Look): Boolean {
+        if (failing) return false
+        val at = looks.indexOfFirst { it.day == look.day && it.list == look.list }
+        if (at < 0) looks += look else looks[at] = look.copy(songs = looks[at].songs + look.songs)
+        return true
+    }
+
+    override suspend fun looks(from: kotlinx.datetime.LocalDate): List<Look>? = if (failing) null else looks.filter { it.day >= from }
+
     override suspend fun openPlays(): List<StoredPlay> = open.map { (key, state) ->
         StoredPlay(plays.first { it.song.path == key.first && it.startedAt == key.second }, state)
     }
@@ -212,7 +226,7 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
             while (rows.next()) {
                 val row = ResultRow(rows)
                 storedPlayOf(
-                    rows.getString(1), row.at(2), row.at(3), row.at(4), row.at(5), row.at(6), row.at(7), rows.getString(8), row.number("clock_ms"),
+                    rows.getString(1), row.at(2), row.at(3), row.at(4), row.at(5), row.at(6), row.at(7), rows.getString(8), row.number("clock_ms"), row.number("covered_ms"),
                 )?.let(::add)
             }
         }
@@ -289,6 +303,12 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
             val row = ResultRow(rows)
             buildList { while (rows.next()) moodOfferOf(row)?.let(::add) }
         }
+
+    override suspend fun offered(queue: String, batches: List<OfferBatch>, replaced: List<String>): Boolean = error("only the file's own ([SqlPlayLog])")
+
+    override suspend fun looked(look: Look): Boolean = error("only the file's own ([SqlPlayLog])")
+
+    override suspend fun looks(from: kotlinx.datetime.LocalDate): List<Look> = error("only the file's own ([SqlPlayLog])")
 
     override fun close() = synchronized(connection) { connection.close() }
 

@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.library.Song
@@ -43,22 +44,23 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Queue
+import app.lyrify.player.QueueItem
 import app.lyrify.player.Suggested
 import app.lyrify.player.Undo
 import app.lyrify.player.sourceLabel
 import app.lyrify.settings.Adventure
 import app.lyrify.settings.Settings
+import app.lyrify.stats.Fact
 import app.lyrify.suggestions.MoodChip
 import app.lyrify.suggestions.MoodGraph
+import app.lyrify.suggestions.MoodReason
 import app.lyrify.suggestions.NOT_NOW_MS
 import app.lyrify.suggestions.Reason
 import app.lyrify.suggestions.ReasonKind
 import app.lyrify.suggestions.Suggestions
-import app.lyrify.suggestions.WhyNow
+import app.lyrify.suggestions.reasonIn
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.YearMonth
-import java.time.ZoneId
+import kotlinx.serialization.json.Json
 
 // Suggestions in lists, the player and Up next (SG1, the approved mockup suggest/preview-suggestions-v2.html): the mark
 // and the reason on a suggested song, Not now and Never with Undo, Why this?, the player's line, and Autoplay's and Smart
@@ -66,57 +68,105 @@ import java.time.ZoneId
 
 // The reason in words
 
-/** The month [month] in words ("October"), with its year when it is not this year's. */
-private fun monthWords(context: Context, month: YearMonth): String =
-    DateUtils.formatDateTime(context, month.atDay(MID_MONTH).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY)
-
-private fun monthOf(at: Long): YearMonth = YearMonth.from(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
+/** The month [at] is in, in words ("October"), with its year when it is not this year's. */
+private fun monthWords(context: Context, at: Long): String = DateUtils.formatDateTime(context, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY)
 
 /** The day [at] fell on ("22 November"), with its year when it is not this year's. */
 internal fun dayWords(context: Context, at: Long): String = DateUtils.formatDateTime(context, at, DateUtils.FORMAT_SHOW_DATE)
 
-private const val MID_MONTH = 15
-
-/** [reason] in plain words, as the grey line under a suggested song says it ("Often follows Copper Sky"); songs by [title]. */
-internal fun reasonWords(context: Context, reason: Reason, title: (Song) -> String = Song::title): String {
+/**
+ * [reason] in plain words, as the grey line under a suggested song and its Why this? say it ("Often follows Copper Sky"), a
+ * song named as [ui]'s lists do; null when it names a song that has left the phone.
+ */
+internal fun reasonWords(context: Context, reason: Reason, ui: LibraryUi): String? {
     val res = context.resources
     return when (reason) {
         is Reason.Picked -> res.getQuantityString(R.plurals.suggest_reason_picked, reason.times, reason.times, monthWords(context, reason.month))
         is Reason.Played -> res.getQuantityString(R.plurals.suggest_reason_played, reason.times, reason.times, monthWords(context, reason.month))
-        is Reason.NotSince -> res.getString(R.string.suggest_reason_not_since, monthWords(context, monthOf(reason.lastPlayedAt)))
-        is Reason.Follows -> res.getString(R.string.suggest_reason_follows, title(reason.song))
-        is Reason.Together -> res.getString(R.string.suggest_reason_together)
+        is Reason.NotSince -> res.getString(R.string.suggest_reason_not_since, monthWords(context, reason.lastPlayedAt))
+        is Reason.Follows -> titleAt(ui, reason.song)?.let { res.getString(R.string.suggest_reason_follows, it) }
+        is Reason.Together -> res.getString(if (reason.often) R.string.suggest_reason_together else R.string.suggest_reason_played_together)
         is Reason.NewFrom -> res.getString(R.string.suggest_reason_new_from, reason.artist)
-        is Reason.LikeArtist -> res.getString(R.string.suggest_reason_like_artist, reason.artist)
+        is Reason.MoreFrom -> res.getString(R.string.suggest_reason_more_from, reason.artist)
+        is Reason.LikeArtist -> res.getString(if (reason.often) R.string.suggest_reason_like_artist else R.string.suggest_like_title, reason.artist)
+        is Reason.LikedGenre -> res.getString(R.string.suggest_reason_genre, reason.genre)
+        is Reason.LikeQueue ->
+            if (reason.song == null) res.getString(R.string.suggest_reason_queue, reason.name) else titleAt(ui, reason.song)?.let { res.getString(R.string.suggest_reason_led, reason.name, it) }
+        is Reason.SameArtistAs -> titleAt(ui, reason.song)?.let { res.getString(R.string.suggest_reason_same_artist_as, it) }
+        is Reason.SameGenreAs -> titleAt(ui, reason.song)?.let { res.getString(R.string.suggest_reason_same_genre_as, it) }
+        is Reason.SoundsLike -> titleAt(ui, reason.song)?.let { res.getString(R.string.suggest_reason_sounds_like, it) }
         is Reason.Friends -> res.getQuantityString(R.plurals.suggest_reason_friends, reason.count, reason.count)
-        Reason.FriendsThisWeek -> res.getString(R.string.suggest_reason_friends_week)
         Reason.HeardToEnd -> res.getString(R.string.suggest_reason_heard_to_end)
         Reason.Favourite -> res.getString(R.string.suggest_reason_favourite)
-        is Reason.Added -> {
-            val added = reason.addedAt?.let { monthWords(context, monthOf(it)) }
-            when {
-                added == null && reason.plays == 0 -> res.getString(R.string.suggest_reason_not_played)
-                added == null -> res.getQuantityString(R.plurals.suggest_reason_played_times, reason.plays, reason.plays)
-                reason.plays == 0 -> res.getString(R.string.suggest_reason_added_new, added)
-                else -> res.getQuantityString(R.plurals.suggest_reason_added, reason.plays, reason.plays, added)
-            }
-        }
         is Reason.SameArtist -> res.getString(if (reason.sameAlbum) R.string.suggest_reason_same_album else R.string.suggest_reason_same_artist)
         is Reason.SameGenre -> if (reason.sameYears) res.getString(R.string.suggest_reason_genre_years, reason.genre) else reason.genre
         Reason.SameYears -> res.getString(R.string.suggest_reason_same_years)
-        is Reason.Skipped -> res.getQuantityString(R.plurals.suggest_reason_skipped, reason.times, reason.times, dayWords(context, reason.lastAt))
     }
 }
 
-/** The reason [song] is suggested right [after] a song, in words; null while it is worked out, or with Show reasons off. */
+/** [fact] in plain words ("You played this 9 times, last in June"), as [reasonWords]. */
+internal fun factWords(context: Context, fact: Fact, ui: LibraryUi): String? = when (fact) {
+    is Fact.Times -> context.getString(R.string.suggest_fact_times, formatCount(fact.times), monthWords(context, fact.lastAt))
+    is Fact.After -> titleAt(ui, fact.song)?.let { context.getString(R.string.suggest_fact_after, it, formatCount(fact.days)) }
+}
+
+/** The mood's [reason] in plain words ("Because you kept Harbour Glass"), as [reasonWords]; null when nothing stood out. */
+private fun moodWords(context: Context, reason: MoodReason, ui: LibraryUi): String? {
+    val like = reason.path?.let { titleAt(ui, it) }
+    return when (reason.kind) {
+        ReasonKind.KEPT -> like?.let { context.getString(R.string.suggest_mood_kept, it) }
+        ReasonKind.STARTED -> like?.let { context.getString(R.string.suggest_mood_started, it) }
+        ReasonKind.KEPT_SONGS -> context.getString(R.string.suggest_mood_kept_songs)
+        ReasonKind.EXPLORE -> context.getString(R.string.suggest_mood_explore)
+        ReasonKind.CHANGED -> context.getString(R.string.suggest_mood_changed)
+        ReasonKind.NONE -> null
+    }
+}
+
+private fun titleAt(ui: LibraryUi, path: String): String? = ui.library?.song(path)?.let(ui::title)
+
+/** What a suggestion's line and its Why this? say of why it came, with Why this?'s icon. */
+private class WhyLine(val words: String, val icon: Int)
+
+private fun whyLine(context: Context, reason: Reason, ui: LibraryUi): WhyLine? = reasonWords(context, reason, ui)?.let { WhyLine(it, reasonIcon(reason)) }
+
+/** Why a song came, once read: its [line], null when nothing stood out. */
+private class WhyRead(val line: WhyLine?)
+
+/**
+ * Why [item] came into [queue]: the mood's reason, the one kept as a suggestion put it there, or, for a song of a list of
+ * suggestions, the reason its page has ([listReason]), read again as each play ends, which can make it untrue. Null while
+ * it is read.
+ */
 @Composable
-internal fun rememberReason(song: Song, after: Song?): String? {
+private fun rememberQueueWhy(queue: Queue, item: QueueItem): WhyRead? {
     val context = LocalContext.current
     val suggestions = rememberSuggestions()
-    val shown = rememberSettings().suggestions.showReasons
-    val reason by produceState<Reason?>(null, song, after, shown) { if (shown) value = suggestions.reasons(listOf(song to after)).firstOrNull() }
-    return reason?.takeIf { shown }?.let { reasonWords(context, it) }
+    val ui = rememberLibraryUi() ?: return null
+    val library = ui.library ?: return null
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    if (item.suggested == Suggested.MOOD) {
+        val mood by MoodGraph.keeper(context).now.collectAsStateWithLifecycle()
+        val reason = mood?.takeIf { it.queueId == queue.id }?.reasons?.get(item.song.path)
+        return WhyRead(reason?.let { moodWords(context, it, ui) }?.let { WhyLine(it, R.drawable.ic_graphic_eq) })
+    }
+    return produceState<WhyRead?>(null, queue.id, item.uid, ui) {
+        // The library's path: the queue takes a moved song's new one after the library has it.
+        val path = library.resolver.find(item.song)?.path ?: item.song.path
+        lifecycle.asPlaysEnd(context) {
+            val reason = when {
+                item.suggested != null -> suggestions.queueReason(queue.id, path)
+                queue.suggests(item) -> suggestions.listReason(queue.source, library, path)
+                else -> null
+            }
+            value = WhyRead(reason?.let { whyLine(context, it, ui) })
+        }
+    }.value
 }
+
+/** Why [item] came into [queue], in words; null while it is read, when nothing stood out, or with Show reasons off. */
+@Composable
+internal fun rememberReason(queue: Queue, item: QueueItem): String? = if (rememberSettings().suggestions.showReasons) rememberQueueWhy(queue, item)?.line?.words else null
 
 /**
  * Not now (30 days) or Never on [song], then its message with Undo, which lets the song back and takes back [taken] (a
@@ -169,26 +219,34 @@ internal fun AdventureChoice(adventure: Adventure, modifier: Modifier = Modifier
 }
 
 /**
- * Why this? for [song], right [after] a song when it came after one, from [by] in a queue: what counted (and what counted
- * against it), the mix right now with Familiar, Mix and Discover, when it can come back, and Not now and Never, which
- * close it and go to [onHold] (the caller's, whose scope outlives the sheet: [hold]; none for a song not suggested).
- * While the queue is [keeping] a mood it is the mood's drawer, the player having no room: its [reason] and help, first when [lost].
+ * Why this? for [song], from a list of suggestions with its row's reason and fact ([place]) or as [item] of [queue]: what
+ * counted most, below it what the plays say of the song, the mix with Familiar, Mix and Discover, when it can come
+ * back if what brought it leaves out the songs just heard, and Not now and Never, which close it and go to [onHold] (the
+ * caller's, whose scope outlives the sheet: [hold]; none for a song not suggested). While the queue is [keeping] a mood it
+ * is the mood's drawer, the player having no room: its help, first when [lost].
  */
 @Composable
 internal fun WhySheet(
     song: Song,
-    after: Song?,
-    by: Suggested?,
+    place: SheetPlace.Suggestion?,
+    queue: Queue?,
+    item: QueueItem?,
     onDismiss: () -> Unit,
-    reason: String? = null,
     keeping: Boolean = false,
     lost: Boolean = false,
     onHold: ((never: Boolean) -> Unit)?,
 ) {
     val context = LocalContext.current
     val suggestions = rememberSuggestions()
+    val ui = rememberLibraryUi()
     val adventure = rememberSettings().suggestions.adventure
-    val now by produceState<WhyNow?>(null, song, after, adventure) { value = suggestions.why(song, after) }
+    val read = if (queue != null && item != null) rememberQueueWhy(queue, item) else ui?.let { WhyRead(reasonIn(place?.why?.let(Json::parseToJsonElement))?.let { reason -> whyLine(context, reason, it) }) }
+    val oneIn by produceState<Int?>(null, adventure) { value = suggestions.mix().oneIn }
+    val leavesOutHeard = when (item?.suggested) {
+        Suggested.MOOD -> false
+        null -> if (queue == null || item == null) place?.leavesOutHeard == true else produceState(false, item.uid) { value = queue.suggests(item) && suggestions.leavesOutHeard(queue) }.value
+        Suggested.AUTOPLAY, Suggested.SMART_SHUFFLE -> true
+    }
     val hold = { never: Boolean ->
         onDismiss()
         onHold?.invoke(never)
@@ -214,21 +272,28 @@ internal fun WhySheet(
         }
         Column {
             Text(stringResource(R.string.suggest_why), style = if (keeping) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-            val from = byWords(by)
+            val from = byWords(item?.suggested)
             Text(if (from != null) stringResource(R.string.suggest_why_from, song.title, from) else song.title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            reason?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) }
         }
-        SectionTitle(stringResource(R.string.suggest_why_counted))
-        val why = now?.why
-        if (why != null && why.reasons.isEmpty() && why.against.isEmpty()) Text(stringResource(R.string.suggest_why_nothing), style = MaterialTheme.typography.bodyMedium)
-        why?.let { (reasons, against) ->
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                (reasons.map { it to false } + against.map { it to true }).forEach { (reason, minus) ->
+        // A song nobody suggested, in the mood's drawer, has nothing to explain.
+        if (onHold != null) {
+            SectionTitle(stringResource(R.string.suggest_why_counted))
+            read?.let {
+                if (it.line == null) {
+                    Text(stringResource(R.string.suggest_why_nothing), style = MaterialTheme.typography.bodyMedium)
+                } else {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Tile(reasonIcon(reason), if (minus) colors.errorContainer else colors.surfaceContainerHighest, if (minus) colors.onErrorContainer else colors.onSurfaceVariant, size = 32.dp)
-                        Text(reasonWords(context, reason), style = MaterialTheme.typography.bodyLarge)
+                        Tile(it.line.icon, colors.surfaceContainerHighest, colors.onSurfaceVariant, size = 32.dp)
+                        Text(it.line.words, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
+            }
+        }
+        place?.fact?.let {
+            SectionTitle(stringResource(R.string.suggest_why_plays))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Tile(R.drawable.ic_history, colors.surfaceContainerHighest, colors.onSurfaceVariant, size = 32.dp)
+                Text(it, style = MaterialTheme.typography.bodyLarge)
             }
         }
         Column(
@@ -238,9 +303,9 @@ internal fun WhySheet(
             Text(stringResource(R.string.suggest_mix_now), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Text(mixWords(adventure), style = MaterialTheme.typography.bodyMedium)
             AdventureChoice(adventure)
-            now?.mix?.let { Text(stringResource(R.string.suggest_mix_share, it.oneIn), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+            oneIn?.let { Text(stringResource(R.string.suggest_mix_share, it), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
         }
-        Text(stringResource(R.string.suggest_why_fresh), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        if (leavesOutHeard) Text(stringResource(R.string.suggest_why_fresh), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         if (keeping && !lost) {
             ActionRow(R.drawable.ic_replay, stringResource(R.string.suggest_mood_first)) { help(MoodChip.FIRST_SONG) }
             ActionRow(R.drawable.ic_shuffle, stringResource(R.string.suggest_mood_change)) { help(MoodChip.CHANGE_IT_UP) }
@@ -258,14 +323,13 @@ internal fun WhySheet(
 private fun reasonIcon(reason: Reason): Int = when (reason) {
     is Reason.Picked, is Reason.Played -> R.drawable.ic_bar_chart
     is Reason.NotSince -> R.drawable.ic_history
-    is Reason.Follows, is Reason.Together -> R.drawable.ic_queue_music
-    is Reason.NewFrom, is Reason.LikeArtist, is Reason.SameArtist -> R.drawable.ic_person
-    is Reason.Friends, Reason.FriendsThisWeek -> R.drawable.ic_favorite
+    is Reason.Follows, is Reason.Together, is Reason.LikeQueue -> R.drawable.ic_queue_music
+    is Reason.NewFrom, is Reason.MoreFrom, is Reason.LikeArtist, is Reason.SameArtist, is Reason.SameArtistAs -> R.drawable.ic_person
+    is Reason.SoundsLike -> R.drawable.ic_graphic_eq
+    is Reason.Friends -> R.drawable.ic_favorite
     Reason.HeardToEnd -> R.drawable.ic_check
     Reason.Favourite -> R.drawable.ic_favorite_fill
-    is Reason.Added -> R.drawable.ic_schedule
-    is Reason.SameGenre, Reason.SameYears -> R.drawable.ic_album
-    is Reason.Skipped -> R.drawable.ic_skip_next_fill
+    is Reason.LikedGenre, is Reason.SameGenre, is Reason.SameGenreAs, Reason.SameYears -> R.drawable.ic_album
 }
 
 /**
@@ -285,22 +349,12 @@ internal fun rememberWhyThis(ui: PlayerUi): WhyThis {
     val shown = remember(ui.item.uid) { mutableStateOf(false) }
     val song = ui.song
     if (shown.value && song != null) {
-        val before = ui.queue.items.getOrNull(ui.queue.items.indexOfFirst { it.uid == ui.item.uid } - 1)
-        // Keep this mood's songs say which song they are like (4.2): "Because you kept Harbour Glass".
-        val reason = keeping?.reasons?.get(song.path)?.takeIf { ui.item.suggested == Suggested.MOOD }
-        val like = reason?.path?.let { ui.library?.song(it)?.title }
         WhySheet(
             song,
-            before?.let { ui.library?.resolver?.find(it.song) },
-            ui.item.suggested,
+            place = null,
+            ui.queue,
+            ui.item,
             onDismiss = { shown.value = false },
-            reason = when {
-                reason?.kind == ReasonKind.KEPT && like != null -> stringResource(R.string.suggest_mood_kept, like)
-                reason?.kind == ReasonKind.STARTED && like != null -> stringResource(R.string.suggest_mood_started, like)
-                reason?.kind == ReasonKind.EXPLORE -> stringResource(R.string.suggest_mood_explore)
-                reason?.kind == ReasonKind.CHANGED -> stringResource(R.string.suggest_mood_changed)
-                else -> null
-            },
             keeping = mood,
             lost = lost,
             onHold = if (ui.queue.suggests(ui.item)) ({ never -> scope.launch { toasts.hold(context, suggestions, song.ref, never) } }) else null,

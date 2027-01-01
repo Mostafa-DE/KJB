@@ -170,7 +170,10 @@ interface PlaylistStore : FavouritesPort {
     /** After songs were moved to the trash: they leave every playlist and Favourites. */
     suspend fun forget(paths: Set<String>): Boolean
 
-    /** A restore (backup/): [change] made to the whole state in one write, so a backup's playlists land together or not at all. */
+    /**
+     * [change] made to the whole state in one write, with no other change meanwhile: a restore's (backup/), so a backup's
+     * playlists land together or not at all, and what a friend's song needs in the lists (huddle/).
+     */
     suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean
 
     /**

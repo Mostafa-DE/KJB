@@ -61,6 +61,9 @@ internal class SlotParts(
         { playingBook(core.book.value.current, songs(), started ?: playingUid()) },
         books,
         goTo = { start -> core.upkeep { it.toPlace(start, songs(), core.now()).book } },
+        core::savePlace,
+        core::started,
+        library,
         core::now,
     )
 

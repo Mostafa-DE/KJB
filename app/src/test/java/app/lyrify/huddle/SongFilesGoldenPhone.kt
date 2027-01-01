@@ -98,7 +98,12 @@ internal class SongFilesGoldenPhone(val root: File, private val server: GoldenSe
 
     override fun playlists(): Flow<PlaylistsState?> = flowOf(PlaylistsState())
 
-    override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = error("no list here has a friend's song")
+    /** Answers a change that changes nothing, as the lists' store does, and no other: no list here has a friend's song. */
+    override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean {
+        val changed = change(PlaylistsState())
+        check(changed == PlaylistsState()) { "no list here has a friend's song: $changed" }
+        return true
+    }
 
     override suspend fun scan(path: String) = Unit
 

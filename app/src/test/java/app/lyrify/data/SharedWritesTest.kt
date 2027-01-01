@@ -467,6 +467,8 @@ class SharedWritesTest {
             // sound.bin, written aside and moved over. It only reads the songs.
             "sound/Sound.kt",
             "sound/SoundStore.kt",
+            // Which songs From your plays showed in which week, in the app's files, written aside and moved over.
+            "stats/FromPlays.kt",
             "stats/PlayLog.kt",
             // Today's For you, in the app's files, written aside and moved over.
             "suggestions/Suggestions.kt",

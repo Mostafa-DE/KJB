@@ -381,6 +381,7 @@ class IosPlayerGraph(
 
     private inner class Follower : SlotListener {
         override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+            core.takeMove(uid)
             if (core.book.value.current?.items?.any { it.uid == uid } == true) {
                 if (!lap) core.change { it.at(uid, core.now()) }
                 savePlace()

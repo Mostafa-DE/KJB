@@ -21,6 +21,8 @@ import org.junit.Test
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlin.math.pow
+import kotlin.math.sqrt
 
 /** The taste model: what each play says, the power-law score, the roll-ups, the next-song table. Made-up names only. */
 class TasteTest {
@@ -51,10 +53,12 @@ class TasteTest {
         counted: Boolean = heardMs >= song.durationMs / 2,
         imported: Boolean = false,
         path: String = song.path,
+        source: SourceKind = SourceKind.ALBUM,
+        coveredMs: Long? = null,
     ) = LoggedPlay(
         SongRef(path, song.ref.mediaStoreId), startedAt, heardMs, counted,
-        start = by?.let { PlayStart(it, SourceKind.ALBUM, shuffled, null) }, zoneOffsetMinutes = if (by == null) null else 180,
-        end = how?.let { PlayEnded(it, leftAtMs) }, imported = imported,
+        start = by?.let { PlayStart(it, source, shuffled, null) }, zoneOffsetMinutes = if (by == null) null else 180,
+        end = how?.let { PlayEnded(it, leftAtMs) }, imported = imported, coveredMs = coveredMs,
     )
 
     // What one play says
@@ -68,6 +72,48 @@ class TasteTest {
     }
 
     @Test
+    fun `a song Shuffle brought counts as much as one in order, a tap on it as any tap`() {
+        for (by in listOf(StartedBy.AUTO, StartedBy.NEXT, StartedBy.BACK, StartedBy.UNKNOWN)) {
+            assertEquals("$by", 1.0, playValue(play(copper, now, by = by, shuffled = true), copper.durationMs), 1e-9)
+            assertEquals("$by", 1.0, playValue(play(copper, now, by = by), copper.durationMs), 1e-9)
+        }
+        assertEquals(2.0, playValue(play(copper, now, by = StartedBy.PICKED, shuffled = true), copper.durationMs), 1e-9)
+        assertEquals(0.25, playValue(play(copper, now, by = StartedBy.SUGGESTED, shuffled = true), copper.durationMs), 1e-9)
+    }
+
+    @Test
+    fun `where others chose a play counts nothing, but for the user's tap on what a friend sent`() {
+        for (by in StartedBy.entries) for (shuffled in listOf(false, true)) {
+            assertEquals("Camp $by", 0.0, playValue(play(copper, now, by = by, shuffled = shuffled, source = SourceKind.CAMP), copper.durationMs), 0.0)
+            val tapped = if (by == StartedBy.PICKED) 0.25 else 0.0
+            assertEquals("Huddle $by", tapped, playValue(play(copper, now, by = by, shuffled = shuffled, source = SourceKind.HUDDLE), copper.durationMs), 1e-9)
+        }
+    }
+
+    @Test
+    fun `a song a Camp put on is one heard that says nothing of the user's liking, and one tapped in a friend's list is a pick that says a little`() {
+        val october = at("2026-10-10T20:00+03:00")
+        fun nine(source: SourceKind) = Taste.of(List(9) { play(copper, october + it * DAY_MS.toLong(), by = StartedBy.PICKED, source = source) }, library, emptyMap(), now, amman)
+        val camp = nine(SourceKind.CAMP)
+        val mine = camp.songs.getValue(copper.path)
+        assertEquals("heard", listOf(9, 9), listOf(mine.counted, mine.heardFully))
+        assertEquals("heard", october + 8 * DAY_MS.toLong(), mine.lastPlayedAt)
+        assertEquals(listOf(0.0, 0.0, 0.0, 0.0), listOf(mine.love, camp.score(copper.path), camp.artist("Kestrel"), camp.genre("Indie folk")))
+        assertEquals(0, mine.picks)
+        assertEquals(listOf(emptyMap<YearMonth, Int>(), emptyMap()), listOf(mine.picksByMonth, mine.playsByMonth))
+        assertEquals("no part of the day", 0, mine.byPart.sum())
+        assertNull(reasonNow(copper, Bucket.FAMILIAR, camp, library, amman))
+        for ((source, love) in listOf(SourceKind.HUDDLE to 2.25, SourceKind.ALBUM to 18.0)) {
+            val taste = nine(source)
+            assertEquals("$source", love, taste.songs.getValue(copper.path).love, 1e-9)
+            assertEquals("$source", 9, taste.songs.getValue(copper.path).byPart.sum())
+            assertEquals("$source", 9, taste.songs.getValue(copper.path).picks)
+            val picked = reasonNow(copper, Bucket.FAMILIAR, taste, library, amman)
+            assertTrue("$source: $picked", picked is Reason.Picked && picked.times == 9)
+        }
+    }
+
+    @Test
     fun `heard 80 percent is a plus however it ended, and about half is neutral`() {
         assertEquals(1.0, playValue(play(copper, now, how = PlayEnd.NEXT, leftAtMs = 160_000), copper.durationMs), 1e-9)
         assertEquals(1.0, playValue(play(copper, now, how = PlayEnd.STOPPED, leftAtMs = 170_000), copper.durationMs), 1e-9)
@@ -76,19 +122,42 @@ class TasteTest {
     }
 
     @Test
-    fun `an early skip is a minus, half that under Shuffle, and a late skip is about zero`() {
-        assertEquals(-1.0, playValue(play(copper, now, how = PlayEnd.NEXT, leftAtMs = 10_000), copper.durationMs), 1e-9)
-        assertEquals(-0.5, playValue(play(copper, now, how = PlayEnd.NEXT, leftAtMs = 10_000, shuffled = true), copper.durationMs), 1e-9)
-        assertEquals(0.0, playValue(play(copper, now, how = PlayEnd.NEXT, leftAtMs = 150_000), copper.durationMs), 1e-9)
-        // Between the early skip's end (30 s, 15%) and half the song: from half an early skip down to nothing.
-        assertEquals(-0.5 * (0.5 - 0.4) / (0.5 - 0.15), playValue(play(copper, now, how = PlayEnd.NEXT, leftAtMs = 80_000), copper.durationMs), 1e-9)
+    fun `a song left before its last part says nothing of how it is liked, wherever and however it was left`() {
+        for (how in PlayEnd.entries - PlayEnd.FINISHED) for (leftAtMs in listOf(5_000L, 29_999L, 80_000L, 150_000L)) {
+            assertEquals("$how at $leftAtMs", 0.0, playValue(play(copper, now, how = how, leftAtMs = leftAtMs), copper.durationMs), 0.0)
+        }
     }
 
     @Test
-    fun `a jump away is half a skip, and Previous or a stop is none`() {
-        assertEquals(-0.5, playValue(play(copper, now, how = PlayEnd.JUMP, leftAtMs = 5_000), copper.durationMs), 1e-9)
-        assertEquals(0.0, playValue(play(copper, now, how = PlayEnd.BACK, leftAtMs = 5_000), copper.durationMs), 1e-9)
-        assertEquals(0.0, playValue(play(copper, now, how = PlayEnd.STOPPED, leftAtMs = 5_000), copper.durationMs), 1e-9)
+    fun `80 percent of the song covered is heard through and else under 30 seconds heard an early skip, wherever and however the play ended`() {
+        fun said(how: PlayEnd?, coveredMs: Long, durationMs: Long = copper.durationMs, heardMs: Long = coveredMs) =
+            play(copper, now, how = how, leftAtMs = 190_000, heardMs = heardMs, counted = false, coveredMs = coveredMs)
+            .let { listOf(playValue(it, durationMs) > 0, heardToEnd(it, durationMs), earlySkip(it, durationMs)) }
+        for (how in listOf(PlayEnd.FINISHED, PlayEnd.STOPPED, PlayEnd.BACK)) {
+            assertEquals("$how", listOf(true, true, false), said(how, 160_000))
+            assertEquals("$how", listOf(false, false, false), said(how, 159_999))
+            assertEquals("$how", listOf(false, false, false), said(how, 10_000))
+        }
+        for (how in listOf(PlayEnd.NEXT, PlayEnd.JUMP)) {
+            assertEquals("$how", listOf(true, true, false), said(how, 160_000))
+            assertEquals("$how", listOf(false, false, false), said(how, 30_000))
+            assertEquals("$how", listOf(false, false, true), said(how, 29_999))
+            assertEquals("$how after a part heard again and again", listOf(false, false, false), said(how, 10_000, heardMs = 30_000))
+            assertEquals("$how after a part heard again", listOf(false, false, true), said(how, 10_000, heardMs = 29_999))
+            assertEquals("$how, 20 of 25 seconds", listOf(true, true, false), said(how, 20_000, durationMs = 25_000))
+            assertEquals("$how, less of 25 seconds", listOf(false, false, true), said(how, 19_999, durationMs = 25_000))
+        }
+        assertEquals("still going", listOf(true, false, false), said(null, 160_000))
+        assertEquals("still going", listOf(false, false, false), said(null, 159_999))
+        // The library does not know how long the song is: finished is all there is to go by.
+        assertEquals(listOf(true, true, false), said(PlayEnd.FINISHED, 10_000, durationMs = 0))
+    }
+
+    @Test
+    fun `a song left with Next after a part of it was repeated for minutes was picked and does not rest`() {
+        val repeated = play(copper, now - 3_600_000, by = StartedBy.PICKED, how = PlayEnd.NEXT, leftAtMs = 12_000, heardMs = 180_000, coveredMs = 10_000)
+        val taste = Taste.of(listOf(repeated), library, emptyMap(), now, amman).songs.getValue(copper.path)
+        assertEquals("early skips, picks, rests", listOf(0, 1, false), listOf(taste.earlySkips, taste.picks, heldBySkips(taste, now)))
     }
 
     @Test
@@ -164,40 +233,95 @@ class TasteTest {
     // Roll-ups
 
     @Test
-    fun `artists, albums and genres roll up from their songs, the most liked at 1`() {
+    fun `artists, albums and genres roll up from their songs`() {
         val plays = listOf(play(copper, daysAgo(1.0)), play(ember, daysAgo(2.0)), play(paper, daysAgo(2.0)))
         val taste = Taste.of(plays, library, emptyMap(), now, amman)
-        assertEquals(1.0, taste.artist("Kestrel"), 1e-9)
-        assertTrue(taste.artist("Mira Solen") in 0.2..0.6)
+        // Each play a week old at least, on a scale where 3 is half.
+        val one = 1 / sqrt(7.0)
+        assertEquals(2 * one / (2 * one + 3), taste.artist("Kestrel"), 1e-9)
+        assertEquals(one / (one + 3), taste.artist("Mira Solen"), 1e-9)
         assertEquals(0.0, taste.artist("The Quiet Fathoms"), 1e-9)
-        assertEquals(1.0, taste.album(albumKey(copper)!!), 1e-9)
-        assertEquals(1.0, taste.genre("Indie folk"), 1e-9)
+        assertEquals(taste.artist("Kestrel"), taste.album(albumKey(copper)!!), 1e-9)
+        assertEquals(taste.artist("Kestrel"), taste.genre("Indie folk"), 1e-9)
         assertEquals(listOf("Kestrel", "Mira Solen"), taste.likedArtists.map { it.first })
     }
 
     @Test
-    fun `one song skipped a lot pulls its artist down only a little`() {
+    fun `how much an artist, an album and a genre are liked, by what was played of them and when`() {
+        // Each of an artist, an album and a genre of its own; the first is the most liked. Ages in days, evenly from the one to the other.
+        fun ages(n: Int, from: Double, to: Double) = List(n) { from + (to - from) * it / (n - 1) }
+        class Row(val what: String, val now: Double, val halfAYearOn: Double, val ages: List<Double>, val songs: Int = 5, val by: StartedBy = StartedBy.PICKED, val shuffled: Boolean = false)
+        val rows = listOf(
+            Row("60 taps over a year", 0.798, 0.685, ages(60, 1.0, 365.0)),
+            Row("12 taps yesterday", 0.752, 0.372, List(12) { 1.0 }),
+            Row("40 songs heard once each over a year", 0.570, 0.420, ages(40, 1.0, 365.0), songs = 40, by = StartedBy.AUTO),
+            Row("one song tapped 10 times over a year", 0.426, 0.267, ages(10, 1.0, 365.0), songs = 1),
+            Row("one tap an hour ago", 0.201, 0.047, listOf(1.0 / 24), songs = 1),
+            Row("one Shuffle play an hour ago", 0.112, 0.024, listOf(1.0 / 24), songs = 1, by = StartedBy.AUTO, shuffled = true),
+            Row("one tap 180 days ago", 0.047, 0.034, listOf(180.0), songs = 1),
+            Row("60 taps in the third year back", 0.571, 0.548, ages(60, 731.0, 1095.0)),
+        )
+        val songs = rows.indices.map { a -> (0 until 40).map { song("Music/Liked $a/$it.mp3", title = "Liked $a $it", artist = "Artist $a", album = "Album $a", genre = "Genre $a", id = 1_000L * (a + 1) + it) } }
+        fun liked(later: Double) = Taste.of(
+            rows.flatMapIndexed { a, row -> row.ages.mapIndexed { i, age -> play(songs[a][i % row.songs], daysAgo(age + later), by = row.by, shuffled = row.shuffled) } }.sortedBy { it.startedAt },
+            Library.of(songs.flatten(), Settings()), emptyMap(), now, amman,
+        )
+        val today = liked(later = 0.0)
+        val halfAYearOn = liked(later = 182.0)
+        rows.forEachIndexed { a, row ->
+            assertEquals(row.what, row.now, today.artist("Artist $a"), 0.01)
+            assertEquals("${row.what}, half a year on", row.halfAYearOn, halfAYearOn.artist("Artist $a"), 0.01)
+            assertEquals("${row.what}, its album and its genre", List(2) { today.artist("Artist $a") }, listOf(today.album(albumKey(songs[a][0])!!), today.genre("Genre $a")))
+        }
+        val order = rows.indices.take(5).map { today.artist("Artist $it") }
+        assertEquals("a year's love, a day's binge, 40 songs once, one hit, one tap", order.sortedDescending().distinct(), order)
+        val newPhone = Taste.of(listOf(play(songs[4][0], now - 3_600_000, by = StartedBy.PICKED)), Library.of(songs.flatten(), Settings()), emptyMap(), now, amman)
+        for (taste in listOf(today, newPhone)) assertTrue("${taste.artist("Artist 4")}", taste.artist("Artist 4") < 0.25)
+        // The most liked by far: the others beside it are less.
+        val more = Taste.of(List(400) { play(songs[0][it % 40], daysAgo(it * 0.5), by = StartedBy.PICKED) }.reversed() + play(songs[4][0], now - 3_600_000, by = StartedBy.PICKED), Library.of(songs.flatten(), Settings()), emptyMap(), now, amman)
+        assertEquals(0.80, more.artist("Artist 0"), 1e-9)
+        assertTrue("${more.artist("Artist 4")}", more.artist("Artist 4") < 0.05)
+        // A song's own score keeps its hour.
+        assertEquals(2 * sqrt(24.0), newPhone.score(songs[4][0].path), 1e-6)
+    }
+
+    @Test
+    fun `a song skipped on 10 days leaves its artist as it was`() {
         val skips = List(10) { play(ember, daysAgo(1.0 + it), how = PlayEnd.NEXT, leftAtMs = 3_000) }
-        val taste = Taste.of(skips + play(copper, daysAgo(1.0)), library, emptyMap(), now, amman)
-        assertTrue(taste.score(ember.path) < -1.0)
-        assertTrue(taste.artist("Kestrel") > 0)
+        val heard = listOf(play(copper, daysAgo(12.0)), play(paper, daysAgo(11.0)))
+        val taste = Taste.of(heard + skips.reversed(), library, emptyMap(), now, amman)
+        assertEquals(0.0, taste.score(ember.path), 0.0)
+        assertEquals(Taste.of(heard, library, emptyMap(), now, amman).likedArtists, taste.likedArtists)
     }
 
     // The next-song table
 
+    /** What the next-song table has after [copper] once it was left as [how] at [leftAtMs] this many [days] ago each, and [next] began right then. */
+    private fun after(vararg days: Double, how: PlayEnd = PlayEnd.FINISHED, leftAtMs: Long = copper.durationMs, next: (Long) -> LoggedPlay): List<Follow>? {
+        val plays = days.flatMap { ago -> listOf(play(copper, daysAgo(ago), how = how, leftAtMs = leftAtMs), next(daysAgo(ago) + leftAtMs)) }
+        return Taste.of(plays, library, emptyMap(), now, amman).follows[copper.path]
+    }
+
+    /** One day's weight in that table. */
+    private fun day(ago: Double) = 2.0.pow(-(now - daysAgo(ago) - copper.durationMs) / (180 * DAY_MS))
+
     @Test
-    fun `the next-song table learns picks most, songs in order some, Shuffle little, and its own suggestions not at all`() {
-        val start = daysAgo(5.0)
-        fun after(n: Int) = start + n * copper.durationMs
-        val plays = listOf(
-            play(copper, after(0)), play(paper, after(1), by = StartedBy.PICKED),
-            play(copper, after(2)), play(paper, after(3), by = StartedBy.PICKED),
-            play(copper, after(4)), play(ember, after(5), by = StartedBy.AUTO),
-            play(copper, after(6)), play(fog, after(7), by = StartedBy.AUTO, shuffled = true),
-            play(copper, after(8)), play(fog, after(9), by = StartedBy.SUGGESTED),
-        )
-        val follows = Taste.of(plays, library, emptyMap(), now, amman).follows[copper.path]
-        assertEquals(listOf(Follow(paper.path, 2.0), Follow(ember.path, 0.5), Follow(fog.path, 0.25)), follows)
+    fun `only a song picked by hand after one that was kept follows it`() {
+        val picked = { at: Long -> play(paper, at, by = StartedBy.PICKED) }
+        assertEquals(day(5.0), after(5.0, next = picked)!!.single().also { assertEquals(paper.path, it.path) }.weight, 1e-9)
+        assertEquals("tapped before its very end", 1, after(5.0, how = PlayEnd.JUMP, leftAtMs = 170_000, next = picked)?.size)
+        assertEquals("a friend's song tapped", 1, after(5.0) { play(paper, it, by = StartedBy.PICKED, source = SourceKind.HUDDLE) }?.size)
+        for (how in listOf(PlayEnd.JUMP, PlayEnd.NEXT)) for (leftAtMs in listOf(5_000L, 100_000L)) assertNull("after one skipped, $how at $leftAtMs", after(5.0, how = how, leftAtMs = leftAtMs, next = picked))
+        for (by in StartedBy.entries - StartedBy.PICKED) for (shuffled in listOf(false, true)) assertNull("$by, shuffled $shuffled", after(5.0) { play(paper, it, by = by, shuffled = shuffled) })
+        assertNull("tapped in a Camp", after(5.0) { play(paper, it, by = StartedBy.PICKED, source = SourceKind.CAMP) })
+    }
+
+    @Test
+    fun `a day counts once in the next-song table, half as much 180 days on`() {
+        val picked = { at: Long -> play(paper, at, by = StartedBy.PICKED) }
+        assertEquals("three times in a day", day(5.0), after(5.0, 4.98, 4.96, next = picked)!!.single().weight, 1e-3)
+        assertEquals("on three days", day(200.0) + day(20.0) + day(2.0), after(200.0, 20.0, 2.0, next = picked)!!.single().weight, 1e-9)
+        assertEquals("180 days on", 0.5, after(180.0, next = picked)!!.single().weight, 1e-3)
     }
 
     @Test
@@ -208,6 +332,32 @@ class TasteTest {
             play(copper, start + DAY_MS.toLong()), play(ember, start + DAY_MS.toLong() + copper.durationMs, by = StartedBy.PICKED, how = PlayEnd.NEXT, leftAtMs = 4_000),
         )
         assertNull(Taste.of(plays, library, emptyMap(), now, amman).follows[copper.path])
+    }
+
+    @Test
+    fun `a short song heard through ends a run of skips, leads and follows, a clip the library leaves out only ends the run`() {
+        val chime = song("Music/Low Sun/Chime.mp3", artist = "Kestrel", album = "Low Sun", durationMs = 35_000, id = 7)
+        val clip = song("Music/Low Sun/Clip.mp3", artist = "Kestrel", album = "Low Sun", durationMs = 25_000, id = 8)
+        val library = Library.of(listOf(copper, ember, paper, chime, clip), Settings())
+        fun skip(song: Song, at: Long) = play(song, at, by = StartedBy.NEXT, how = PlayEnd.NEXT, leftAtMs = 3_000)
+        fun through(song: Song, at: Long, by: StartedBy) = play(song, at, by = by, how = PlayEnd.NEXT, leftAtMs = song.durationMs * 5 / 6, counted = false)
+        for ((short, used) in listOf(chime to listOf(chime.path), clip to emptyList())) {
+            val evenings = (2 downTo 0).flatMap { ago ->
+                val at = daysAgo(ago.toDouble()) - 100_000
+                listOf(skip(copper, at), through(short, at + 10_000, StartedBy.NEXT), skip(ember, at + 40_000))
+            }
+            val taste = Taste.of(evenings, library, emptyMap(), now, amman)
+            val lead = leading(evenings, library, now)
+            val picked = listOf(play(copper, daysAgo(5.0)), through(short, daysAgo(5.0) + copper.durationMs, StartedBy.PICKED))
+            assertEquals(
+                "${short.title}: rests of the two skipped on three days, what leads, a search, what follows",
+                listOf(List(2) { 4 * Weights().skipRestMs }, used, false, used),
+                listOf(
+                    listOf(copper, ember).map { song -> taste.songs.getValue(song.path).let { it.restsUntil - it.lastSkipAt!! } }, lead.songs.map { it.path }, lead.searching,
+                    Taste.of(picked, library, emptyMap(), now, amman).follows[copper.path].orEmpty().map { it.path },
+                ),
+            )
+        }
     }
 
     // Friends, interactions, recent plays

@@ -32,7 +32,6 @@ import app.lyrify.player.campCard
 import app.lyrify.player.campCopy
 import app.lyrify.player.campIntents
 import app.lyrify.player.campMusic
-import app.lyrify.player.campPlaysOn
 import app.lyrify.player.campRejoinAt
 import app.lyrify.player.campRejoinMs
 import app.lyrify.player.campResume
@@ -492,6 +491,8 @@ class CampSimTest {
                     override suspend fun decoded(hash: String, durationMs: Long) = camp.decoded(hash, durationMs)
 
                     override fun prepares(ms: Long, seekMs: Long) = camp.prepares(ms, seekMs)
+
+                    override fun chose(path: String) = camp.chose(path)
                 }
                 // On the main thread as CampFront runs it (council round 3, fx2 7c): a ramp's first step as the turn asks for it,
                 // a turn woken by the player's event run inside it.
@@ -718,9 +719,11 @@ class CampSimTest {
                 }
             }
 
-            override fun endWith(songs: List<SongRef>) = playNext(campPlaysOn(songs, core.book.value.current?.current?.song?.path), play = false)
+            override fun endWith(songs: List<SongRef>, theirs: Set<String>) {
+                scope.backgroundScope.launch { core.edit { book -> book.campEnd(songs, theirs, OWN, now) to Unit } }
+            }
 
-            override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+            override fun keep(campId: String, hostName: String, songs: List<SongRef>, theirs: Set<String>) = Unit
 
             override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
                 scope.backgroundScope.launch {
@@ -2568,8 +2571,8 @@ class CampSimTest {
             override suspend fun campSong(song: SongRef): CampSong? = null
             override fun control(action: CampAction, positionMs: Long?) = Unit
             override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
-            override fun endWith(songs: List<SongRef>) = Unit
-            override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+            override fun endWith(songs: List<SongRef>, theirs: Set<String>) = Unit
+            override fun keep(campId: String, hostName: String, songs: List<SongRef>, theirs: Set<String>) = Unit
             override fun waitingMove(): Pair<Long, Long?>? = null
             override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
             override fun pick(hash: String, nth: Int) = Unit

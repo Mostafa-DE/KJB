@@ -110,8 +110,31 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `KJB 4_7_1's release is versionCode 29 with its one card, how the music gets to a TV`() {
+    fun `KJB 4_7_2's release is versionCode 30 with its five cards, and those before keep theirs`() {
+        assertEquals(listOf(30, 29, 27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
+        assertEquals(listOf("4.7.2", "4.7.1", "4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
+        for (version in listOf(26, 27, 29, 30)) assertEquals(version, whatsNewDue(0, version, casting = true).first().versionCode)
         val new = RELEASES.first()
+        assertEquals(listOf("Skip till it fits", "How far out tonight?", "The real reason", "A fresh set", "Small things, back in tune"), new.cards.map { sharedWords(it.title) })
+        assertEquals(listOf(TryIt.PLAYER, null, null, TryIt.FOR_YOU, null), new.cards.map { it.tryIt })
+        assertEquals(
+            listOf(
+                "Autoplay follows the songs you stay with. Skip a few, stay with one, and it goes on with songs like that one. A song you skip isn't disliked. KJB just doesn't suggest it for a while.",
+                "Familiar stays close to home. Discover heads further out, with more new and less familiar songs. Mix is the middle of the road. Pick one in Settings, Suggestions, and the songs Autoplay and Smart shuffle have lined up in your queue change with it.",
+                "Why this? tells you what really brought a song up. When it has no clear reason to show, it says so. In For you, a song you haven't heard in a while may also say \"You played this 9 times, last in June\". No playing to the crowd.",
+                "After about 20 songs, For you has a new set waiting. You'll find it in Insights, even when its card has left Library for the day. No need to wait for tomorrow's show.",
+                "A finished audiobook stays finished. Going back right after a flick now closes a song's menu. Backups got small fixes, so make a new one after this update. Rock on \uD83E\uDD18",
+            ),
+            new.cards.map { sharedWords(it.text) },
+        )
+        // The build that ships it.
+        assertEquals(30, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME.startsWith("4.7.2"))
+    }
+
+    @Test
+    fun `KJB 4_7_1's release is versionCode 29 with its one card, how the music gets to a TV`() {
+        val new = RELEASES.single { it.versionCode == 29 }
         assertEquals(listOf(29, "4.7.1"), listOf(new.versionCode, new.name))
         val card = new.cards.single()
         assertEquals("Take the stage on your TV", sharedWords(card.title))
@@ -120,26 +143,20 @@ class WhatsNewTest {
             sharedWords(card.text),
         )
         assertEquals(TryIt.PLAYER, card.tryIt)
-        // The build that ships it.
-        assertEquals(29, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME.startsWith("4.7.1"))
         assertEquals(listOf(new), whatsNewDue(27, current = 29, casting = true))
         assertEquals(emptyList<Release>(), whatsNewDue(29, current = 29, casting = true))
     }
 
     @Test
-    fun `a phone that can't play on a TV hears nothing of one, and 4_7 is the newest it has`() {
+    fun `a phone that can't play on a TV hears nothing of one, in 4_7_1 or after it`() {
         assertEquals(emptyList<Release>(), whatsNewDue(27, current = 29, casting = false))
-        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 29, casting = false))
-        assertEquals(RELEASES, whatsNewDue(0, current = 29, casting = true))
+        assertEquals(RELEASES.take(1), whatsNewDue(27, current = 30, casting = false))
+        assertEquals(RELEASES.filter { it.versionCode != 29 }, whatsNewDue(0, current = 30, casting = false))
+        assertEquals(RELEASES, whatsNewDue(0, current = 30, casting = true))
     }
 
     @Test
     fun `KJB 4_7's release is versionCode 27 with its six cards`() {
-        assertEquals(listOf(29, 27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
-        // Settings and the shell open with the build's own release: this build's, and named 26 or 27 the same.
-        for (version in listOf(BuildConfig.VERSION_CODE, 26, 27)) assertEquals(version, whatsNewDue(0, version, casting = true).first().versionCode)
-        assertEquals(listOf("4.7.1", "4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
         val next = RELEASES.single { it.versionCode == 27 }
         assertEquals(
             listOf("Every friend, any phone", "A friend sends a song?", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up"),
@@ -148,7 +165,7 @@ class WhatsNewTest {
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, null, null), next.cards.map { it.tryIt })
         assertEquals(
             listOf(
-                "Friends whose phone is a different kind from yours can have KJB now too. Ask whoever gave you KJB how they get it, then start a Camp and hear the same song at the same moment. Turn it up \uD83E\uDD18",
+                "KJB plays on the other kind of phone now too. Not the same phone as your friend? Same Camp, same song, same moment. Backstage passes are few for now, so ask whoever gave you KJB. Turn it up \uD83E\uDD18",
                 "With Listen first, you play it from its card. Tap Keep if it rocks, or it goes after 7 days. What KJB already saved stays. Want Always keep, or to be asked before each download? Pick it in Settings, Huddle.",
                 "Someone skipped your song? Now the Camp says who. It also says who went back, jumped ahead or picked a song. The host needs KJB 4.7 for it. No hard feelings \uD83C\uDFB8",
                 "A title or artist too long for the player now scrolls by, so you can read all of it. Yes, even that live version from 1987.",
@@ -234,21 +251,23 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `a phone on 4_6 sees 4_7's cards once, one on 4_5 4_6's after them, a new 4_7 install none`() {
-        val (new, last) = RELEASES.drop(1)
-        assertEquals(listOf(new), whatsNewDue(26, current = 27, casting = true))
-        assertEquals(listOf(new, last), whatsNewDue(25, current = 27, casting = true))
-        assertEquals(27, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 27))
-        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 27, casting = true))
+    fun `a phone on 4_7_1 sees 4_7_2's cards once, one on 4_7 4_7_1's after them, a new 4_7_2 install none`() {
+        val (new, last) = RELEASES
+        assertEquals(listOf(new), whatsNewDue(29, current = 30, casting = true))
+        // 28 was a test build of 4.7.2: who saw its cards sees these too.
+        for (seen in listOf(27, 28)) assertEquals("$seen", listOf(new, last), whatsNewDue(seen, current = 30, casting = true))
+        assertEquals(RELEASES.take(3), whatsNewDue(26, current = 30, casting = true))
+        assertEquals(30, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 30))
+        assertEquals(emptyList<Release>(), whatsNewDue(30, current = 30, casting = true))
     }
 
     @Test
-    fun `a build still named 26 has none of 4_7's cards whatever it saw, and one named 27 has every release's`() {
-        for (seen in 0..27) assertTrue("$seen", whatsNewDue(seen, current = 26, casting = true).none { it.versionCode == 27 })
+    fun `a build still named 29 has none of 4_7_2's cards whatever it saw, and one named 30 has every release's`() {
+        for (seen in 0..30) assertTrue("$seen", whatsNewDue(seen, current = 29, casting = true).none { it.versionCode == 30 })
         // Its own are there all the same, for who hasn't seen them.
-        assertEquals(listOf(RELEASES[2]), whatsNewDue(25, current = 26, casting = true))
-        assertEquals(RELEASES.drop(2), whatsNewDue(0, current = 26, casting = true))
-        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 27, casting = true))
+        assertEquals(listOf(RELEASES[1]), whatsNewDue(27, current = 29, casting = true))
+        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 29, casting = true))
+        assertEquals(RELEASES, whatsNewDue(0, current = 30, casting = true))
     }
 
     @Test
@@ -339,25 +358,33 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `a phone updated from 4_6 to 4_7 gets its six cards once, and a build still named 26 opens nothing`() {
-        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 26)))
-        var version by mutableStateOf(26)
+    fun `a phone updated from 4_7_1 to 4_7_2 gets its cards once, and a build still named 29 opens nothing`() =
+        opensOnce(from = 29, to = 30, RELEASES.first().cards.map { sharedWords(it.title) })
+
+    @Test
+    fun `a phone updated from 4_6 to 4_7_2 gets 4_7_2's cards, 4_7_1's and 4_7's after them, once`() =
+        opensOnce(from = 26, to = 30, RELEASES.take(3).flatMap { it.cards }.map { sharedWords(it.title) })
+
+    /** What's new on a phone updated [from] a version whose cards it saw [to] this one: [titles], one after the other, once. */
+    private fun opensOnce(from: Int, to: Int, titles: List<String>) {
+        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = from)))
+        var version by mutableStateOf(from)
         compose.setContent { Shell { key(version) { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = version, casting = true) } } }
         val skip = sharedWords("whats_new_skip")
         calm()
         compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
-        version = 27
+        version = to
         calm()
-        assertEquals(27, settings.nav.whatsNewSeen)
-        for ((at, title) in listOf("Every friend, any phone", "A friend sends a song?", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up").withIndex()) {
+        assertEquals(to, settings.nav.whatsNewSeen)
+        for ((at, title) in titles.withIndex()) {
             compose.onNodeWithText(title).assertExists()
-            compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", at + 1, 6)).assertExists()
-            compose.onNodeWithText(sharedWords(if (at == 5) "tour_done" else "tour_next")).performClick()
+            compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", at + 1, titles.size)).assertExists()
+            compose.onNodeWithText(sharedWords(if (at == titles.lastIndex) "tour_done" else "tour_next")).performClick()
             compose.waitForIdle()
         }
         calm()
         compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
-        assertEquals(27, settings.nav.whatsNewSeen)
+        assertEquals(to, settings.nav.whatsNewSeen)
     }
 
     @Test
@@ -448,17 +475,17 @@ class WhatsNewTest {
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the largest text each of 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
+    fun `on a small phone with the largest text each of 4_7_2's, 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
 
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the text as it comes each of 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
+    fun `on a small phone with the text as it comes each of 4_7_2's, 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
 
     @Test
     fun `4_7_1's card names Google Cast TVs only on a phone that plays on them`() {
         var cast by mutableStateOf(true)
-        compose.setContent { Shell { Google(cast) { WhatsNewSheet(RELEASES.take(1)) {} } } }
+        compose.setContent { Shell { Google(cast) { WhatsNewSheet(RELEASES.filter { it.versionCode == 29 }) {} } } }
         compose.onNodeWithText("Works with Google Cast TVs and many others.", substring = true).assertExists()
         cast = false
         compose.waitForIdle()
@@ -475,9 +502,9 @@ class WhatsNewTest {
 
     /** Each card turned to and scrolled to its end, between a status bar of 24 dp and a navigation bar of 48 dp. */
     private fun readsToTheEnd(fontScale: Float) {
-        val cards = RELEASES.take(2).flatMap { it.cards }
+        val cards = RELEASES.take(3).flatMap { it.cards }
         bars(compose.activity.window)
-        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { Google(cast = true) { WhatsNewSheet(RELEASES.take(2)) {} } } }
+        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { Google(cast = true) { WhatsNewSheet(RELEASES.take(3)) {} } } }
         compose.waitForIdle()
         bars(checkNotNull(ShadowDialog.getLatestDialog().window))
         compose.waitForIdle()
@@ -536,15 +563,15 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `Try it on each of 4_7's cards opens what the card is about, and the two without a place have none`() {
-        val cards = RELEASES.single { it.versionCode == 27 }.cards
+    fun `Try it on each of 4_7_2's, 4_7_1's and 4_7's cards opens what the card is about, and those without a place have none`() {
+        val cards = RELEASES.take(3).flatMap { it.cards }
         var card by mutableStateOf(cards.first())
         lateinit var nav: Navigator
         compose.setContent {
             key(card) {
                 Shell(playing = "Music/Made up/Made-up Wren.mp3") {
                     nav = LocalNavigator.current
-                    WhatsNewSheet(listOf(Release(27, "4.7", listOf(card)))) {}
+                    WhatsNewSheet(listOf(Release(30, "4.7.2", listOf(card)))) {}
                 }
             }
         }
@@ -557,7 +584,7 @@ class WhatsNewTest {
             compose.waitForIdle()
             nav.state.views.singleOrNull() ?: nav.opened.page
         }
-        assertEquals(listOf(Page.Huddle(), Page.Huddle(), Page.Huddle(), FullScreen.Player, null, null), opened)
+        assertEquals(listOf(FullScreen.Player, null, null, Page.ForYou, null, FullScreen.Player, Page.Huddle(), Page.Huddle(), Page.Huddle(), FullScreen.Player, null, null), opened)
     }
 
     @Test

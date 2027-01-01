@@ -37,6 +37,13 @@ import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import app.lyrify.Lyrify
+import app.lyrify.cast.FakeTv
+import app.lyrify.cast.LOOPBACK
+import app.lyrify.cast.ServedSongs
+import app.lyrify.cast.SongServer
+import app.lyrify.cast.TvDoing
+import app.lyrify.cast.TvGraph
+import app.lyrify.cast.TvParts
 import app.lyrify.data.SharedWrites
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileFriends
@@ -53,6 +60,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.tags.CoverVersions
 import app.lyrify.ui.SongActions
@@ -70,6 +78,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -81,6 +90,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -96,6 +106,10 @@ import org.robolectric.shadows.ShadowMediaSession
 import org.robolectric.shadows.ShadowNotificationManager
 import org.robolectric.shadows.StorageVolumeBuilder
 import java.io.File
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -676,6 +690,72 @@ class SongChangesTest {
     }
 
     @Test
+    fun `a friend's song on Listen first that a TV plays can be read there while it is kept, plays on once the library has it, and is the library's once its queue is played again`() {
+        val before = TvGraph.parts
+        val server = SongServer(LOOPBACK, LOOPBACK, log = {})
+        val tv = FakeTv(scope, SystemClock::elapsedRealtime)
+        TvGraph.parts = { TvParts(tv) { _, _ -> flowOf(ServedSongs(app, server, { LibrarySettings() }, log = {})) } }
+        try {
+            queued(40)
+            playing(listening("card").single())
+            tv.events.onConnecting("Rook's TV")
+            tv.events.onConnected("Rook's TV", InetAddress.getByAddress(byteArrayOf(10, 0, 0, 7)) as Inet4Address, false)
+            waitFor("the song at the TV") { tv.doing == TvDoing.PAUSED }
+            player.play()
+            waitFor("the music") { tv.aloud && player.isPlaying }
+            fun read() = try {
+                URL(tv.has.single().url).readText()
+            } catch (e: IOException) {
+                e.javaClass.simpleName
+            }
+            assertEquals("made up card", read())
+            val files = HuddleGraph.files(app)
+            val phone = SongFiles::class.java.getDeclaredField("phone").apply { isAccessible = true }.get(files)
+            val syncDir = phone.javaClass.getDeclaredField("syncDir").apply { isAccessible = true }
+            val sync = syncDir.get(phone)
+            val reads = mutableListOf<Triple<String, Boolean, Boolean>>()
+            lateinit var keep: Job
+            // Keep syncs the folder once the copy is there, and again once it has its name: it goes on only after a read.
+            val reading: (File) -> Unit = { reads += Triple(read(), files.incoming.value.getValue("card").listen, keep.isCompleted) }
+            syncDir.set(phone, reading)
+            try {
+                keep = scope.launch { files.keep("card") }
+                waitFor("Keep") { keep.isCompleted }
+            } finally {
+                syncDir.set(phone, sync)
+            }
+            assertEquals("read, on Listen first still, Keep done", List(2) { Triple("made up card", true, false) }, reads)
+            val kept = files.incoming.value.getValue("card")
+            assertEquals("kept for good", false to "made up card", kept.listen to File(kept.saved!!).readText())
+            assertEquals("made up card", read())
+            // As long, and told apart from the friend's copy.
+            File(kept.saved!!).writeText("kept up card")
+            val address = tv.has.single().url
+            Media.songs += 9_001L to Row("card", kept.saved!!)
+            changed(3, PHONE.getValue(3))
+            waitFor("the library") { repository.state.value.let { it is LibraryState.Ready && it.library.song(kept.saved!!) != null } }
+            repeat(50) { pass(50) }
+            assertTrue("the music still", tv.aloud && player.isPlaying)
+            assertEquals("the friend's copy, for as long as its queue plays", address to "made up card", tv.has.single().url to read())
+
+            val queue = core.book.value.currentId!!
+            core.switch { it.play(listOf(ref(1)), 0, QueueSource(SourceKind.SONGS, "songs", ""), core.now()) }
+            waitFor("another list, its song without a file here") { !tv.aloud }
+            retag(3, "Tide Bell 3")
+            comes { core.book.value.queue(queue)?.items?.single()?.song?.path == kept.saved }
+            core.switch { it.resume(queue, core.now()) }
+            player.play()
+            waitFor("its queue again") { tv.aloud && player.isPlaying }
+            assertNotEquals("the address", address, tv.has.single().url)
+            assertEquals("the library's song", "kept up card", read())
+        } finally {
+            emptied()
+            TvGraph.parts = before
+            server.close()
+        }
+    }
+
+    @Test
     fun `the hearts outside KJB stay full once the friend's song playing is kept, and a tap then takes it out of Favourites, the song still kept`() {
         queued(40)
         val card = listening("heart").single()
@@ -1096,9 +1176,8 @@ class SongChangesTest {
             var heard = 0
             try {
                 if (what == late) {
-                    val playing = listOf("active", "player").fold<String, Any>(service.get().playbackEngine) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! } as ExoPlayer
-                    assertEquals("$what: the player that has the music", service.get().musicEngine.run { items[index].mediaId }, playing.currentMediaItem?.mediaId)
-                    Handler(playing.playbackLooper).post { held.complete(go.await(90, TimeUnit.SECONDS)) }
+                    assertEquals("$what: the player that has the music", service.get().musicEngine.run { items[index].mediaId }, exo().currentMediaItem?.mediaId)
+                    playback().post { held.complete(go.await(90, TimeUnit.SECONDS)) }
                 }
                 act()
                 if (again) {
@@ -1118,7 +1197,13 @@ class SongChangesTest {
                 // A look is 1 ms of the phone's and 15 ms or more of the test's: the wait gives up long before KJB's second post.
                 waitFor("$what: what the player held back", step = 1) { changes > heard }
             }
-            repeat(20) { pass(500) }
+            repeat(20) {
+                // The clock waits for the player's thread: Media3 gives up a song that stands still for 10 s, and KJB plays the next.
+                val done = CountDownLatch(1)
+                playback().post { done.countDown() }
+                assertTrue("$what: waited 30 s for the player's thread", done.await(30, TimeUnit.SECONDS))
+                pass(500)
+            }
             assertEquals("$what: posts for ${changes - heard} changes${if (again) " after KJB's first post, and its second" else ""}", changes - heard + if (again) 1 else 0, Sent.notifications - posted)
             if (details == 0) assertEquals("$what: the song", song, marked())
             assertTrue("$what: the details of ${Sent.metadata.map { it.getString(MediaMetadata.METADATA_KEY_TITLE) }}", Sent.metadata.size <= details)
@@ -1464,6 +1549,12 @@ class SongChangesTest {
 
     /** How many of its own posts KJB has still to make. */
     private fun toPost(): Int = listOf("repost", "left").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }.let { (it as List<*>).size }
+
+    /** The phone's own player. */
+    private fun exo(): ExoPlayer = listOf("active", "player").fold<String, Any>(service.get().playbackEngine) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! } as ExoPlayer
+
+    /** Its own thread. */
+    private fun playback(): Handler = Handler(exo().playbackLooper)
 
     /** The song the phone marks as playing in the queue it has. */
     private fun marked() = Sent.queue.getOrNull(Sent.state!!.activeQueueItemId.toInt())?.description?.title

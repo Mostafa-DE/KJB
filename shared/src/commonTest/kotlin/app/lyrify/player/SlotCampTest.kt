@@ -983,6 +983,7 @@ class SlotCampTest {
             assertEquals(refs[1].path, kit.playing)
             kit.assertInStep()
             assertEquals("h-bell", kit.sim["wren"].view.state?.hash, "Wren's Camp")
+            assertTrue(kit.core.book.value.current!!.items.none { it.theirs }, "this host's own songs")
             kit.seekTo(60_000)
             wait(5_000)
             kit.assertInStep()
@@ -1424,6 +1425,9 @@ class SlotCampTest {
         assertEquals(listOf(true, false, false), now.next.map { it.favourite })
         assertEquals(refs, now.queue.map { it.second })
         assertEquals(0, now.at)
+        assertEquals(emptySet(), now.theirs)
+        kit.core.change { it.campEnd(refs.drop(1), setOf(refs[2].path), pickedSource(""), kit.core.now()) }
+        assertEquals(listOf(refs[2]), kit.slot.playing()?.run { queue.filterIndexed { at, _ -> at in theirs }.map { it.second } }, "left from a Camp that is over")
     }
 
     @Test
@@ -1443,15 +1447,17 @@ class SlotCampTest {
     fun `a Camp's songs still to come go after the song playing or are kept in Recent`() = runTest {
         val kit = IPhone(this, sim())
         kit.core.change { it.play(refs.take(1), 0, QueueSource(SourceKind.SONGS, "songs", ""), kit.core.now()).book }
-        kit.slot.endWith(refs.take(3))
+        kit.slot.endWith(refs.take(3), theirs = setOf(refs[1].path))
         runCurrent()
         assertEquals(refs.take(3), kit.core.book.value.current?.items?.map { it.song })
-        kit.slot.keep("c1", "Wren", refs.drop(2))
+        assertEquals(listOf(false, true, false), kit.core.book.value.current?.items?.map { it.theirs }, "others chose the second")
+        assertTrue(kit.core.book.value.current!!.items.none { it.playNext })
+        kit.slot.keep("c1", "Wren", refs.drop(2), theirs = setOf(refs[2].path))
         runCurrent()
         val book = kit.core.book.value
         assertEquals(refs.take(3), book.current?.items?.map { it.song })
         val kept = assertNotNull(book.queues.firstOrNull { it.source == QueueSource(SourceKind.CAMP, "c1", "Wren") })
-        assertEquals(refs.drop(2), kept.items.map { it.song })
+        assertEquals(refs.drop(2).map { it to (it == refs[2]) }, kept.items.map { it.song to it.theirs })
         assertTrue(kept.id in book.recent)
     }
 

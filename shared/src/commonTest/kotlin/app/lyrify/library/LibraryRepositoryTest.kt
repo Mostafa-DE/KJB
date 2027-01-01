@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -253,5 +254,25 @@ class LibraryRepositoryTest {
         assertEquals(parts, repository.library().books.single().parts)
         assertEquals(listOf(lantern), repository.library().songs)
         assertEquals(1, source.reads)
+    }
+
+    @Test
+    fun `once read the library stays read while it is grouped or read again`() = runTest {
+        val marks = MutableStateFlow(BookMarks())
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repository = LibraryRepository(source, settings, backgroundScope, io = dispatcher, compute = dispatcher, marks = marks) { logs += it }
+        val states = mutableListOf<LibraryState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repository.state.collect { states += it } }
+        runCurrent()
+        marks.value = BookMarks(folders = setOf("Music/Harbour Glass"))
+        runCurrent()
+        for (read in listOf(SongsRead.Songs(listOf(lantern, bell)), SongsRead.Unavailable("refused: SecurityException"), SongsRead.Songs(emptyList()))) {
+            source.result = read
+            repository.refresh()
+            runCurrent()
+        }
+        assertEquals(4, source.reads)
+        val first = listOf(lantern, clip)
+        assertEquals(listOf(null, first, first, listOf(lantern, bell), emptyList()), states.map { state -> (state as? LibraryState.Ready)?.library?.all?.sortedBy { listOf(lantern, clip, bell).indexOf(it) } })
     }
 }

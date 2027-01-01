@@ -321,6 +321,7 @@ class HuddleGraphIosTest {
         picture = picture,
         queues = queues,
         playlists = flowOf(PlaylistsState()),
+        updateLists = { change -> change(PlaylistsState()) == PlaylistsState() },
     ) {
         startedAsked++
         started

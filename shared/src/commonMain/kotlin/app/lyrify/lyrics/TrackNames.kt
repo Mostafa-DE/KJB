@@ -240,6 +240,9 @@ object TrackNames {
         return cleaned.ifEmpty { tidy(title) }
     }
 
+    /** Whether [part] of a title only says which version it is, as "Live" and "2015 Remaster" do and "Live Forever" doesn't. */
+    fun isVersion(part: String): Boolean = VERSION.containsMatchIn(regexText(part)) && !LETTER.containsMatchIn(regexText(part.cutMatches(VERSION)))
+
     /** Without "(feat. X)", "[ft. X]" or a trailing "feat. X", in titles and artists. */
     fun withoutFeat(text: String): String =
         trimSeparators(tidy(FEAT_TAIL.replace(FEAT_GROUP.replace(text, ""), ""))).ifEmpty { text }

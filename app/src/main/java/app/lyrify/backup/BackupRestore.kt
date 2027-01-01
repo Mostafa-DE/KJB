@@ -556,7 +556,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * tour, What's new, a notifications denial) and the devices Android linked to it. Its hidden songs stay hidden, and
      * the backup's ones (on their paths here) join them; so do those left out of Insights, and the songs held out of
      * suggestions, each with its time, a song Never suggested on either phone leaving Not now as it does on a phone
-     * (SuggestionSettings.never).
+     * (SuggestionSettings.never). From your plays, ended on either phone, stays ended.
      */
     private fun overPhone(prepared: Prepared.AppSettings, phone: Settings): Settings {
         val read = SettingsJson.decode(prepared.stored, base = phone) ?: phone
@@ -573,6 +573,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         )
         val never = (phone.suggestions.never + prepared.never).distinctBy { it.song.path }
         val suggestions = read.suggestions.copy(
+            fromPlaysCard = phone.suggestions.fromPlaysCard && read.suggestions.fromPlaysCard,
             never = never,
             notNow = (phone.suggestions.notNow + prepared.notNow).distinctBy { it.song.path }.filter { held -> never.none { it.song.path == held.song.path } },
         )

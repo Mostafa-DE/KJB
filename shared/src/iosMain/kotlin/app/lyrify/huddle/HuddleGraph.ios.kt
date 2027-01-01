@@ -755,6 +755,10 @@ class IosHuddleGraph(
          */
         internal val sounding = MutableStateFlow(false)
 
+        /** The process's player's queues, once the main thread gave its graph: no later read of them waits for that thread. */
+        @Volatile
+        private var playerQueues: Flow<QueueBook?>? = null
+
         /** The process's player's plays, told by IosPlayerGraph as [sounding] is: kept here till the graph is made and hears them. */
         internal val played = Channel<PlayEvent>(Channel.UNLIMITED)
 
@@ -779,7 +783,7 @@ class IosHuddleGraph(
             awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
             paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
             picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read,
-            queues: Flow<QueueBook?> = flow { emitAll(withContext(Dispatchers.Main) { IosPlayerGraph.graph.core.read }) },
+            queues: Flow<QueueBook?> = flow { emitAll(playerQueues ?: withContext(Dispatchers.Main) { IosPlayerGraph.graph.core.read }.also { playerQueues = it }) },
             playlists: Flow<PlaylistsState?> = flow { emitAll(IosPlaylists.store().state.map { it.takeIf(PlaylistsState::readable) }) },
             updateLists: suspend ((PlaylistsState) -> PlaylistsState) -> Boolean = { IosPlaylists.store().update(it) },
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },

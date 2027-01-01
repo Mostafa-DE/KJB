@@ -126,6 +126,8 @@ class SettingsStoreTest {
             adventure = Adventure.DISCOVER,
             showReasons = false,
             forYouCard = false,
+            // TEST CHANGED: Insights' From your plays can be ended (4.7.2), here and in both stored texts.
+            fromPlaysCard = false,
             forYouHiddenUntil = NOW + 3_600_000,
             never = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Odds/Glass Steps.mp3", 13), NOW - 86_400_000)),
             notNow = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Singles/Copper Moon.mp3"), NOW + 30 * 86_400_000L)),
@@ -186,7 +188,7 @@ class SettingsStoreTest {
         assertEquals(emptyList<SongRef>(), s.library.hiddenSongs)
         // Artists with several names: on, commas split and "&" does not, AC/DC and Tyler, The Creator never split (2026-11-18).
         assertEquals(ArtistSplit(true, listOf(";", "/", ",", "feat.", "ft.", "featuring"), listOf("AC/DC", "Tyler, The Creator")), s.library.artistSplit)
-        // Suggestions (v4): Autoplay on, the mix where Mix starts, reasons shown, the For you card shown, nothing held out.
+        // Suggestions (v4): Autoplay on, the mix at Mix, reasons shown, the For you card shown, nothing held out.
         assertEquals(SuggestionSettings(true, Adventure.MIX, true, true, null, emptyList(), emptyList()), s.suggestions)
         assertEquals((10..100 step 10).toList(), PlaybackSettings.PLAY_SHARES)
         assertEquals(listOf(5, 10, 15, 30), PlaybackSettings.SKIP_SECONDS)
@@ -251,7 +253,7 @@ class SettingsStoreTest {
             """"nav":{"favouritesTab":"ARTISTS","setupDone":false,"tourSeen":false,"whatsNewSeen":0,"notificationsDenied":false,"notificationDenials":0,"huddleNotificationsAsked":false,"settingsSections":{"LYRICS":true,"PLAYBACK":false},"recapSeen":"2026-10","recapRead":null,"recapDue":false},""" +
             """"display":{"theme":"DARK","pureBlack":true,"dock":[{"tab":"FAVOURITES","shown":true},{"tab":"LIBRARY","shown":true},{"tab":"QUEUES","shown":true},{"tab":"PLAYLISTS","shown":false},{"tab":"BOOKS","shown":true},{"tab":"DOWNLOADS","shown":false},{"tab":"TOOLS","shown":false},{"tab":"INSIGHTS","shown":true},{"tab":"HUDDLE","shown":false},{"tab":"SEARCH","shown":true}],"dockStyle":"SLIM","hideDockOnScroll":true},""" +
             """"widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]},""" +
-            """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
+            """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"fromPlaysCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
             """"camp":{"control":"EVERYONE","membersAdd":true,"autoSend":false,"membersKeep":false,"lateMs":{"bluetooth:Harbour Buds":180,"wired":20},"keep":false,"join":"INVITE","reactionsSent":{"${"\uD83C\uDFB8"}":4,"${"\u2764\uFE0F"}":2,"${"\uD83D\uDC9C"}":1},"cleanWords":true,"membersInvite":true},""" +
             """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":true,"received":"ALWAYS_KEEP","openCamps":false}}"""
         val defaultText =
@@ -266,7 +268,7 @@ class SettingsStoreTest {
             """"nav":{"favouritesTab":"SONGS","setupDone":false,"tourSeen":false,"whatsNewSeen":0,"notificationsDenied":false,"notificationDenials":0,"huddleNotificationsAsked":false,"settingsSections":{},"recapSeen":null,"recapRead":null,"recapDue":false},""" +
             """"display":{"theme":"SYSTEM","pureBlack":false,"dock":[{"tab":"LIBRARY","shown":true},{"tab":"PLAYLISTS","shown":true},{"tab":"QUEUES","shown":false},{"tab":"FAVOURITES","shown":false},{"tab":"DOWNLOADS","shown":false},{"tab":"BOOKS","shown":false},{"tab":"INSIGHTS","shown":false},{"tab":"HUDDLE","shown":false},{"tab":"SEARCH","shown":true},{"tab":"TOOLS","shown":true}],"dockStyle":"STANDARD","hideDockOnScroll":false},""" +
             """"widget":{"theme":"ART","transparency":0,"cover":true,"controls":["LOVE","QUEUE","ADD","REWIND","FORWARD"]},""" +
-            """"suggestions":{"autoplay":true,"adventure":"MIX","showReasons":true,"forYouCard":true,"soundPaused":false,"forYouHiddenUntil":null,"never":[],"notNow":[],"weeklyMix":true,"weeklyDay":"MONDAY","weeklyNotify":false,"weeklyHiddenUntil":null},""" +
+            """"suggestions":{"autoplay":true,"adventure":"MIX","showReasons":true,"forYouCard":true,"fromPlaysCard":true,"soundPaused":false,"forYouHiddenUntil":null,"never":[],"notNow":[],"weeklyMix":true,"weeklyDay":"MONDAY","weeklyNotify":false,"weeklyHiddenUntil":null},""" +
             """"camp":{"control":"HOST","membersAdd":false,"autoSend":true,"membersKeep":true,"lateMs":{},"keep":true,"join":"INVITE","reactionsSent":{},"cleanWords":false,"membersInvite":false},""" +
             """"huddle":{"wifiOnly":false,"sendNoteSeen":false,"sendFile":true,"askFirst":true,"autoDownload":true,"received":"LISTEN_FIRST","openCamps":false}}"""
         assertEquals(changedText, SettingsJson.encode(changed))
