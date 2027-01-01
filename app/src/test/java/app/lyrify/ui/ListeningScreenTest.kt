@@ -67,7 +67,7 @@ class ListeningScreenTest {
         assertEquals(
             // Changed on purpose (IN3): Where you listen and Top playlists after your searches, as the mockup has them.
             // Camp (KJB 4.4, ci1) follows you and your friends.
-            // TEST CHANGED (4.7.2): From your plays right after For you, once it has a row.
+            // TEST CHANGED (4.7.1): From your plays right after For you, once it has a row.
             listOf(STORIES, TIME, FOR_YOU, FROM_PLAYS, DAYS, CLOCK, ARTISTS, SONGS, ALBUMS, TASTE, HOW, MOMENTS, FOUND, FRIENDS, CAMP, LYRICS, SEARCHES, OUTPUTS, SPOKEN, LIBRARY, TRAITS, MILESTONES, PRIVATE),
             insightsCardsOf(fakeInsightsPage().cards.copy(fromPlays = listOf(FromPlays(song("Music/Mira Solen/Harbour Glass.mp3"), Fact.Times(9, 0))))),
         )

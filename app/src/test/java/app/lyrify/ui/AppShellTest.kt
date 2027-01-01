@@ -1479,9 +1479,11 @@ class AppShellTest {
 
     private fun whatsNewOpens(casting: Boolean) {
         showShell(Tour(ended = true), track = null, has = { it.copy(casting = casting) })
-        val eyebrow = sharedWords("whats_new_eyebrow", "4.7.2").uppercase()
+        val eyebrow = sharedWords("whats_new_eyebrow", "4.7.1").uppercase()
         runCatching { compose.waitUntil(30_000) { compose.onAllNodes(hasText(eyebrow)).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText(eyebrow).assertExists()
+        // TEST CHANGED: with or without a TV the release is 4.7.1, so its first card tells the two apart.
+        compose.onNodeWithText(if (casting) "Take the stage on your TV" else "Skip till it fits").assertExists()
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */

@@ -414,7 +414,7 @@ sealed interface SheetPlace {
     /**
      * A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons.
      * [why]: the reason it came for, as the suggestions keep it; null when nothing stood out. [leavesOutHeard]: whether the
-     * list leaves out the songs just heard, which Why this? then says; so it does for a sheet kept from before 4.7.2. [fact]:
+     * list leaves out the songs just heard, which Why this? then says; so it does for a sheet kept from before 4.7.1. [fact]:
      * what the plays say of the song, in the row's words, where its row has that in place of the reason.
      */
     @Serializable @SerialName("suggestion")

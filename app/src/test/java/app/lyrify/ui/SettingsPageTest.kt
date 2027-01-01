@@ -148,7 +148,7 @@ class SettingsPageTest {
     private fun whatsNew(casting: Boolean) {
         show(uiGraph.features.copy(casting = casting)) { AndroidPage(all) }
         val due = whatsNewDue(0, BuildConfig.VERSION_CODE, casting)
-        assertEquals("4.7.2", due.first().name)
+        assertEquals("4.7.1", due.first().name)
         compose.onNodeWithText("See what came in KJB ${due.first().name}").performClick()
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("whats_new_eyebrow", due.first().name).uppercase()).assertExists()

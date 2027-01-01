@@ -113,7 +113,7 @@ fun ListeningPage(page: Page.ListeningPages, tab: DockTab, root: Boolean = false
 
 /**
  * Insights (the approved mockup, handoff/insights/preview-insights-v1.html): your story at the top and the period switch
- * under it, then the stories row, your time, For you (lane sg1) and From your plays (KJB 4.7.2), which the mockup lacks,
+ * under it, then the stories row, your time, For you (lane sg1) and From your plays (KJB 4.7.1), which the mockup lacks,
  * and a card for each thing the period has enough of ([insightsCards]); each card arrives as it scrolls into view, and a
  * new period swaps them in. With nothing heard in the period, the empty state.
  */

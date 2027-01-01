@@ -110,7 +110,7 @@ import org.jetbrains.compose.resources.stringResource
 // Insights' cards about you (the approved mockup, handoff/insights/preview-insights-v1.html): new to you and back
 // again, you and your friends, Camp (KJB 4.4), read along with new favourites, your searches, where you listen with top playlists,
 // books and podcasts, your library, your listening type, milestones and badges; and the monthly recap's card on
-// Library's start tab. From your plays (KJB 4.7.2) is no part of the mockup. The other cards are in InsightsCards.kt.
+// Library's start tab. From your plays (KJB 4.7.1) is no part of the mockup. The other cards are in InsightsCards.kt.
 
 // New to you
 

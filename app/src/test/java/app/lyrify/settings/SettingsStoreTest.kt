@@ -126,7 +126,7 @@ class SettingsStoreTest {
             adventure = Adventure.DISCOVER,
             showReasons = false,
             forYouCard = false,
-            // TEST CHANGED: Insights' From your plays can be ended (4.7.2), here and in both stored texts.
+            // TEST CHANGED: Insights' From your plays can be ended (4.7.1), here and in both stored texts.
             fromPlaysCard = false,
             forYouHiddenUntil = NOW + 3_600_000,
             never = listOf(HeldSong(SongRef("/storage/emulated/0/Music/Odds/Glass Steps.mp3", 13), NOW - 86_400_000)),

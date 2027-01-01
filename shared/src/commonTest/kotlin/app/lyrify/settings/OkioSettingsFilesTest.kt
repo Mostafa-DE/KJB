@@ -407,7 +407,7 @@ class OkioSettingsFilesTest {
     }
 
     private companion object {
-        /** Every setting away from its default, as :app's SettingsStoreTest pins Android's text of it. TEST CHANGED: with fromPlaysCard (4.7.2), as there. */
+        /** Every setting away from its default, as :app's SettingsStoreTest pins Android's text of it. TEST CHANGED: with fromPlaysCard (4.7.1), as there. */
         val ANDROID_SETTINGS: String =
             """{"version":7,""" +
             """"playback":{"rememberPlace":"ALL_SONGS","headsetButtons":false,"skipShortClips":false,"countPlayAfterPercent":70,"skipBackSeconds":15,"skipForwardSeconds":5,"connectDevices":[{"id":4,"name":"Example Buds"},{"id":9,"name":"Car Kit Demo"}]},""" +

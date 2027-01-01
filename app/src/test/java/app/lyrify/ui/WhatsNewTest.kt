@@ -109,16 +109,18 @@ class WhatsNewTest {
         assertEquals(listOf(newer), whatsNewDue(19, current = 20, casting = true, listOf(older, newer)))
     }
 
+    // TEST CHANGED: 4.7.1 is one release, 30, with the TV's card first and the five others after it.
     @Test
-    fun `KJB 4_7_2's release is versionCode 30 with its five cards, and those before keep theirs`() {
-        assertEquals(listOf(30, 29, 27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
-        assertEquals(listOf("4.7.2", "4.7.1", "4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
-        for (version in listOf(26, 27, 29, 30)) assertEquals(version, whatsNewDue(0, version, casting = true).first().versionCode)
+    fun `KJB 4_7_1's release is versionCode 30 with its six cards, and those before keep theirs`() {
+        assertEquals(listOf(30, 27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
+        assertEquals(listOf("4.7.1", "4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
+        for (version in listOf(26, 27, 30)) assertEquals(version, whatsNewDue(0, version, casting = true).first().versionCode)
         val new = RELEASES.first()
-        assertEquals(listOf("Skip till it fits", "How far out tonight?", "The real reason", "A fresh set", "Small things, back in tune"), new.cards.map { sharedWords(it.title) })
-        assertEquals(listOf(TryIt.PLAYER, null, null, TryIt.FOR_YOU, null), new.cards.map { it.tryIt })
+        assertEquals(listOf("Take the stage on your TV", "Skip till it fits", "How far out tonight?", "The real reason", "A fresh set", "Small things, back in tune"), new.cards.map { sharedWords(it.title) })
+        assertEquals(listOf(TryIt.PLAYER, TryIt.PLAYER, null, null, TryIt.FOR_YOU, null), new.cards.map { it.tryIt })
         assertEquals(
             listOf(
+                "On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up \uD83E\uDD18 Your phone is the remote. Works with Google Cast TVs and many others. Podcasts, audiobooks and Camps play on phones only.",
                 "Autoplay follows the songs you stay with. Skip a few, stay with one, and it goes on with songs like that one. Skipping a song early isn't a dislike. KJB just gives it a rest.",
                 "Familiar stays close to home. Discover heads further out, with more new and less familiar songs. Mix is the middle of the road. Pick one in Settings, Suggestions, and the songs Autoplay and Smart shuffle have lined up in your queue change with it.",
                 "Why this? tells you what really brought a song up. When it has no clear reason to show, it says so. In For you, a song you haven't heard in a while may also say \"You played this 9 times, last in June\". No playing to the crowd.",
@@ -129,30 +131,23 @@ class WhatsNewTest {
         )
         // The build that ships it.
         assertEquals(30, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME.startsWith("4.7.2"))
+        assertTrue(BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME.startsWith("4.7.1"))
     }
 
+    // TEST CHANGED: the TV's card is one of six now, so a phone without one gets the five others, where it got nothing.
     @Test
-    fun `KJB 4_7_1's release is versionCode 29 with its one card, how the music gets to a TV`() {
-        val new = RELEASES.single { it.versionCode == 29 }
-        assertEquals(listOf(29, "4.7.1"), listOf(new.versionCode, new.name))
-        val card = new.cards.single()
-        assertEquals("Take the stage on your TV", sharedWords(card.title))
-        assertEquals(
-            "On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up \uD83E\uDD18 Your phone is the remote. Works with Google Cast TVs and many others. Podcasts, audiobooks and Camps play on phones only.",
-            sharedWords(card.text),
-        )
-        assertEquals(TryIt.PLAYER, card.tryIt)
-        assertEquals(listOf(new), whatsNewDue(27, current = 29, casting = true))
-        assertEquals(emptyList<Release>(), whatsNewDue(29, current = 29, casting = true))
-    }
-
-    @Test
-    fun `a phone that can't play on a TV hears nothing of one, in 4_7_1 or after it`() {
-        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 29, casting = false))
-        assertEquals(RELEASES.take(1), whatsNewDue(27, current = 30, casting = false))
-        assertEquals(RELEASES.filter { it.versionCode != 29 }, whatsNewDue(0, current = 30, casting = false))
+    fun `a phone that can't play on a TV hears nothing of one, and gets 4_7_1's five other cards`() {
+        val new = RELEASES.first()
+        val others = new.copy(cards = new.cards.drop(1))
+        assertEquals(listOf("Skip till it fits", "How far out tonight?", "The real reason", "A fresh set", "Small things, back in tune"), others.cards.map { sharedWords(it.title) })
+        for (seen in listOf(27, 28, 29)) assertEquals("$seen", listOf(others), whatsNewDue(seen, current = 30, casting = false))
+        assertEquals(listOf(others) + RELEASES.drop(1), whatsNewDue(0, current = 30, casting = false))
         assertEquals(RELEASES, whatsNewDue(0, current = 30, casting = true))
+        // Every card about a TV is one of those left out, and a release of such cards alone is none there.
+        assertTrue(whatsNewDue(0, current = 30, casting = false).flatMap { it.cards }.none { Regex("\\bTVs?\\b").containsMatchIn(sharedWords(it.title) + " " + sharedWords(it.text)) })
+        val alone = listOf(Release(30, "4.7.1", new.cards.take(1)))
+        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 30, casting = false, alone))
+        assertEquals(alone, whatsNewDue(27, current = 30, casting = true, alone))
     }
 
     @Test
@@ -250,22 +245,22 @@ class WhatsNewTest {
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, TryIt.FOR_YOU, TryIt.LYRICS), release.cards.map { it.tryIt })
     }
 
+    // TEST CHANGED: from 27 on a phone gets the one release, where one on 27 or 28 got two.
     @Test
-    fun `a phone on 4_7_1 sees 4_7_2's cards once, one on 4_7 4_7_1's after them, a new 4_7_2 install none`() {
-        val (new, last) = RELEASES
-        assertEquals(listOf(new), whatsNewDue(29, current = 30, casting = true))
-        // 28 was a test build of 4.7.2: who saw its cards sees these too.
-        for (seen in listOf(27, 28)) assertEquals("$seen", listOf(new, last), whatsNewDue(seen, current = 30, casting = true))
-        assertEquals(RELEASES.take(3), whatsNewDue(26, current = 30, casting = true))
+    fun `a phone on 4_7 sees 4_7_1's cards once, one on 4_6 4_7's after them, a new 4_7_1 install none`() {
+        // 28 and 29 were test builds of 4.7.1: who saw their cards sees these too.
+        for (seen in listOf(27, 28, 29)) assertEquals("$seen", RELEASES.take(1), whatsNewDue(seen, current = 30, casting = true))
+        assertEquals(RELEASES.take(2), whatsNewDue(26, current = 30, casting = true))
         assertEquals(30, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 30))
         assertEquals(emptyList<Release>(), whatsNewDue(30, current = 30, casting = true))
     }
 
     @Test
-    fun `a build still named 29 has none of 4_7_2's cards whatever it saw, and one named 30 has every release's`() {
+    fun `a build named 29 has none of 4_7_1's cards whatever it saw, and one named 30 has every release's`() {
         for (seen in 0..30) assertTrue("$seen", whatsNewDue(seen, current = 29, casting = true).none { it.versionCode == 30 })
-        // Its own are there all the same, for who hasn't seen them.
-        assertEquals(listOf(RELEASES[1]), whatsNewDue(27, current = 29, casting = true))
+        // Those before are there all the same, for who hasn't seen them.
+        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 29, casting = true))
+        assertEquals(listOf(RELEASES[1]), whatsNewDue(26, current = 29, casting = true))
         assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 29, casting = true))
         assertEquals(RELEASES, whatsNewDue(0, current = 30, casting = true))
     }
@@ -358,18 +353,26 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `a phone updated from 4_7_1 to 4_7_2 gets its cards once, and a build still named 29 opens nothing`() =
+    fun `a phone updated from 4_7 to 4_7_1 gets its six cards once`() =
+        opensOnce(from = 27, to = 30, RELEASES.first().cards.map { sharedWords(it.title) })
+
+    @Test
+    fun `a phone updated from the test build 29 to 4_7_1 gets its six cards once, and the test build opens nothing`() =
         opensOnce(from = 29, to = 30, RELEASES.first().cards.map { sharedWords(it.title) })
 
     @Test
-    fun `a phone updated from 4_6 to 4_7_2 gets 4_7_2's cards, 4_7_1's and 4_7's after them, once`() =
-        opensOnce(from = 26, to = 30, RELEASES.take(3).flatMap { it.cards }.map { sharedWords(it.title) })
+    fun `a phone updated from 4_7 to 4_7_1 that can't play on a TV gets the five others once`() =
+        opensOnce(from = 27, to = 30, RELEASES.first().cards.drop(1).map { sharedWords(it.title) }, casting = false)
+
+    @Test
+    fun `a phone updated from 4_6 to 4_7_1 gets 4_7_1's cards and 4_7's after them, once`() =
+        opensOnce(from = 26, to = 30, RELEASES.take(2).flatMap { it.cards }.map { sharedWords(it.title) })
 
     /** What's new on a phone updated [from] a version whose cards it saw [to] this one: [titles], one after the other, once. */
-    private fun opensOnce(from: Int, to: Int, titles: List<String>) {
+    private fun opensOnce(from: Int, to: Int, titles: List<String>, casting: Boolean = true) {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = from)))
         var version by mutableStateOf(from)
-        compose.setContent { Shell { key(version) { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = version, casting = true) } } }
+        compose.setContent { Shell { key(version) { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = version, casting) } } }
         val skip = sharedWords("whats_new_skip")
         calm()
         compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
@@ -387,19 +390,22 @@ class WhatsNewTest {
         assertEquals(to, settings.nav.whatsNewSeen)
     }
 
+    // TEST CHANGED: with five more cards in its release the sheet opens without a TV too and stays when one goes, one card less.
     @Test
-    fun `what came with the TV opens only on a phone that can play on one, and goes for good where one no longer can`() {
+    fun `the TV's card is there only on a phone that can play on one, goes where one no longer can, and never comes by itself later`() {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 27)))
         var casting by mutableStateOf(false)
-        compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = 29, casting) } }
+        compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = 30, casting) } }
         val skip = sharedWords("whats_new_skip")
-        calm()
-        compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
-        assertEquals(27, settings.nav.whatsNewSeen)
-        casting = true
-        calm()
-        compose.onNodeWithText("Take the stage on your TV").assertExists()
-        assertEquals(29, settings.nav.whatsNewSeen)
+        for (can in listOf(false, true, false)) {
+            casting = can
+            calm()
+            compose.onNodeWithText(if (can) "Take the stage on your TV" else "Skip till it fits").assertExists()
+            compose.onAllNodesWithText("Take the stage on your TV").assertCountEquals(if (can) 1 else 0)
+            compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 1, if (can) 6 else 5)).assertExists()
+            assertEquals(30, settings.nav.whatsNewSeen)
+        }
+        compose.onNodeWithContentDescription(skip).performClick()
         for (can in listOf(false, true)) {
             casting = can
             calm()
@@ -412,16 +418,16 @@ class WhatsNewTest {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 26)))
         var casting = true
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = 29, casting) } }
+        restoration.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = 30, casting) } }
         calm()
-        repeat(6) {
+        repeat(11) {
             compose.onNodeWithText(sharedWords("tour_next")).performClick()
             compose.waitForIdle()
         }
-        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 7, 7)).assertExists()
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 12, 12)).assertExists()
         casting = false
         assertEquals(null, runCatching { restoration.emulateSavedInstanceStateRestore(); calm() }.exceptionOrNull())
-        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 6, 6)).assertExists()
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 11, 11)).assertExists()
         // TalkBack reaches that card, and none beside it.
         val reached = listOf("Every friend, any phone", "Chapters that read right", "Small things, tuned up").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf("Small things, tuned up"), reached)
@@ -475,17 +481,17 @@ class WhatsNewTest {
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the largest text each of 4_7_2's, 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
+    fun `on a small phone with the largest text each of 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
 
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the text as it comes each of 4_7_2's, 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
+    fun `on a small phone with the text as it comes each of 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
 
     @Test
-    fun `4_7_1's card names Google Cast TVs only on a phone that plays on them`() {
+    fun `4_7_1's first card names Google Cast TVs only on a phone that plays on them`() {
         var cast by mutableStateOf(true)
-        compose.setContent { Shell { Google(cast) { WhatsNewSheet(RELEASES.filter { it.versionCode == 29 }) {} } } }
+        compose.setContent { Shell { Google(cast) { WhatsNewSheet(RELEASES.take(1)) {} } } }
         compose.onNodeWithText("Works with Google Cast TVs and many others.", substring = true).assertExists()
         cast = false
         compose.waitForIdle()
@@ -502,9 +508,9 @@ class WhatsNewTest {
 
     /** Each card turned to and scrolled to its end, between a status bar of 24 dp and a navigation bar of 48 dp. */
     private fun readsToTheEnd(fontScale: Float) {
-        val cards = RELEASES.take(3).flatMap { it.cards }
+        val cards = RELEASES.take(2).flatMap { it.cards }
         bars(compose.activity.window)
-        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { Google(cast = true) { WhatsNewSheet(RELEASES.take(3)) {} } } }
+        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { Google(cast = true) { WhatsNewSheet(RELEASES.take(2)) {} } } }
         compose.waitForIdle()
         bars(checkNotNull(ShadowDialog.getLatestDialog().window))
         compose.waitForIdle()
@@ -563,15 +569,15 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `Try it on each of 4_7_2's, 4_7_1's and 4_7's cards opens what the card is about, and those without a place have none`() {
-        val cards = RELEASES.take(3).flatMap { it.cards }
+    fun `Try it on each of 4_7_1's and 4_7's cards opens what the card is about, and those without a place have none`() {
+        val cards = RELEASES.take(2).flatMap { it.cards }
         var card by mutableStateOf(cards.first())
         lateinit var nav: Navigator
         compose.setContent {
             key(card) {
                 Shell(playing = "Music/Made up/Made-up Wren.mp3") {
                     nav = LocalNavigator.current
-                    WhatsNewSheet(listOf(Release(30, "4.7.2", listOf(card)))) {}
+                    WhatsNewSheet(listOf(Release(30, "4.7.1", listOf(card)))) {}
                 }
             }
         }
@@ -584,7 +590,7 @@ class WhatsNewTest {
             compose.waitForIdle()
             nav.state.views.singleOrNull() ?: nav.opened.page
         }
-        assertEquals(listOf(FullScreen.Player, null, null, Page.ForYou, null, FullScreen.Player, Page.Huddle(), Page.Huddle(), Page.Huddle(), FullScreen.Player, null, null), opened)
+        assertEquals(listOf(FullScreen.Player, FullScreen.Player, null, null, Page.ForYou, null, Page.Huddle(), Page.Huddle(), Page.Huddle(), FullScreen.Player, null, null), opened)
     }
 
     @Test

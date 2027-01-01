@@ -246,7 +246,7 @@ private const val MORE_LIKE_KEY = "more-like"
 /**
  * Why the song at [path] is in the list of suggestions [source] plays, or its New queue was made from: the reason the list's
  * page has, without what the plays say of it there ([Pick.fact]); null when nothing stood out, it is there no more, or its
- * reason is not known (More like this from a KJB before 4.7.2, which did not keep its parts; a For you kept no more).
+ * reason is not known (More like this from a KJB before 4.7.1, which did not keep its parts; a For you kept no more).
  */
 internal suspend fun Suggestions.listReason(source: QueueSource, library: Library, path: String): Reason? = when (val list = source.key.replace(OWN_QUEUE_KEY, "")) {
     WEEKLY_KEY -> keptReason(weekly = true, path, at = null)

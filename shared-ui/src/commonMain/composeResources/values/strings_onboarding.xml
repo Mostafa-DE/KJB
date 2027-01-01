@@ -165,12 +165,11 @@
     <string name="whats_new_chapters_text">Chapter titles that came out as boxes now read as words, and chapters missing from the end of some long audiobooks show up. A long one without any says so.</string>
     <string name="whats_new_small_things_title">Small things, tuned up</string>
     <string name="whats_new_small_things_text">Your favourites show a heart in your library and in Search. Insights sits at the top of your main pages. Lyrics over the lock screen close once you unlock your phone.</string>
-    <!-- KJB 4.7.1's card. -->
+    <!-- KJB 4.7.1's cards. -->
     <string name="whats_new_tv_title">Take the stage on your TV</string>
     <string name="whats_new_tv_text">On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up 🤘 Your phone is the remote. Works with Google Cast TVs and many others. Podcasts, audiobooks and Camps play on phones only.</string>
     <!-- The same on a phone that Google Cast TVs don't play from. -->
     <string name="whats_new_tv_text_no_google">On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up 🤘 Your phone is the remote. Works with many TVs. Podcasts, audiobooks and Camps play on phones only.</string>
-    <!-- KJB 4.7.2's cards. -->
     <string name="whats_new_fits_title">Skip till it fits</string>
     <string name="whats_new_fits_text">Autoplay follows the songs you stay with. Skip a few, stay with one, and it goes on with songs like that one. Skipping a song early isn't a dislike. KJB just gives it a rest.</string>
     <string name="whats_new_far_title">How far out tonight?</string>

@@ -536,7 +536,7 @@ class FromPlaysCardTest {
         leaveAndComeBack()
         assertEquals("with rows kept", 0, count(title))
 
-        val backup = done { ByteArrayOutputStream().also { BackupBundle.write(AppBackupStores(app).snapshot(), source.songs(), "4.7.2", 1, it) }.toByteArray() }
+        val backup = done { ByteArrayOutputStream().also { BackupBundle.write(AppBackupStores(app).snapshot(), source.songs(), "4.7.1", 1, it) }.toByteArray() }
         // As a phone that shows it.
         done { Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) } }
         startAgain()
