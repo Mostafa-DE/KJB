@@ -133,6 +133,29 @@ class BothTvsTest {
     }
 
     @Test
+    fun `volume 0 goes to no TV that is at 0 already, as a muted one counts, but to one that a key has just made louder, or that hasn't said`() = runTest {
+        val rig = Rig(this)
+        rig.both.listen(rig)
+        for (tv in listOf(rig.cast, rig.dlna)) {
+            fun pick() = if (tv === rig.cast) rig.pickCast() else rig.pickDlna()
+            fun sent(vararg volumes: Float): List<String> {
+                tv.calls.clear()
+                volumes.forEach(rig.both::setVolume)
+                return tv.calls.toList()
+            }
+            pick()
+            tv.events.onVolume(0f)
+            assertEquals("at 0", emptyList<String>(), sent(0f, 0f))
+            assertEquals("up and down at once", listOf("volume 0.05", "volume 0.0"), sent(0.05f, 0f, 0f))
+            tv.events.onVolume(0.5f)
+            assertEquals("it didn't follow", listOf("volume 0.0"), sent(0f))
+            tv.events.onVolume(0f)
+            pick()
+            assertEquals("the next TV", listOf("volume 0.0"), sent(0f))
+        }
+    }
+
+    @Test
     fun `a call's number is greater than every one before, whichever TV it went to, and the answers bear it`() = runTest {
         val rig = Rig(this)
         rig.both.listen(rig)

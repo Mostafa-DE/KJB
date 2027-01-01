@@ -30,6 +30,9 @@ class BothTvs(private val google: () -> TvPort?, dlna: () -> DlnaPort, private v
         var before = 0L
         var own = 0L
 
+        /** What its TV said last, or was asked for since. */
+        var volume: Float? = null
+
         override fun onNear(near: Boolean) = Unit
 
         override fun onConnecting(name: String?) {
@@ -37,6 +40,7 @@ class BothTvs(private val google: () -> TvPort?, dlna: () -> DlnaPort, private v
             coming = false
             leaving = false
             on = true
+            volume = null
             events?.onConnecting(name)
         }
 
@@ -68,6 +72,7 @@ class BothTvs(private val google: () -> TvPort?, dlna: () -> DlnaPort, private v
         override fun onRefused(call: Long, unchanged: Boolean, code: String?) = heard { onRefused(before + call, unchanged, code) }
 
         override fun onVolume(volume: Float?) {
+            this.volume = volume
             shown { it.copy(volume = volume) }
             heard { onVolume(volume) }
         }
@@ -194,9 +199,13 @@ class BothTvs(private val google: () -> TvPort?, dlna: () -> DlnaPort, private v
     override fun ask(): Long = call { ask() }
 
     override fun setVolume(volume: Float) {
+        val kind = at ?: return
+        // A muted TV counts as 0, and would lose the volume it had.
+        if (volume == 0f && kind.volume == 0f) return
+        kind.volume = volume
         // At once, so the next step goes on from it; a fixed one stays fixed.
         _card.value = _card.value?.run { if (this.volume == null) this else copy(volume = volume) }
-        at?.port?.setVolume(volume)
+        kind.port.setVolume(volume)
     }
 
     override fun leave(stop: Boolean) {

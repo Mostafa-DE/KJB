@@ -1165,7 +1165,7 @@ class PlaybackServiceTest {
         assertTrue("$title: ${player.currentPosition}, and ${room.positionMs} at the TV", room.positionMs in toMs..toMs + 15_000 && abs(player.currentPosition - room.positionMs) < 3_000)
     }
 
-    private fun room(id: String = "uuid:made-up") = RoomTv(SystemClock::elapsedRealtime, id, reads = true).also(open::add)
+    private fun room(id: String = "uuid:made-up", mute: Set<String> = emptySet()) = RoomTv(SystemClock::elapsedRealtime, id, mute = mute, reads = true).also(open::add)
 
     /** A made-up song, listed where its file is: KJB opens it itself to hand it out. */
     private fun real(title: String, seconds: Int = 20) = silence(title, seconds).copy(ref = SongRef(File(folder.root, "$title.wav").path))
@@ -2574,6 +2574,35 @@ class PlaybackServiceTest {
         waitFor("a fixed volume") { !player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS) }
         assertEquals(DlnaCard(connected = true, volume = null) to 45, tvs.card.value to room.volume)
         assertTrue("the music with it", room.aloud && player.isPlaying)
+    }
+
+    @Test
+    @Config(shadows = [GoogleTvTest.Play::class, HomeAddressTest.Networks::class, PhoneSideTest.Tied::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `volume down on a muted TV of either kind leaves it the volume it had, by the app's own parts`() {
+        val room = room(mute = setOf("GetMute", "SetMute"))
+        room.muted = true
+        val (tvs, google) = atHome(real("Paper Lantern", 300), found = room)
+        fun down() {
+            waitFor("volume 0") { player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS) && player.deviceVolume == 0 }
+            player.decreaseDeviceVolume(0)
+            player.setDeviceVolume(0, 0)
+            repeat(10) { pass(100) }
+        }
+        tvs.connect(room.device)
+        hear(room, "the DLNA TV") { room.aloud && player.isPlaying }
+        down()
+        assertEquals("the DLNA TV", 30 to false, room.volume to ("SetVolume" in room.asked))
+        room.muted = false
+        waitFor("its remote") { player.deviceVolume == 10 }
+        google.pick()
+        waitFor("the song at the Cast TV") { google.loaded.isNotEmpty() }
+        google.told.onVolume(0f)
+        down()
+        assertEquals("the Cast TV", emptyList<String>(), google.sent.filter { it.startsWith("volume") })
+        google.told.onVolume(0.05f)
+        waitFor("its remote") { player.deviceVolume == 1 }
+        player.decreaseDeviceVolume(0)
+        assertEquals("from 1 to 0", listOf("volume 0.0"), google.sent.filter { it.startsWith("volume") })
     }
 
     @Test
