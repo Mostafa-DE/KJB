@@ -195,9 +195,10 @@ class PhoneSideTest {
         networks.join(3, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.2")
         networks.leave(1)
         assertEquals("another Wi-Fi", "ConnectException" to "ConnectException", made(net) to searches(net))
-        assertEquals("by the one it is on now", "from 127.0.0.2" to "searches", side.net()!!.let { made(it) to searches(it) })
-        networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.3")
-        assertEquals("another address there", "ConnectException", made(net))
+        val now = side.net()!!
+        assertEquals("by the one it is on now", "from 127.0.0.2" to "searches", made(now) to searches(now))
+        networks.join(3, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.3")
+        assertEquals("another address on the same one", "ConnectException" to "ConnectException", made(now) to searches(now))
         assertEquals("said each time it is so again", 2, logged.count { it == "cast: held back, the Wi-Fi has gone" })
         assertTrue("a refused socket left open", Tied.refused.all { it.isClosed })
     }
