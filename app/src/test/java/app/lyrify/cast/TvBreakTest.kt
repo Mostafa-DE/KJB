@@ -638,7 +638,7 @@ class TvBreakTest {
         val rig = Rig(this)
         rig.lost()
         rig.wifiOn()
-        rig.tv.told.onClosed()
+        rig.tv.told.onClosed(card = false)
         rig.back()
         assertEquals(TvState.On("Den"), rig.state)
         rig.lost()
@@ -736,7 +736,7 @@ class TvBreakTest {
             val rig = Rig(this)
             rig.run(10_000)
             val place = rig.there
-            if (open) rig.tv.choosing = true else rig.tv.told.onClosed()
+            if (open) rig.tv.choosing = true else rig.tv.told.onClosed(card = true)
             rig.run(400)
             rig.ended()
             assertEquals("open $open", TvState.Phone(near = true), rig.state)

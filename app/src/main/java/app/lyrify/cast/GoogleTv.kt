@@ -842,7 +842,7 @@ internal interface CastTold {
     fun onSeen()
 
     /** Google's list is closed, or its [card]. */
-    fun onClosed(card: Boolean = true)
+    fun onClosed(card: Boolean)
 
     /** The TV that [CastSide.search] was for: [onStarting] follows. */
     fun onFound()
