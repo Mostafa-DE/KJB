@@ -569,6 +569,9 @@ tasks.withType<Test>().configureEach {
     // Not Gradle's default 512 MB: the UI tests leave 260 to 350 MB in a JVM, and LongHistoryBackupTest
     // needs as much again when it runs after them. -PtestHeap sets another size.
     maxHeapSize = (findProperty("testHeap") ?: "1g").toString()
+    // Robolectric keeps the environments the tests ask for, about 30 MB of heap each: the whole suite in one JVM filled
+    // its 1 GB.
+    forkEvery = 60
     refuseAHuddleServer()
     // TestHostTest reads the hosts the release build names.
     dependsOn("checkReleaseHuddleHost")
