@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Release check 2: an older KJB filled by its own stores, the new one installed over it, KJB's own files compared, its three
-# books, a backup of the old one restored by the new one, the history on its page, and a song after a book.
+# books, a backup of the old one restored by the new one, the history on its page, a song after a book, and Autoplay after a song.
 # Run by offline.sh from the new tree after update/build.sh.
 source "$(dirname "$0")/boot.sh"
 source "$(dirname "$0")/update/kjb.sh"
@@ -90,11 +90,15 @@ for v in old new; do store_test $v Read470Test PHONE_DIR="$T/empty" READ_TO="$T/
 check "every play of $was's backup is in the new one" back "$T/read-open" "$T/back-new"
 check "the new one restores it as $was does" restored "$T/back-old" "$T/back-new" stores old
 check "and what is planted in a restored phone" planted-back "$T/back-old" "$T/read-open" "$T/back-new"
+# said_anew <log>...: what the new one said in them and $was in none of its own (old.log); red for a word of something lost.
+said_anew() {
+  sort -u "$@" | comm -13 "$T/old.log" - > "$T/said.log"
+  cut -c1-300 "$T/said.log" | head -80
+  ! grep -iE 'unreadable|not readable|not written|started over|starting over|work failed' "$T/said.log" || red+=("$now_at")
+}
 step "said by the new one and not by $was"
 sort -u "$T/old1.log" "$T/old2.log" > "$T/old.log"
-sort -u "$T/new1.log" "$T/new2.log" | comm -13 "$T/old.log" - > "$T/said.log"
-cut -c1-300 "$T/said.log" | head -80
-! grep -iE 'unreadable|not readable|not written|started over|starting over|work failed' "$T/said.log" || red+=("$now_at")
+said_anew "$T/new1.log" "$T/new2.log"
 [ ${#red[@]} = 0 ] || echo "SO FAR RED: $(printf '%s; ' "${red[@]}")"
 
 # plays: whether KJB plays, by Android's own list.
@@ -154,6 +158,45 @@ if [ -d "$T/read-again-old" ]; then
   if python3 "$here/compare.py" reached "$T/read-again-old"; then unreached=; fi
 fi
 [ -z "$unreached" ] || echo "LOOK${unreached#;}"
+step "Autoplay, For you and the weekly mix as $was ships them"
+# playing: the title of the song KJB plays, by Android's own list; nothing when it plays none.
+playing() { one dumpsys media_session | grep -A15 "package=$app" | sed -nE '/state=(PLAYING\(3\)|3),/,/metadata:/s/.*metadata:.*description=([^,]*),.*/\1/p' | grep -vx null || true; }
+store_test old Fill470Test SHIPPED=1 PHONE_DIR="$T/filled-shipped"
+phone uninstall $app
+fresh "$T/old.apk" "$T/filled-shipped"
+# Closed on the screen, so that its own For you is there.
+start; leave shipped-old "as it is"
+put "$T/new.apk" -r
+reach
+start; still; alive; news none
+# 2,000 songs heard once and 5,000 never: enough for its 20. Without a mix the card would not be there.
+python3 "$here/page.py" "$T/page.xml" "For you, New through the day" || red+=("$now_at: no For you on KJB's page")
+flat=0
+at=$(python3 "$here/page.py" "$T/page.xml" Play) && sized || ends "OPEN: no Play$(unsized) on KJB's page"
+tap_at $at
+first= second= before=
+for _ in $(seq 60); do
+  sleep 2; now=$(playing)
+  # Said twice, so no title on its way in is taken for a song.
+  if [ -n "$now" ] && [ "$now" = "$before" ]; then
+    first=${first:-$now}
+    [ "$now" = "$first" ] || { second=$now; break; }
+  fi
+  before=$now
+done
+echo "played: ${first:-nothing}, then ${second:-nothing}"
+[ -n "$first" ] || ends "OPEN: the song did not play"
+[ -n "$second" ] || ends "no other song in 2 minutes after one of 40 seconds: Autoplay did not go on"
+phone shell input keyevent KEYCODE_MEDIA_PAUSE
+for _ in $(seq 15); do plays || break; sleep 2; done
+! plays || ends "OPEN: it does not pause"
+leave shipped-1
+start; leave shipped-2 "as it is"
+step "said then by the new one and not by $was"
+sort -u "$T/shipped-old.log" -o "$T/old.log" "$T/old.log"
+said_anew "$T/shipped-1.log" "$T/shipped-2.log"
+check "every old play after Autoplay, and nothing new but what was played, offered and looked at since" since "$T/shipped-old" "$T/shipped-2"
+check "and an old play lost then" planted-since "$T/shipped-old" "$T/shipped-2"
 now_at="the comparisons"
 [ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the values are above, under each name"
 echo "CHECK 2 GREEN from $was on Android $(one getprop ro.build.version.release)$unreached"
