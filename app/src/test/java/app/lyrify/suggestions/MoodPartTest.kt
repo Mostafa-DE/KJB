@@ -114,14 +114,14 @@ class MoodPartTest {
         val unreadable = mutableListOf<String>()
         val stored = playlistsStore(file, folder.newFolder("files"), scope, clock = { NOW }) {}
         var locked = true
-        // How many states the part has taken in full: it is the only one here that collects them.
+        // How many states the part has taken in full. It collects on the main thread; Huddle's song files, which the queue may bring, on another.
         var taken = 0
         val counted = object : DataStore<PlaylistsState> by stored {
             override val data: Flow<PlaylistsState> = flow {
                 if (locked) throw IOException("not permitted")
                 stored.data.collect {
                     emit(it)
-                    taken++
+                    if (Looper.getMainLooper().isCurrentThread) taken++
                 }
             }
         }

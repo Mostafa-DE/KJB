@@ -65,6 +65,9 @@
          page says so, and a failure says to turn it off. Also whether the phone is on
          a network a TV can be on (cast/HomeAddress.kt). A normal permission; WorkManager's manifest asks for it too. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Hearing the TVs on the home network answer KJB's search, only while the list of TVs is open or a TV that got lost is
+         looked for (cast/HomeAddress.kt). A normal permission, granted at install. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- player: permissions -->
     <!-- KJB's own player (player/PlaybackService): a foreground service of type mediaPlayback while music plays, as

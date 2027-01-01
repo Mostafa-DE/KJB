@@ -16,6 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.books.inBook
 import app.lyrify.books.isBookPart
 import app.lyrify.cast.Tv
+import app.lyrify.cast.TvFixed
 import app.lyrify.cast.TvLeft
 import app.lyrify.cast.TvState
 import app.lyrify.cast.TvStuck
@@ -41,12 +42,16 @@ import app.lyrify.sharedui.cast_no_home_network
 import app.lyrify.sharedui.cast_not_connected
 import app.lyrify.sharedui.cast_not_in_camp
 import app.lyrify.sharedui.cast_not_started
+import app.lyrify.sharedui.cast_no_end
 import app.lyrify.sharedui.cast_off
 import app.lyrify.sharedui.cast_on
 import app.lyrify.sharedui.cast_phone_only
 import app.lyrify.sharedui.cast_pick
+import app.lyrify.sharedui.cast_say_yes
 import app.lyrify.sharedui.cast_stuck
 import app.lyrify.sharedui.cast_stuck_phone_only
+import app.lyrify.sharedui.cast_tv_stopped
+import app.lyrify.sharedui.cast_volume_fixed
 import app.lyrify.sharedui.cast_your_tv
 import app.lyrify.sharedui.player_next
 import app.lyrify.sinceBootNanos
@@ -96,7 +101,8 @@ internal fun tvLine(tv: TvState?): Pair<String, String>? {
     val (words, name) = when (tv) {
         is TvState.Connecting -> Res.string.cast_connecting to tv.name
         is TvState.On -> when (tv.stuck?.why) {
-            null -> Res.string.cast_on
+            // The song is on the TV all the same.
+            null, TvTrouble.TV_STOPPED, TvTrouble.NO_END -> Res.string.cast_on
             TvTrouble.PHONE_ONLY -> Res.string.cast_stuck_phone_only
             else -> Res.string.cast_stuck
         } to tv.name
@@ -151,6 +157,9 @@ private class TvSaid(val state: StateFlow<TvState>) {
 
     /** The music was seen on the TV since the last way back. */
     var there = false
+
+    /** It was said that this TV's volume stands still: once for each pick. */
+    var fixed = false
 }
 
 private var said: TvSaid? = null
@@ -180,6 +189,18 @@ internal fun TvToasts(names: LibrarySettings) {
         val kept = said?.takeIf { it.state === tv.state } ?: TvSaid(tv.state).also { said = it }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             launch { for (at in notStarted) if (sinceBootNanos() / 1_000_000 - at < NOT_STARTED_MS) toasts.show(Toast(getString(Res.string.cast_not_started), glyph(Glyph.TV), Tone.ERROR, wraps = true)) }
+            launch { tv.waitsForYes.collectLatest { waits -> if (waits) toasts.show(Toast(getString(Res.string.cast_say_yes), glyph(Glyph.TV), holds = true, wraps = true)) } }
+            launch {
+                tv.state
+                    .onEach { if (it.onPhone) kept.fixed = false }
+                    .map { (it as? TvState.On)?.fixed == TvFixed.FOUND }
+                    .distinctUntilChanged()
+                    .collectLatest { found ->
+                        if (!found || kept.fixed) return@collectLatest
+                        kept.fixed = true
+                        toasts.show(Toast(getString(Res.string.cast_volume_fixed), glyph(Glyph.TV), wraps = true))
+                    }
+            }
             val news = tv.state
                 .onEach { state -> if (state.onTv()) kept.there = true else if ((state as? TvState.Phone)?.left != TvLeft.CAMP) kept.there = false }
                 // A break in the connection says nothing new: the song stuck before it is stuck after it.
@@ -233,6 +254,8 @@ private val TvTrouble.words: StringResource
         TvTrouble.NO_ANSWER -> Res.string.cast_no_answer
         TvTrouble.NO_FILE -> Res.string.cast_no_file
         TvTrouble.PHONE_ONLY -> Res.string.cast_phone_only
+        TvTrouble.TV_STOPPED -> Res.string.cast_tv_stopped
+        TvTrouble.NO_END -> Res.string.cast_no_end
     }
 
 private val TvLeft.words: StringResource

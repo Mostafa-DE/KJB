@@ -191,6 +191,68 @@ class SongServerTest {
         assertArrayEquals(bytes.sliceArray(10..19), part.inputStream.use(InputStream::readBytes))
     }
 
+    // What a DLNA TV gets
+
+    @Test
+    fun `a song for a DLNA TV is at an address that ends as its file does, and at no other`() {
+        val server = server()
+        val address = server.song(CastFile.of(songFile(), "audio/mpeg"), ".mp3")
+        assertTrue("another form", Regex("http://127\\.0\\.0\\.1:[0-9]{4,5}/[A-Za-z0-9_-]{22}\\.mp3").matches(address))
+        assertArrayEquals(bytes, client(server).ask("GET", address)?.body)
+        assertEquals(404, client(server).ask("GET", address.removeSuffix(".mp3"))?.status)
+        server.forget(address)
+        assertEquals(404, client(server).ask("GET", address)?.status)
+    }
+
+    @Test
+    fun `a DLNA TV is told what DLNA wants, of a song and of a cover, where it asks for it`() {
+        val server = server()
+        val song = server.song(CastFile.of(songFile(), "audio/mpeg"), ".mp3")
+        val cover = server.song(checkNotNull(server.cover(byteArrayOf(1, 2))), ".jpg")
+        val asks = arrayOf("getcontentFeatures.dlna.org: 1", "transferMode.dlna.org: Streaming")
+        assertEquals(WHOLE + DLNA, client(server).ask("HEAD", song, *asks)?.headers)
+        assertEquals(WHOLE + DLNA, client(server).ask("GET", song, *asks)?.headers)
+        assertEquals("nothing it didn't ask for", WHOLE, client(server).ask("GET", song)?.headers)
+        val drawn = client(server).ask("GET", cover, asks[0], "transferMode.dlna.org: Interactive")?.headers.orEmpty()
+        assertEquals("image/jpeg" to "Interactive", drawn["Content-Type"] to drawn["transferMode.dlna.org"])
+        assertEquals("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00900000000000000000000000000000", drawn["contentFeatures.dlna.org"])
+        for ((mode, said) in listOf("Streaming" to "Streaming", "Interactive" to "Interactive", "Background" to "Background", "Wren's" to "Streaming")) {
+            assertEquals(mode, said, client(server).ask("HEAD", song, "transferMode.dlna.org: $mode")?.headers?.get("transferMode.dlna.org"))
+        }
+    }
+
+    @Test
+    fun `a DLNA TV may speak HTTP 1_0, with the host, without its port or without any, and the connection ends with the song`() {
+        val server = server()
+        val song = URI(server.song(CastFile.of(songFile(), "audio/mpeg"), ".mp3"))
+        for (host in listOf("", "Host: ${song.authority}\r\n", "Host: 127.0.0.1\r\n")) {
+            val client = client(server)
+            client.send("GET ${song.path} HTTP/1.0\r\n$host\r\n")
+            val answer = client.answer()
+            assertEquals(host, 200 to "close", answer?.status to answer?.headers?.get("Connection"))
+            assertArrayEquals(host, bytes, answer?.body)
+            assertTrue("the server ends it", client.ended())
+        }
+        for (ask in listOf("HTTP/1.0\r\nHost: example.invalid", "HTTP/1.0\r\nHost: 127.0.0.1\r\nHost: 127.0.0.1", "HTTP/1.1", "HTTP/1.2\r\nHost: ${song.authority}")) {
+            val client = client(server)
+            client.send("GET ${song.path} $ask\r\n\r\n")
+            assertEquals(ask, 404, client.head()?.status)
+        }
+    }
+
+    @Test
+    fun `a Google Cast TV gets the same bytes as ever, also when it asks for DLNA's headers`() {
+        val server = server()
+        val song = server.song(songFile())
+        val client = client(server)
+        client.send(request("HEAD", song, "getcontentFeatures.dlna.org: 1", "transferMode.dlna.org: Streaming", "Connection: close"))
+        assertEquals(
+            "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 200000\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\n" +
+                "Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+            client.rest(),
+        )
+    }
+
     // What a stranger gets
 
     @Test
@@ -979,6 +1041,11 @@ class SongServerTest {
             "Accept-Ranges" to "bytes",
             "Cache-Control" to "no-store",
             "Access-Control-Allow-Origin" to "*",
+        )
+
+        val DLNA = mapOf(
+            "transferMode.dlna.org" to "Streaming",
+            "contentFeatures.dlna.org" to "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000",
         )
 
         fun request(method: String, address: String, vararg headers: String): String {

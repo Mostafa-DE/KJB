@@ -49,11 +49,13 @@ class FakeTv(private val scope: CoroutineScope, private val clock: () -> Long, p
         private set
     private var idle: TvIdle? = null
     private var theirs = false
+    private var trouble: TvTrouble? = null
     private var willPlay = false
     private var changing = false
     private var base = 0L
     private var since = 0L
     private var going: Job? = null
+    private var ending: Job? = null
 
     val uid: Long? get() = has.getOrNull(at)?.uid
     val aloud: Boolean get() = doing == TvDoing.PLAYING && !theirs
@@ -108,16 +110,30 @@ class FakeTv(private val scope: CoroutineScope, private val clock: () -> Long, p
     override fun leave(stop: Boolean) {
         calls += "leave $stop"
         if (stop) fresh()
-        scope.launch {
+        ending = scope.launch {
             delay(answerMs)
             listener?.onEnded(asked = true)
         }
+    }
+
+    /** Another TV was picked: as [DlnaPort] promises, the end of the one let go of is told now if it hasn't come yet, and not later. */
+    fun picked() {
+        if (ending?.isActive != true) return
+        ending?.cancel()
+        listener?.onEnded(asked = true)
     }
 
     /** Somebody at the TV, by its remote. */
     fun remote(doing: TvDoing, positionMs: Long = this.positionMs, idle: TvIdle? = null) {
         this.idle = idle
         stand(doing, positionMs)
+        say()
+    }
+
+    /** The song it is on stands there for [trouble], till it plays again. */
+    fun stuck(trouble: TvTrouble) {
+        stand(TvDoing.PAUSED, positionMs)
+        this.trouble = trouble
         say()
     }
 
@@ -148,7 +164,7 @@ class FakeTv(private val scope: CoroutineScope, private val clock: () -> Long, p
     }
 
     /** Tells how it stands, or [report] as it is. */
-    fun say(report: TvReport = TvReport(answered, doing, uid, uid?.let { positionMs }, uid?.let(lengthOf), idle, willPlay, theirs)) {
+    fun say(report: TvReport = TvReport(answered, doing, uid, uid?.let { positionMs }, uid?.let(lengthOf), idle, willPlay, theirs, trouble)) {
         if (!silent && !cut) listener?.onReport(report)
     }
 
@@ -198,6 +214,7 @@ class FakeTv(private val scope: CoroutineScope, private val clock: () -> Long, p
     private fun stand(doing: TvDoing, positionMs: Long) {
         going?.cancel()
         changing = false
+        trouble = null
         base = positionMs
         since = clock()
         this.doing = doing

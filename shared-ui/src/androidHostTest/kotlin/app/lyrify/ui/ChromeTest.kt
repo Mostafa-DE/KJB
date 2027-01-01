@@ -1176,7 +1176,7 @@ class ChromeTest {
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = insights, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
-            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, wakesItself = false, tools = false, casting = false,
+            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, wakesItself = false, tools = false, casting = false, googleTvs = false,
         )
 
         override val settings = object : SettingsStore {

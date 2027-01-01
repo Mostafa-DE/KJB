@@ -1,12 +1,21 @@
 package app.lyrify.cast
 
+import android.app.Dialog
 import android.content.Context
+import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ListView
+import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.core.view.children
+import androidx.mediarouter.app.MediaRouteChooserDialog
 import androidx.mediarouter.media.MediaRouteDescriptor
 import androidx.mediarouter.media.MediaRouteDiscoveryRequest
 import androidx.mediarouter.media.MediaRouteProvider
@@ -30,6 +39,7 @@ import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.android.gms.tasks.Tasks
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +62,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
@@ -59,7 +70,16 @@ import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.Socket
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * Google's Cast library in KJB: what its merged manifest brings, KJB's options for it, and that it starts only when KJB
@@ -79,7 +99,7 @@ class GoogleTvTest {
     }
 
     /** The process's one is each test's own. */
-    private fun forget() = GoogleTv::class.java.getDeclaredField("made").apply { isAccessible = true }.set(null, null)
+    private fun forget() = listOf(GoogleTv::class.java, PhoneTvs::class.java).forEach { it.getDeclaredField("made").apply { isAccessible = true }.set(null, null) }
 
     @Test
     fun `the manifest names KJB's options, with Google's own player on the TV and no session or notification of Google's`() {
@@ -158,21 +178,289 @@ class GoogleTvTest {
         assertEquals("why, in the log that Settings shows", Unit, told)
     }
 
+    // TEST CHANGED (4.7.1): such a phone plays on DLNA TVs now, so it has the sign and the parts. What was said of Google's side stays.
     @Test
     @Config(shadows = [Play::class], instrumentedPackages = ["com.google.android.gms.common"])
-    fun `on a phone without Google Play services KJB can't cast, and asks for them only once a screen wants to know`() {
+    fun `a phone without Google Play services has no Cast TV but can play on others, and nobody asks for them as KJB starts`() {
         for (services in listOf(ConnectionResult.SERVICE_DISABLED, ConnectionResult.SERVICE_INVALID, ConnectionResult.SERVICE_MISSING)) {
             Play.services = services
             assertEquals("a TV with $services", null, GoogleTv.of(app))
-            assertEquals("parts with $services", null, tvParts(app))
+            assertNotNull("no parts with $services", tvParts(app))
+            assertEquals("made for the parts", null, GoogleTv.of(app))
         }
         val before = Play.asked
         shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.MINUTES)
         // As LyrifyApplication makes it when KJB starts.
         val graph = AndroidUiGraph(app, app.resources, ToastState.Detached)
         assertEquals("asked as KJB starts", before, Play.asked)
-        assertEquals(false, graph.features.casting)
-        assertEquals(before + 1, Play.asked)
+        assertEquals("can play on a TV, on Google's", true to false, graph.features.run { casting to googleTvs })
+    }
+
+    @Test
+    @Config(shadows = [Play::class, NoLibrary::class], instrumentedPackages = ["com.google.android.gms.common", "com.google.android.gms.cast.framework"])
+    fun `on a phone without Google Play services a tap, a pick, a break and a leave touch nothing of Google's`() {
+        Play.services = ConnectionResult.SERVICE_MISSING
+        NoLibrary.asked = 0
+        val main = shadowOf(Looper.getMainLooper())
+        fun idle() = repeat(20) {
+            main.idleFor(50, TimeUnit.MILLISECONDS)
+            Thread.sleep(5)
+        }
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val address = InetAddress.getByName("192.168.1.5") as Inet4Address
+        val tv = FakeTv(scope, SystemClock::elapsedRealtime)
+        val tvs = PhoneTvs(app, oneTv(), flowOf(true), scope) { DlnaPort(tv, flowOf(false)) { tv.picked() } }
+        val told = mutableListOf<String>()
+        tvs.port.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TvEvents::class.java)) { _, call, _ -> told += call.name } as TvEvents)
+        val router = MediaRouter.getInstance(app)
+        fun tap(): Dialog {
+            assertEquals("left to Google's side", true, tvs.open(activity, dark = true))
+            idle()
+            return ShadowDialog.getLatestDialog()
+        }
+        try {
+            val list = tap()
+            assertEquals("a second tap opens a second one", list, tap())
+            router.routes.single { it.name == "Den" }.select()
+            idle()
+            assertEquals("Den" to false, router.selectedRoute.name to list.isShowing)
+            tv.events.onConnecting("Den")
+            tv.events.onConnected("Den", address, back = false)
+            tv.events.onBroken()
+            tv.events.onConnected("Den", address, back = true)
+            val card = tap()
+            assertEquals("the card, not the list", true, card !== list && card.isShowing)
+            card.dismiss()
+            tvs.port.leave(stop = true)
+            idle()
+            assertEquals(true, router.selectedRoute.isDefault)
+            val again = tap()
+            assertEquals("listed once, however many taps", 1, router.routes.count { it.name == "Den" })
+            activity.finish()
+            again.dismiss()
+            assertEquals(listOf("onConnecting", "onConnected", "onBroken", "onConnected", "onEnded"), told.filter { it != "onNear" })
+            assertEquals("Google's library asked for", 0, NoLibrary.asked)
+            assertEquals("a Cast TV made", null, GoogleTv::class.java.getDeclaredField("made").apply { isAccessible = true }.get(null))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** The phone at home, with one DLNA TV there, "Den". */
+    private fun oneTv() = object : DlnaSide {
+        private val address = InetAddress.getByName("192.168.1.5") as Inet4Address
+
+        override fun net() = DlnaNet(InetAddress.getByName("192.168.1.20") as Inet4Address, 24, false, ::Socket) {}
+        override fun search(net: DlnaNet) = flowOf(listOf(DlnaDevice(address, null, "Den", null, null, DlnaService("t", placeOf("http://192.168.1.5/a", address)!!, null), null, null, null, 100)))
+    }
+
+    // TEST CHANGED (4.7.1): Google's side is one that the player listens to.
+    @Test
+    @Config(shadows = [Play::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `with Google Play services the tap is left to Google's side, whose list has the DLNA TVs too`() {
+        Play.services = ConnectionResult.SUCCESS
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val home = Home(app)
+        val router = MediaRouter.getInstance(app)
+        try {
+            router.addProvider(home)
+            home.has("Hall")
+            val tvs = PhoneTvs(app, oneTv(), flowOf(true), scope) { error("made before a pick") }
+            tvs.port.listen(nobody())
+            assertEquals("a list of KJB's own", false, tvs.open(activity, dark = true))
+            GoogleCast(app) {}.choose(activity, dark = true)
+            repeat(20) {
+                shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+                Thread.sleep(5)
+            }
+            val list = ShadowDialog.getLatestDialog().findViewById<ListView>(androidx.mediarouter.R.id.mr_chooser_list).adapter
+            assertEquals(listOf("Den", "Hall"), List(list.count) { (list.getItem(it) as MediaRouter.RouteInfo).name })
+        } finally {
+            scope.cancel()
+            router.removeProvider(home)
+        }
+    }
+
+    private var told = 0
+
+    /** A player that keeps nothing of what a TV says. */
+    private fun nobody() = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TvEvents::class.java)) { _, _, _ -> null } as TvEvents
+
+    /**
+     * The sign tapped as the screens have it, with Google Play services as [now] and the player listening since they were as
+     * [then]. At once, just before the library's time is up and after it: how often the list open says that Google Cast TVs
+     * can't be shown, and which kinds of TV it has, null without one. [told] counts how often it is left to KJB's screens.
+     */
+    private fun tapped(then: Int, now: Int = then, answer: Task<CastContext> = Tasks.forException(IOException("made up")), meanwhile: (ActivityController<ComponentActivity>) -> Unit = {}): List<Pair<Int, List<String>?>> {
+        NoLibrary.asked = 0
+        NoLibrary.answer = answer
+        Play.services = then
+        PhoneTvs.of(app).port.listen(nobody())
+        Play.services = now
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        told = 0
+        AndroidUiGraph(screen.get(), app.resources, ToastState.Detached).pickTv { told++ }
+        fun words(view: View): List<String> = if (view is ViewGroup) view.children.flatMap(::words).toList() else listOfNotNull((view as? TextView)?.takeIf { it.isShown }?.text?.toString())
+        return listOf(0L, 9_900L, 200L).mapIndexed { at, ms ->
+            if (at == 1) meanwhile(screen)
+            shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
+            val list = (ShadowDialog.getLatestDialog() as? MediaRouteChooserDialog)?.takeIf { it.isShowing }
+            list?.window?.decorView?.let(::words).orEmpty().count { it == "Google Cast TVs can't be shown right now. Check that Google Play services is up to date." } to list?.routeSelector?.controlCategories
+        }
+    }
+
+    @Test
+    @Config(shadows = [Play::class, NoLibrary::class], instrumentedPackages = ["com.google.android.gms.common", "com.google.android.gms.cast.framework"])
+    fun `with Google Play services too old a tap opens KJB's own list at once, and says what is missing`() {
+        assertEquals(List(3) { 1 to listOf(DLNA_CATEGORY) }, tapped(ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED))
+        assertEquals("Google's library asked for", 0, NoLibrary.asked)
+    }
+
+    @Test
+    @Config(shadows = [Play::class, NoLibrary::class], instrumentedPackages = ["com.google.android.gms.common", "com.google.android.gms.cast.framework"])
+    fun `with Google Play services missing a tap opens KJB's own list at once, and nothing is said of them`() {
+        assertEquals(List(3) { 0 to listOf(DLNA_CATEGORY) }, tapped(ConnectionResult.SERVICE_MISSING))
+        assertEquals("Google's library asked for", 0, NoLibrary.asked)
+    }
+
+    @Test
+    @Config(shadows = [Play::class, NoLibrary::class], instrumentedPackages = ["com.google.android.gms.common", "com.google.android.gms.cast.framework"])
+    fun `Google Play services that came while the player runs open no list of Cast TVs that nobody listens to`() {
+        assertEquals(List(3) { 0 to listOf(DLNA_CATEGORY) }, tapped(ConnectionResult.SERVICE_MISSING, now = ConnectionResult.SUCCESS))
+        assertEquals("Google's library asked for", 0, NoLibrary.asked)
+    }
+
+    @Test
+    @Config(shadows = [Play::class, NoLibrary::class], instrumentedPackages = ["com.google.android.gms.common", "com.google.android.gms.cast.framework"])
+    fun `Google's library that refuses to start has KJB's own list open at once, and one that gives no answer once its time is up`() {
+        assertEquals("refused", List(3) { 1 to listOf(DLNA_CATEGORY) }, tapped(ConnectionResult.SUCCESS))
+        assertEquals("asked once", 1, NoLibrary.asked)
+        ShadowDialog.getLatestDialog().dismiss()
+        forget()
+        val seen = tapped(ConnectionResult.SUCCESS, answer = TaskCompletionSource<CastContext>().task) { screen ->
+            AndroidUiGraph(screen.get(), app.resources, ToastState.Detached).pickTv { told++ }
+        }
+        assertEquals("no answer", listOf(0 to null, 0 to null, 1 to listOf(DLNA_CATEGORY)), seen)
+        assertEquals("a tap meanwhile, asked again", 1, NoLibrary.asked)
+    }
+
+    @Test
+    @Config(shadows = [Play::class, NoLibrary::class], instrumentedPackages = ["com.google.android.gms.common", "com.google.android.gms.cast.framework"])
+    fun `with the music on a Cast TV whose card can't open the screens say so, and no list opens that has no Stop for it`() {
+        try {
+            for (state in listOf(TvState.On("Hall"), TvState.Lost("Hall"), TvState.Phone(near = true), TvState.Connecting("Hall"))) {
+                TvGraph.put(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Tv::class.java)) { _, call, _ -> if (call.name == "getState") MutableStateFlow(state) else false } as Tv)
+                assertEquals("$state", List(3) { if (state.onPhone) 1 to listOf(DLNA_CATEGORY) else 0 to null }, tapped(ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED))
+                assertEquals("$state, told", if (state.onPhone) 0 else 1, told)
+                ShadowDialog.getLatestDialog()?.dismiss()
+                forget()
+            }
+        } finally {
+            TvGraph.put(null)
+        }
+    }
+
+    @Test
+    @Config(shadows = [Play::class, NoLibrary::class], instrumentedPackages = ["com.google.android.gms.common", "com.google.android.gms.cast.framework"])
+    fun `a screen left while Google's library gives no answer gets no list`() {
+        val seen = tapped(ConnectionResult.SUCCESS, answer = TaskCompletionSource<CastContext>().task) { it.pause().stop() }
+        assertEquals(List(3) { 0 to null }, seen)
+    }
+
+    @Test
+    @Config(shadows = [Play::class, HomeAddressTest.Networks::class], instrumentedPackages = ["com.google.android.gms.common"])
+    fun `with working Google Play services the sign comes and goes as it did by Google's side alone`() {
+        Play.services = ConnectionResult.SUCCESS
+        val networks = Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        fun google() = GoogleTv(GoogleCast(app) {}, SystemClock::elapsedRealtime) {}
+        try {
+            val (alone, both) = listOf(google(), BothTvs(::google, { error("made before a pick") }, PhoneSide(app) {}.near(), scope)).map { port ->
+                mutableListOf<Any?>().also { near ->
+                    port.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TvEvents::class.java)) { _, call, with -> near.addAll(with.orEmpty().filter { call.name == "onNear" }) } as TvEvents)
+                }
+            }
+            for (change in listOf(
+                { networks.join(1, listOf(NetworkCapabilities.TRANSPORT_CELLULAR), "10.0.0.7") },
+                { networks.join(2, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20") },
+                { networks.join(3, listOf(NetworkCapabilities.TRANSPORT_ETHERNET), "192.168.1.21") },
+                { networks.leave(2) },
+                { networks.leave(3) },
+                { networks.join(2, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20") },
+            )) {
+                change()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(alone, both)
+            }
+            assertEquals(listOf<Any?>(false, true, false, true), both)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** Google's library, which counts who asks for it. */
+    @Implements(CastContext::class)
+    class NoLibrary {
+        companion object {
+            var asked = 0
+            var answer: Task<CastContext> = Tasks.forException(IOException("made up"))
+
+            @JvmStatic
+            @Implementation
+            fun getSharedInstance(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") executor: Executor): Task<CastContext> {
+                asked++
+                return answer
+            }
+
+            @JvmStatic
+            @Implementation
+            fun getSharedInstance(): CastContext? = null.also { asked++ }
+        }
+    }
+
+    @Test
+    @Config(shadows = [NoSession::class], instrumentedPackages = ["com.google.android.gms.cast.framework"])
+    fun `a Cast TV let go of while it was still connecting does not take the DLNA TV picked since with it`() {
+        val router = MediaRouter.getInstance(app)
+        val home = Home(app)
+        val dlna = object : MediaRouteProvider(app) {}
+        val ended = mutableListOf<String>()
+        val google = GoogleCast(app) {}
+        try {
+            router.addProvider(home)
+            router.addProvider(dlna)
+            home.has("Hall")
+            dlna.descriptor = MediaRouteProviderDescriptor.Builder().addRoute(MediaRouteDescriptor.Builder("Den", "Den").addControlFilter(IntentFilter().apply { addCategory(DLNA_CATEGORY) }).build()).build()
+            shadowOf(Looper.getMainLooper()).idle()
+            google.listen(Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CastTold::class.java)) { _, call, _ -> if (call.name == "onEnded") ended += call.name } as CastTold)
+            fun pick(tv: String) = router.routes.single { it.name == tv }.select()
+            pick("Hall")
+            google.sessions.onSessionStarting(Shadow.newInstanceOf(CastSession::class.java))
+            pick("Den")
+            google.leave(stop = true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Den", router.selectedRoute.name)
+
+            pick("Hall")
+            google.leave(stop = true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("a Cast TV is let go of as before", true, router.selectedRoute.isDefault)
+        } finally {
+            router.removeProvider(home)
+            router.removeProvider(dlna)
+        }
+    }
+
+    @Test
+    fun `KJB's TVs stay in KJB, nothing hands them to the phone's own picker`() {
+        // What AndroidX's router looks for before it passes routes on (MediaTransferReceiver.isDeclared), and how other apps would ask for them.
+        val merged = packages.getPackageInfo(app.packageName, PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS)
+        assertEquals(emptyList<String>(), (merged.services.orEmpty().toList() + merged.receivers.orEmpty()).map { it.name }.filter { "mediarouter" in it })
+        val asks = listOf("android.media.MediaRouteProviderService", "android.media.MediaRoute2ProviderService")
+        assertEquals(emptyList<String>(), asks.filter { packages.queryIntentServices(Intent(it).setPackage(app.packageName), 0).isNotEmpty() })
+        assertEquals(null, MediaRouter.getInstance(app).routerParams)
     }
 
     @Test
@@ -182,7 +470,7 @@ class GoogleTvTest {
             forget()
             Play.services = services
             assertNotNull("no TV with $services", GoogleTv.of(app))
-            assertEquals("with $services", true, AndroidUiGraph(app, app.resources, ToastState.Detached).features.casting)
+            assertEquals("with $services", true to true, AndroidUiGraph(app, app.resources, ToastState.Detached).features.run { casting to googleTvs })
         }
     }
 

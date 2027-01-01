@@ -157,6 +157,9 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
     /** A [line] of [GoogleTv]'s, only as it is known to write it: a code that could be a name keeps the whole line out. */
     fun google(line: String) = write(line.removePrefix("cast: ").takeIf(GOOGLE::matches) ?: "another line of Google's library")
 
+    /** A [line] of [dlnaDevices], a [DlnaPlayer], a [DlnaTv] or the [PhoneSide], only as they are known to write it. */
+    fun dlna(line: String) = write(line.removePrefix("cast: ").takeIf(DLNA::matches) ?: "another line of a DLNA TV")
+
     fun screen(on: Boolean) = write(if (on) "screen on" else "screen off")
 
     /** All that is kept, the oldest first; empty when nothing is. Blocking. */
@@ -205,6 +208,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
         private val TYPE = Regex("""(?:audio|video|application)/[a-z0-9.+-]{1,20}""")
         private val BYTES = Regex(""", \d+ bytes""")
         private val COUNTS = Regex("""\d+ ms|: \d+""")
+        private const val NETWORK = """the phone (?:refused the network callback, asked again each minute|took the network callback)"""
         private val SERVER = Regex(
             listOf(
                 """(?:GET|HEAD) (?:audio|video|application|image) \d{3}(?:, last)?""",
@@ -212,7 +216,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
                 """hung up on IPv4, (?:same|another|unknown) network, (?:not )?the phone's own address, (?:\d+ ms after the last hand-out|nothing handed out yet)""",
                 """strangers hung up on: \d+, connections beyond \d+ threads: \d+""",
                 """the connection that stood still longest made room""",
-                """the phone (?:refused the network callback, asked again each minute|took the network callback)""",
+                NETWORK,
                 """(?:hung up on an unknown one, networks not read|no connection taken|connection ended|not opened|a song not read|no server), [A-Za-z]{1,40}(?:Exception|Error)""",
                 """no server, the TV has the phone's own address""",
             ).joinToString("|"),
@@ -228,6 +232,7 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
                 """(?:Google's library is ready|Google's library didn't start|list of TVs open|first TV seen|TV picked|connected, (?:no IPv4 address|IPv4)), \d+ ms after the tap""",
                 """Google's library did not start \((?:Google Play services: \d+|no answer in \d+ ms|null|[A-Za-z]{1,40}Exception)\)""",
                 """Google Play services (?:aren't ready, \d+|are ready)""",
+                NETWORK,
                 """load \d+ failed, $CODES""",
                 """call \d+ refused, unchanged (?:true|false), (?:$CODES|the TV has run out|not connected|the load failed|waited in vain|lost with the connection)""",
                 """connection broke, \d+""",
@@ -236,6 +241,27 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
                 """ended, -?\d+, reason \d+, asked (?:true|false)""",
                 """the TV's error, $CODES, of (?:no song known|a song of \d+)""",
                 """no volume \([A-Za-z]{1,40}Exception\)""",
+            ).joinToString("|"),
+        )
+
+        private val DLNA_CODE = "(?:(?:${DlnaWhy.entries.joinToString("|")})(?: \\d{1,3})?|[A-Za-z]{1,40}Exception)"
+        private val DLNA = Regex(
+            listOf(
+                """searched, \d+ answers of players, \d+ refused""",
+                """the search broke off, $DLNA_CODE""",
+                """a player found, pause (?:true|false), jumps (?:true|false), volume (?:true|false)""",
+                """a player not read, $DLNA_CODE""",
+                """on a home network, sockets tied (?:true|false), VPN (?:true|false)|sockets tied (?:true|false) from now on|the phone's network not read, SecurityException""",
+                NETWORK,
+                """(?:not )?silent after \d+ ms""",
+                """the song plays from its start""",
+                """(?:SetAVTransportURI|Play|Pause|Stop|Seek|SetVolume|GetProtocolInfo) (?:done, \d+ ms|failed, \d+ ms, $DLNA_CODE)""",
+                """TV picked|connected, \d+ ms after the pick|no connection, \d+ ms after the pick|the connection ended, asked (?:true|false)""",
+                """connection broke|looking for the TV again|connection back after \d+ ms""",
+                """call \d+ refused, unchanged (?:true|false), (?:not connected|the TV has run out|NO_JUMPS|NOT_SILENT|DLNA_$DLNA_CODE)""",
+                """load \d+ failed, (?:NO_ANSWER|DLNA_$DLNA_CODE)""",
+                """the TV hasn't taken its first song, \d+ ms|the song stands, (?:${DlnaEnd.entries.joinToString("|")})""",
+                """the volume doesn't move, taken as fixed|the TV's volume is \d+ of \d+|volume \d+ sent, (?:\d+|none) heard, of \d+|the TV tells no volume, DLNA_$DLNA_CODE""",
             ).joinToString("|"),
         )
 

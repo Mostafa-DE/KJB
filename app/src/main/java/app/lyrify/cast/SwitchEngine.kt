@@ -137,6 +137,8 @@ class SwitchEngine(private val phone: PlaybackEngine, private val tv: PlaybackEn
 
         override fun onSeeked(fromMs: Long, toMs: Long) = pass { it.onSeeked(fromMs, toMs) }
 
+        override fun onStood() = pass { it.onStood() }
+
         override fun onPlayingChanged(playing: Boolean) = pass { it.onPlayingChanged(playing) }
 
         override fun onEnded() = pass { it.onEnded() }

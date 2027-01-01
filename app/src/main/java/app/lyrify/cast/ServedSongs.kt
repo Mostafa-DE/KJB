@@ -28,7 +28,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The queue's songs as the TV gets them from [server], their titles as [settings] show them. A song's file
- * has [fileMs] to be opened, its cover [coverMs] to be read. [log] gets an exception's name only.
+ * has [fileMs] to be opened, its cover [coverMs] to be read. [log] gets an exception's name only. [dlna] is whether the TV is
+ * one with DLNA, whose addresses end as the files do.
  */
 class ServedSongs(
     private val context: Context,
@@ -37,6 +38,7 @@ class ServedSongs(
     private val fileMs: Long = FILE_MS,
     private val coverMs: Long = COVER_MS,
     private val log: (String) -> Unit,
+    private val dlna: Boolean = false,
 ) : TvSongs {
     /**
      * [item] with its file and cover at new addresses; null when there is no file of it to give: gone, empty, not to be opened
@@ -52,7 +54,16 @@ class ServedSongs(
         }
         val cover = covers.read(song.path, coverMs) { cover(song) }
         // Handed out only here, with nothing left to wait for: cancelled before, it leaves no address behind.
-        return TvSong(item.uid, server.song(file), file.type, displayTitle(song, settings()), song.artist, song.album, cover?.let(server::song), song.durationMs.takeIf { it > 0 })
+        return TvSong(
+            item.uid,
+            server.song(file, if (dlna) endingOf(song) else null),
+            file.type,
+            displayTitle(song, settings()),
+            song.artist,
+            song.album,
+            cover?.let { server.song(it, if (dlna) ".jpg" else null) },
+            song.durationMs.takeIf { it > 0 },
+        )
     }
 
     /** [song]'s addresses are gone, its cover's too. */
@@ -60,6 +71,9 @@ class ServedSongs(
         server.forget(song.url)
         song.cover?.let(server::forget)
     }
+
+    /** Its file's own, as far as it can stand in an address. */
+    private fun endingOf(song: Song): String = song.path.substringAfterLast('/').substringAfterLast('.', "").lowercase().takeIf(ENDING::matches)?.let { ".$it" }.orEmpty()
 
     /** [song]'s file, opened once to see that it can be; an IOException when there is none to give. Blocking. */
     private fun file(song: Song): CastFile {
@@ -93,6 +107,8 @@ class ServedSongs(
 
         /** The first sound on the TV waits for its song's cover. */
         const val COVER_MS = 3_000L
+
+        val ENDING = Regex("[a-z0-9]{1,8}")
 
         /** For every session together. */
         val files = Reads()

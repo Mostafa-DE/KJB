@@ -3,23 +3,37 @@ package app.lyrify.cast
 import android.app.Dialog
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.ContextThemeWrapper
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.net.toUri
+import androidx.core.view.children
+import androidx.core.view.isVisible
+import androidx.core.view.marginBottom
+import androidx.core.view.marginTop
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
 import androidx.mediarouter.app.MediaRouteChooserDialog
 import androidx.mediarouter.app.MediaRouteControllerDialog
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import app.lyrify.LOG_TAG
+import app.lyrify.R
 import app.lyrify.huddle.done
 import app.lyrify.logFailures
 import com.google.android.gms.cast.Cast
+import com.google.android.gms.cast.CastDevice
 import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaError
@@ -49,13 +63,17 @@ import java.io.IOException
 import java.net.Inet4Address
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
 
 /**
  * What Google's Cast library is started with: Google's own player on the TV, and no media session or notification of
@@ -977,7 +995,9 @@ internal class GoogleCast(private val context: Context, private val log: (String
     override val choosing get() = dialog != null
 
     override fun choose(activity: ComponentActivity, dark: Boolean) {
-        val shown = tvDialog(activity, dark, selector.takeIf { session == null })
+        // DLNA TVs stand in the same list.
+        val both = MediaRouteSelector.Builder(selector).addControlCategory(DLNA_CATEGORY).build()
+        val shown = tvDialog(activity, dark, both.takeIf { session == null })
         val router = MediaRouter.getInstance(context)
         // For the log alone, and no search of its own: the list searches while it is open.
         val seen = object : MediaRouter.Callback() {
@@ -1135,8 +1155,8 @@ internal class GoogleCast(private val context: Context, private val log: (String
     override fun leave(stop: Boolean) = post {
         cast?.sessionManager?.endCurrentSession(stop)
         val router = MediaRouter.getInstance(context)
-        // Still connecting: there is no session yet to end, only the TV picked.
-        if (session == null && (latest != null || router.selectedRoute.id == route)) router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
+        // Still connecting: there is no session yet to end, only the TV picked, and not the DLNA one picked since.
+        if (session == null && (latest != null || router.selectedRoute.id == route) && !router.selectedRoute.supportsControlCategory(DLNA_CATEGORY)) router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
         // The TV found again got no session at all: the library has no end to tell.
         if (session == null && latest == null) told?.onEnded(CastStatusCodes.CANCELED, CastReasonCodes.CAST_CANCELLED)
     }
@@ -1162,10 +1182,137 @@ private val WORDS = setOf(
     MediaError.ERROR_REASON_SKIP_LIMIT_REACHED, MediaError.ERROR_REASON_VIDEO_DEVICE_REQUIRED,
 )
 
-/** Google's list of the TVs [selector] fits, or without one its card for the TV connected. */
-internal fun tvDialog(activity: ComponentActivity, dark: Boolean, selector: MediaRouteSelector?): Dialog {
+/** Where the Cast TV of [route] is; null for any other route. */
+private fun castAddress(route: MediaRouter.RouteInfo): String? = CastDevice.getFromBundle(route.extras)?.inetAddress?.hostAddress
+
+/**
+ * AndroidX's own list, with a line where Google's side has [notStarted], and one where a VPN may hide TVs. A TV that
+ * [castAddress] knows as a Cast one stands once, as that.
+ */
+private class TvList(context: Context, private val scope: CoroutineScope, private val notStarted: Boolean, private val castAddress: (MediaRouter.RouteInfo) -> String?) : MediaRouteChooserDialog(context) {
+    override fun onFilterRoutes(routes: MutableList<MediaRouter.RouteInfo>) {
+        super.onFilterRoutes(routes)
+        val cast = routes.mapNotNull(castAddress)
+        routes.removeAll { it.extras?.getString(DLNA_ADDRESS) in cast }
+    }
+
+    private lateinit var lines: TvLines
+    private lateinit var vpnLine: TextView
+    private var vpn: Job? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val castLine = tvLine(context, R.string.cast_not_started).apply { isVisible = notStarted }
+        vpnLine = tvLine(context, R.string.cast_vpn).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val both = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(castLine)
+            addView(vpnLine)
+        }
+        lines = TvLines(context).apply { addView(both) }
+        // One column: the title, and below it what grows (mr_chooser_dialog.xml).
+        (findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) as? LinearLayout)?.addView(lines, 1)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        vpn = scope.launch {
+            TvGraph.vpnHides.collect {
+                // First, so that TalkBack hears of the line in it.
+                lines.isVisible = it || notStarted
+                vpnLine.isVisible = it
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        vpn?.cancel()
+        TvGraph.vpnHides.value = false
+    }
+}
+
+/** AndroidX's card of the TV connected, which says so while that one's volume can't be moved from the phone. */
+private class TvCard(context: Context, private val scope: CoroutineScope) : MediaRouteControllerDialog(context) {
+    private lateinit var lines: TvLines
+    private lateinit var fixedLine: TextView
+    private var fixed: Job? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        fixedLine = tvLine(context, R.string.cast_volume_fixed).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        lines = TvLines(context).apply { addView(fixedLine) }
+        // One column: the TV's name, and below it its controls (mr_controller_material_dialog_b.xml).
+        findViewById<ViewGroup>(androidx.mediarouter.R.id.mr_dialog_area)?.addView(lines, 1)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        fixed = scope.launch {
+            TvGraph.tv.collectLatest { tv ->
+                (tv?.state ?: flowOf(null)).collect { state ->
+                    val stands = (state as? TvState.On)?.fixed != null
+                    // First, so that TalkBack hears of the line in it.
+                    lines.isVisible = stands
+                    fixedLine.isVisible = stands
+                }
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        fixed?.cancel()
+    }
+}
+
+/** [words] for a [TvLines], hidden at first. */
+private fun tvLine(context: Context, words: Int) = TextView(context, null, 0, androidx.appcompat.R.style.TextAppearance_AppCompat_Body1).apply {
+    setText(words)
+    isVisible = false
+    val side = (24 * resources.displayMetrics.density).roundToInt()
+    setPadding(side, side / 2, side, side / 2)
+}
+
+/** The list's own lines, which scroll where they would push the first TV, or the OK of a search that found none, out of sight. */
+private class TvLines(context: Context) : ScrollView(context) {
+    private var measuredFor = emptyList<Pair<View, Int>>()
+
+    // What AndroidX shows below, and how high, changes without this being measured anew.
+    private val again = ViewTreeObserver.OnGlobalLayoutListener { if (isVisible && measuredFor != below().map { it to it.height }) requestLayout() }
+
+    init {
+        isVisible = false
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnGlobalLayoutListener(again)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        viewTreeObserver.removeOnGlobalLayoutListener(again)
+    }
+
+    private fun below(): List<View> = (parent as? ViewGroup)?.run { children.drop(indexOfChild(this@TvLines) + 1).filter { it.isVisible }.toList() }.orEmpty()
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val below = below()
+        measuredFor = below.map { it to it.height }
+        val needed = below.sumOf {
+            // A ListView with no limit to its height measures one row.
+            it.measure(widthMeasureSpec, MeasureSpec.UNSPECIFIED)
+            it.measuredHeight + it.marginTop + it.marginBottom
+        }
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((MeasureSpec.getSize(heightMeasureSpec) - needed).coerceAtLeast(0), MeasureSpec.AT_MOST))
+    }
+}
+
+/** Google's list of the TVs [selector] fits, which says so where Google's side has [notStarted], or without one its card for the TV connected. */
+internal fun tvDialog(activity: ComponentActivity, dark: Boolean, selector: MediaRouteSelector?, notStarted: Boolean = false, castAddress: (MediaRouter.RouteInfo) -> String? = ::castAddress): Dialog {
     val themed = ContextThemeWrapper(activity, if (dark) androidx.appcompat.R.style.Theme_AppCompat else androidx.appcompat.R.style.Theme_AppCompat_Light)
-    return if (selector == null) MediaRouteControllerDialog(themed) else MediaRouteChooserDialog(themed).also { it.routeSelector = selector }
+    return if (selector == null) TvCard(themed, activity.lifecycleScope) else TvList(themed, activity.lifecycleScope, notStarted, castAddress).also { it.routeSelector = selector }
 }
 
 /** [songs] as one queue that ends with its last. The TV finds a song's length itself, so what it tells is its own. */

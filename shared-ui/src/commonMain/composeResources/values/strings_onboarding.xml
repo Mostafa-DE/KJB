@@ -166,5 +166,7 @@
     <string name="whats_new_small_things_title">Small things, tuned up</string>
     <string name="whats_new_small_things_text">Your favourites show a heart in your library and in Search. Insights sits at the top of your main pages. Lyrics over the lock screen close once you unlock your phone.</string>
     <string name="whats_new_tv_title">Take the stage on your TV</string>
-    <string name="whats_new_tv_text">On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up 🤘 Your phone is the remote. Podcasts, audiobooks and Camps play on phones only.</string>
+    <string name="whats_new_tv_text">On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up 🤘 Your phone is the remote. Works with Google Cast TVs and many others. Podcasts, audiobooks and Camps play on phones only.</string>
+    <!-- The same on a phone that Google Cast TVs don't play from. -->
+    <string name="whats_new_tv_text_no_google">On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up 🤘 Your phone is the remote. Works with many TVs. Podcasts, audiobooks and Camps play on phones only.</string>
 </resources>

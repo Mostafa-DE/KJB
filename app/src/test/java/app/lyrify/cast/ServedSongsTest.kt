@@ -136,6 +136,18 @@ class ServedSongsTest {
     }
 
     @Test
+    fun `for a DLNA TV the addresses end as the files do, a cover's in jpg, and for any other in nothing`() {
+        Media.covers[7] = { picture(300, 300, Color.RED) }
+        fun endings(name: String, dlna: Boolean) = waiting { ServedSongs(app, server, { LibrarySettings() }, log = logged::add, dlna = dlna).ready(Projected(1, listed(name, id = 7))) }
+            .let { found -> listOf(found?.url, found?.cover).map { url -> url?.substringAfterLast('/')?.drop(22) } }
+        assertEquals(listOf(".mp3", ".jpg"), endings("a.MP3", dlna = true))
+        assertEquals(listOf(".m4a", ".jpg"), endings("b.c.m4a", dlna = true))
+        assertEquals("none that could stand in an address", listOf("", ".jpg"), endings("d.m p?3", dlna = true))
+        assertEquals(listOf("", ".jpg"), endings("e", dlna = true))
+        assertEquals(listOf("", ""), endings("a.MP3", dlna = false))
+    }
+
+    @Test
     fun `a song without a cover, or whose cover can't be read now, goes without one`() {
         assertNull(ready(listed(id = 7)).cover)
         Media.covers[7] = { throw IOException("made up") }

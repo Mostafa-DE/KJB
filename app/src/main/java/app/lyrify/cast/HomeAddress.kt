@@ -1,11 +1,14 @@
 package app.lyrify.cast
 
+import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -14,11 +17,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
 import java.io.IOException
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.Socket
 
 /** Wi-Fi or a cable, never a VPN: one over the Wi-Fi counts as Wi-Fi too, but its address is no place a TV reaches. */
 private val AT_HOME: NetworkRequest = NetworkRequest.Builder()
@@ -101,3 +110,75 @@ fun songServer(phone: ConnectivityManager, onlyFrom: Inet4Address, asked: (CastR
             awaitCancellation()
         }
     }.flowOn(Dispatchers.IO)
+
+/** What a DLNA TV needs of this phone. [log] gets codes and counts, never an address. */
+class PhoneSide(context: Context, private val log: (String) -> Unit) : DlnaSide {
+    private val phone = context.getSystemService(ConnectivityManager::class.java)
+    private val wifi: WifiManager? = context.applicationContext.getSystemService(WifiManager::class.java)
+
+    /** Whether the phone is on Wi-Fi or a cable, and each change of it: searches for nothing. */
+    override fun near(): Flow<Boolean> = homeAddress(phone, onlyFrom = null, log).map { it != null }
+
+    @Suppress("DEPRECATION")
+    override fun net(): DlnaNet? = try {
+        phone.allNetworks.firstNotNullOfOrNull { network ->
+            val link = phone.getLinkProperties(network)?.linkAddresses?.firstOrNull { it.address is Inet4Address }
+            if (link == null || phone.getNetworkCapabilities(network)?.let(AT_HOME::canBeSatisfiedBy) != true) null else netOf(network, link)
+        }
+    } catch (e: SecurityException) {
+        // The phones that now and then refuse a network callback (homeAddress).
+        log("cast: the phone's network not read, ${e.javaClass.simpleName}")
+        null
+    }
+
+    /** Whether the last socket could be tied. */
+    private val tied = AtomicBoolean()
+
+    /**
+     * Whether [tie] ties a socket to the Wi-Fi, asked for each one: a VPN that lets no app around it has the phone
+     * refuse that, and comes and goes in the middle of a song. A socket bound to the phone's own address there goes by the
+     * Wi-Fi all the same where that VPN leaves the home network alone.
+     */
+    private fun ties(tie: () -> Unit): Boolean = try {
+        tie()
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+    private fun tiesNow(tie: () -> Unit): Boolean = ties(tie).also { if (tied.getAndSet(it) != it) log("cast: sockets tied $it from now on") }
+
+    private fun netOf(network: Network, link: LinkAddress): DlnaNet {
+        val address = link.address as Inet4Address
+        tied.set(ties { DatagramSocket().use(network::bindSocket) })
+        val vpn = phone.getNetworkCapabilities(phone.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        log("cast: on a home network, sockets tied ${tied.get()}, VPN $vpn")
+        return DlnaNet(
+            address,
+            link.prefixLength,
+            vpn,
+            {
+                val socket = Socket()
+                if (tiesNow { network.bindSocket(socket) }) {
+                    socket
+                } else {
+                    socket.close()
+                    Socket().apply { bind(InetSocketAddress(address, 0)) }
+                }
+            },
+            // A search's socket is bound to the phone's address there already.
+            { tiesNow { network.bindSocket(it) } },
+        )
+    }
+
+    /** Android lets answers to a search through only while an app holds the lock. */
+    override fun search(net: DlnaNet): Flow<List<DlnaDevice>> = flow {
+        val lock = wifi?.createMulticastLock("KJB:tvs")?.apply { setReferenceCounted(false) }
+        lock?.acquire()
+        try {
+            emitAll(dlnaDevices(net.address, net.prefix, DlnaHttp(net.socket), net.bind, log = log))
+        } finally {
+            lock?.release()
+        }
+    }
+}

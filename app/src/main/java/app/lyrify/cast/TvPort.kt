@@ -33,7 +33,8 @@ data class TvSong(
  *   it had gone to the TV: the newer one's outcome counts.
  * - With no TV connected, or while the connection is broken, every call is refused, unchanged. Of the calls under way when
  *   it broke nothing is told: the first report after the return counts.
- * - The TV goes from a song to the next one handed by itself, and stands idle after the last. It never repeats or shuffles.
+ * - The TV goes from a song to the next one handed by itself, or its port has it do so, and stands idle after the last. It
+ *   never repeats or shuffles.
  * - The same uid is never handed twice at a time.
  */
 interface TvPort {
@@ -64,7 +65,7 @@ interface TvPort {
     /** Asks the TV how it stands: a fresh [TvReport], also when nothing changed. */
     fun ask(): Long
 
-    /** The TV's own volume, 0 to 1; above 0 a muted TV sounds again. Nothing on a TV whose volume is fixed. */
+    /** The TV's own volume, 0 to 1; above 0 a muted TV sounds again, but not one with DLNA, whose mute KJB neither reads nor sets. Nothing on a TV whose volume is fixed. */
     fun setVolume(volume: Float)
 
     /**
@@ -110,7 +111,7 @@ interface TvEvents {
      */
     fun onRefused(call: Long, unchanged: Boolean, code: String?)
 
-    /** The TV's own volume, 0 to 1 (0 when muted): after connecting and whenever anybody changes it. Null on a TV whose volume is fixed. */
+    /** The TV's own volume, 0 to 1 (0 when muted, but with DLNA as if it weren't): after connecting and whenever anybody changes it. Null on a TV whose volume is fixed; a number after that says that it follows after all. */
     fun onVolume(volume: Float?)
 }
 
@@ -125,6 +126,8 @@ interface TvEvents {
  * - [positionMs] is where it is now, not where it was when it last spoke, and the last known place when idle; null when not
  *   known, never 0 for that. A TV may play, load at 0 and play again within a song's first second: one start.
  * - [durationMs] is the length it found; null until known. [idle] says why it stands [TvDoing.IDLE], null when it doesn't say.
+ * - [trouble] is why the song stands [TvDoing.PAUSED] though nobody paused it. The TV keeps it, and the next report without
+ *   one is of the song going on there. Null from a TV that says itself what became of a song.
  */
 data class TvReport(
     val answered: Long,
@@ -135,6 +138,7 @@ data class TvReport(
     val idle: TvIdle? = null,
     val willPlay: Boolean = doing == TvDoing.PLAYING,
     val theirs: Boolean = false,
+    val trouble: TvTrouble? = null,
 )
 
 enum class TvDoing {

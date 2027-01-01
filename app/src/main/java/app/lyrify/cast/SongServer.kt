@@ -56,6 +56,10 @@ data class CastRequest(val method: String, val kind: String?, val status: Int, v
  * port Android picks, and gives out nothing but what [song] was handed, each at an address of 128 random bits
  * that dies with [forget] or the server. Anything else gets one and the same bare 404, and anyone but the TV, [onlyFrom], is
  * hung up on. Made off the main thread; [log] gets codes, kinds, sizes and counts, and what [told] says of who isn't the TV.
+ *
+ * What is handed out for a DLNA TV has an ending on its address, as some go by it; it is given to one that speaks HTTP/1.0 or
+ * leaves the port out of its Host too, and with the headers of DLNA where it asks for them. Such an address is no secret, as
+ * the TV tells it to whoever asks there: [onlyFrom] alone guards the song.
  */
 class SongServer(
     private val address: Inet4Address,
@@ -68,7 +72,7 @@ class SongServer(
 ) : Closeable {
     private val listening: ServerSocket
     private val host: String
-    private val files = ConcurrentHashMap<String, CastFile>()
+    private val files = ConcurrentHashMap<String, Served>()
     private val random = SecureRandom()
 
     /** Guarded by itself, as is [closed]. */
@@ -96,10 +100,12 @@ class SongServer(
         thread(isDaemon = true, name = "cast server") { listen() }
     }
 
-    /** The address [file], a song or a [cover], is read at from now on. */
-    fun song(file: CastFile): String {
-        val path = "/" + Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(RANDOM_BYTES).also(random::nextBytes))
-        synchronized(connections) { if (!closed) files[path] = file }
+    private class Served(val file: CastFile, val dlna: Boolean)
+
+    /** The address [file], a song or a [cover], is read at from now on; for a DLNA TV it ends in [ending], ".mp3" say, or in nothing where that is "". */
+    fun song(file: CastFile, ending: String? = null): String {
+        val path = "/" + Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(RANDOM_BYTES).also(random::nextBytes)) + ending.orEmpty()
+        synchronized(connections) { if (!closed) files[path] = Served(file, dlna = ending != null) }
         handedAt = clock()
         return "http://$host$path"
     }
@@ -308,7 +314,8 @@ class SongServer(
         private fun answer(head: String): Boolean {
             moved(STILL_MS)
             val lines = head.split("\r\n")
-            val (method, path) = REQUEST.matchEntire(lines[0])?.destructured ?: return refuse("other", emptyList())
+            val (method, path, version) = REQUEST.matchEntire(lines[0])?.destructured ?: return refuse("other", emptyList())
+            val old = version == "1.0"
             val headers = lines.drop(1).map { line ->
                 val (name, value) = HEADER.matchEntire(line)?.destructured ?: return refuse(method, emptyList())
                 name to value.trim(' ', '\t')
@@ -317,9 +324,12 @@ class SongServer(
 
             // Said before it is looked up: forget either has it gone from the files or finds it here.
             this.path = path
-            val file = files[path]
+            val served = files[path] ?: return refuse(method, headers)
+            val file = served.file
             // The Host as handed out: a page in someone's browser that gives its own name the phone's address gets nothing.
-            if (file == null || values("Host") != listOf(host)) return refuse(method, headers)
+            val hosts = values("Host")
+            if (hosts != listOf(host) && !(served.dlna && (hosts == listOf(address.hostAddress) || old && hosts.isEmpty()))) return refuse(method, headers)
+            if (old && !served.dlna) return refuse(method, headers)
             if (values("Content-Length").any { it != "0" } || values("Transfer-Encoding").isNotEmpty()) return refuse(method, headers)
             val ranges = values("Range")
             val range = if (method == "GET") ranges.singleOrNull()?.let { rangeOf(it, file.length) } else null
@@ -331,7 +341,8 @@ class SongServer(
                 return refuse(method, headers)
             }
             body = song
-            val last = values("Connection").any { words -> words.split(',').any { it.trim().equals("close", ignoreCase = true) } }
+            // HTTP/1.0 reads to the end of the connection.
+            val last = old || values("Connection").any { words -> words.split(',').any { it.trim().equals("close", ignoreCase = true) } }
             song.use {
                 if (file.lengthNow() != file.length) return refuse(method, headers)
                 val status = if (range == null) 200 else if (range.isEmpty()) 416 else 206
@@ -352,6 +363,10 @@ class SongServer(
                         "Accept-Ranges: bytes",
                         "Cache-Control: no-store",
                         "Access-Control-Allow-Origin: *",
+                        values("transferMode.dlna.org").firstOrNull()?.takeIf { served.dlna }?.let { asked ->
+                            "transferMode.dlna.org: ${asked.takeIf(DLNA_MODES::contains) ?: if (kind == "image") "Interactive" else "Streaming"}"
+                        },
+                        if (served.dlna && values("getcontentFeatures.dlna.org") == listOf("1")) "contentFeatures.dlna.org: ${if (kind == "image") DLNA_COVER else DLNA_SONG}" else null,
                         if (last) "Connection: close" else null,
                     ).joinToString("\r\n", postfix = END),
                 )
@@ -431,8 +446,13 @@ class SongServer(
 
         const val END = "\r\n\r\n"
 
+        /** What the DLNA rules want said: jumps by bytes work (OP=01), sent as it is (CI=0), and a song is streamed, a cover fetched while somebody waits (the flags). */
+        const val DLNA_SONG = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+        const val DLNA_COVER = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00900000000000000000000000000000"
+        val DLNA_MODES = setOf("Streaming", "Interactive", "Background")
+
         /** Only what the server answers; every other method is refused like an unknown address. */
-        val REQUEST = Regex("""(GET|HEAD) (\S+) HTTP/1\.1""")
+        val REQUEST = Regex("""(GET|HEAD) (\S+) HTTP/(1\.[01])""")
 
         /** RFC 9110: a name is a token right before its colon, a value has no control characters. */
         val HEADER = Regex("""([!#$%&'*+.^_`|~0-9A-Za-z-]+):([\t -~\u0080-\u00FF]*)""")

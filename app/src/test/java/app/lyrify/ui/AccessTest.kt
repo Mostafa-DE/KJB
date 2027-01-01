@@ -177,6 +177,7 @@ class AccessTest {
         compose.onNodeWithText(folder).assertDoesNotExist()
     }
 
+    // TEST CHANGED (4.7.1): every phone plays on TVs, so each says what one gets, and what Google hears only where its library is.
     @Test
     fun `Welcome names only what leaves the phone by the features that are on, and with all of them Android's words as they were`() {
         val app = uiGraph
@@ -191,12 +192,17 @@ class AccessTest {
             compose.waitForIdle()
             return compose.onNode(hasText("For lyrics and covers, only names and lengths leave your phone.", substring = true) or hasText("Covers & tags sends", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
         }
+        // This computer has no Google Play services.
+        assertEquals(false, app.features.googleTvs)
         val all = said()
+        val tv = "When you tap the cast sign, KJB asks the devices on your Wi-Fi which of them can play music; the TV you pick then gets the song, its title and its cover straight from your phone. " +
+            "A TV you play on gets each song's file as it is, with its tags, and its cover, unencrypted, over the Wi-Fi you are on. Others on that Wi-Fi may see and control what plays. "
         assertEquals(
             "For lyrics and covers, only names and lengths leave your phone. Lyrics lookups send the title, artist, album and length to LRCLIB. " +
                 "Covers & tags sends album titles, artists, song titles, track counts and lengths to MusicBrainz, and gets covers from the Cover Art Archive and archive.org. " +
                 "To find similar artists, KJB sends the names of artists you play to MusicBrainz and their ids to ListenBrainz. " +
                 "Huddle sends what you share with friends through its server, sealed so only their phones can read it. " +
+                tv +
                 "While you use KJB, it asks github.com every hour for a newer version.",
             all,
         )
@@ -206,10 +212,21 @@ class AccessTest {
             app.features.copy(suggestions = false) to " To find similar artists, KJB sends the names of artists you play to MusicBrainz and their ids to ListenBrainz.",
             app.features.copy(huddle = false) to " Huddle sends what you share with friends through its server, sealed so only their phones can read it.",
             app.features.copy(updates = false) to " While you use KJB, it asks github.com every hour for a newer version.",
+            app.features.copy(casting = false) to tv,
         )) {
             on = off
             assertEquals(all.replace(sentence, ""), said())
         }
+        on = app.features.copy(googleTvs = true)
+        assertEquals(
+            all.replace(
+                tv,
+                tv + "With a Google Cast TV, the Google Home app has a switch that takes the controls off their phones. The TV itself may send Google usage data, which you can switch off in Google Home, " +
+                    "in the TV's settings or in its maker's app; some, like its model, is always sent. Once you tap the cast sign, Google's Cast library tells Google about your phone, KJB, " +
+                    "its search for TVs and its connection to one, and nobody can switch that off. ",
+            ),
+            said(),
+        )
     }
 
     @Test

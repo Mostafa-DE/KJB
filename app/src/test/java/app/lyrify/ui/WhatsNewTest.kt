@@ -116,7 +116,7 @@ class WhatsNewTest {
         val card = new.cards.single()
         assertEquals("Take the stage on your TV", sharedWords(card.title))
         assertEquals(
-            "On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up \uD83E\uDD18 Your phone is the remote. Podcasts, audiobooks and Camps play on phones only.",
+            "On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up \uD83E\uDD18 Your phone is the remote. Works with Google Cast TVs and many others. Podcasts, audiobooks and Camps play on phones only.",
             sharedWords(card.text),
         )
         assertEquals(TryIt.PLAYER, card.tryIt)
@@ -455,11 +455,29 @@ class WhatsNewTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `on a small phone with the text as it comes each of 4_7_1's and 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
 
+    @Test
+    fun `4_7_1's card names Google Cast TVs only on a phone that plays on them`() {
+        var cast by mutableStateOf(true)
+        compose.setContent { Shell { Google(cast) { WhatsNewSheet(RELEASES.take(1)) {} } } }
+        compose.onNodeWithText("Works with Google Cast TVs and many others.", substring = true).assertExists()
+        cast = false
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Google", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("On Wi-Fi, tap the cast sign at the top, pick your TV and turn it up \uD83E\uDD18 Your phone is the remote. Works with many TVs. Podcasts, audiobooks and Camps play on phones only.").assertExists()
+    }
+
+    /** [content] on a phone that plays on Google Cast TVs ([cast]) or not. */
+    @Composable
+    private fun Google(cast: Boolean, content: @Composable () -> Unit) {
+        val app = LocalUiGraph.current
+        CompositionLocalProvider(LocalUiGraph provides remember(cast) { object : UiGraph by app { override val features = app.features.copy(googleTvs = cast) } }, content = content)
+    }
+
     /** Each card turned to and scrolled to its end, between a status bar of 24 dp and a navigation bar of 48 dp. */
     private fun readsToTheEnd(fontScale: Float) {
         val cards = RELEASES.take(2).flatMap { it.cards }
         bars(compose.activity.window)
-        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { WhatsNewSheet(RELEASES.take(2)) {} } }
+        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { Google(cast = true) { WhatsNewSheet(RELEASES.take(2)) {} } } }
         compose.waitForIdle()
         bars(checkNotNull(ShadowDialog.getLatestDialog().window))
         compose.waitForIdle()

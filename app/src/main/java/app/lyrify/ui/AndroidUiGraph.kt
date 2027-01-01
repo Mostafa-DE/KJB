@@ -39,6 +39,7 @@ import app.lyrify.books.BooksGraph
 import app.lyrify.books.ChapterReader
 import app.lyrify.books.Media3Chapters
 import app.lyrify.cast.GoogleTv
+import app.lyrify.cast.PhoneTvs
 import app.lyrify.cast.Tv
 import app.lyrify.cast.TvGraph
 import app.lyrify.cast.TvState
@@ -103,7 +104,7 @@ class AndroidUiGraph(
             lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
             huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
             books = true, newPlaylists = true, backupFiles = true, playerSound = true, mediaService = true, phoneAccess = true, crashReports = true,
-            lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, wakesItself = true, tools = true, casting = canCast(context),
+            lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, wakesItself = true, tools = true, casting = true, googleTvs = canCast(context),
         )
     }
 
@@ -314,7 +315,12 @@ class AndroidUiGraph(
         // Only MainActivity's screens have the sign.
         val activity = context as? ComponentActivity ?: return
         val dark = themeVariant(StartCopy.read(activity), activity.resources.configuration.isNightModeActive).dark
-        activity.lifecycleScope.launch { if (GoogleTv.of(activity)?.pick(activity, dark) != true) onFailed() }
+        activity.lifecycleScope.launch {
+            val tvs = PhoneTvs.of(activity)
+            if (tvs.open(activity, dark) || GoogleTv.of(activity)?.pick(activity, dark) == true) return@launch
+            // KJB's own list has no Stop for the Cast TV that the music is on.
+            if (TvGraph.tv.value?.state?.value?.onPhone == false) onFailed() else tvs.open(activity, dark, alone = true)
+        }
     }
 
     @Composable

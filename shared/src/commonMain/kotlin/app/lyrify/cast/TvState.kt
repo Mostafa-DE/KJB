@@ -1,5 +1,6 @@
 package app.lyrify.cast
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -12,7 +13,7 @@ sealed interface TvState {
     val onPhone: Boolean get() = this is Phone || this is Connecting
 
     /**
-     * On the phone. [near] when a TV can be picked: on Wi-Fi with casting ready, and nothing is searched for before the person taps. [left]
+     * On the phone. [near] when a TV can be picked: on Wi-Fi or a cable, and nothing is searched for before the person taps. [left]
      * when a TV was left, or never got the music, without the person asking: till the phone starts to play again, but for a
      * Camp's own music, or a TV is picked.
      */
@@ -23,8 +24,11 @@ sealed interface TvState {
         override fun toString(): String = "Connecting"
     }
 
-    /** On the TV, the phone silent. [stuck] while the song playing can't go on there: the player is paused on it, and nothing is skipped. */
-    data class On(val name: String?, val stuck: TvStuck? = null) : TvState {
+    /**
+     * On the TV, the phone silent. [stuck] while the song playing can't go on there: the player is paused on it, and nothing is
+     * skipped. [fixed] while the TV's volume can't be moved from the phone.
+     */
+    data class On(val name: String?, val stuck: TvStuck? = null, val fixed: TvFixed? = null) : TvState {
         override fun toString(): String = "On($stuck)"
     }
 
@@ -35,6 +39,15 @@ sealed interface TvState {
     data class Lost(val name: String?) : TvState {
         override fun toString(): String = "Lost"
     }
+}
+
+/** How it came out that a TV's volume moves with its own remote alone. */
+enum class TvFixed {
+    /** The TV says so itself. */
+    SAID,
+
+    /** The volume keys were pressed, and it stood still. */
+    FOUND,
 }
 
 /**
@@ -82,11 +95,22 @@ enum class TvTrouble {
      * says so again ([TvStuck.tries]). Next goes on where the queue has one; an audiobook has none, there only the way back to the phone helps.
      */
     PHONE_ONLY,
+
+    /** The TV took the song and broke it off, or doesn't say that it plays. It isn't stopped there: played on with its remote the song goes on. */
+    TV_STOPPED,
+
+    /** The TV plays the song, but tells neither its place nor its end, so nobody knows when the next one's turn is. It isn't stopped there either. */
+    NO_END,
 }
+
+private val NEVER: StateFlow<Boolean> = MutableStateFlow(false)
 
 /** The TV as the screens have it. Main thread. */
 interface Tv {
     val state: StateFlow<TvState>
+
+    /** The TV may be asking on its own screen whether this phone may play there, and waits for a yes. */
+    val waitsForYes: StateFlow<Boolean> get() = NEVER
 
     /**
      * Back to the phone, paused at the TV's place, the TV's music stopped; an attempt to connect is given up, the phone

@@ -172,18 +172,19 @@ gets covers from the Cover Art Archive and archive.org.
   iPhone, its model, iOS version, language and time zone, whether KJB came from the App Store, and the address Apple
   gives your phone for wake-ups. Like any server your phone talks to, Google also sees its internet address.
   On iPhone Apple sees it too: the phone stays connected to Apple for every app's notifications.
-- To play on a TV, KJB uses Google's Cast library, on phones with Google Play services. KJB starts it when you tap the
-  cast sign, not before. The TV gets each song's file as it is, with its tags, and its cover, title, artist and album
-  from your phone, unencrypted, over the Wi-Fi you are on. The player on the TV is a web page of Google's, so the TV
-  goes online for it. The TV itself may send Google usage data, such as which apps you cast from, unless you [switch
-  that off](https://support.google.com/chromecast/answer/6076570) in the Google Home app, the TV's settings or its
-  maker's app; some, like its model, is always sent. Others on that Wi-Fi may see and control what plays; the Google Home
-  app has a [switch that takes the controls off their phones](https://support.google.com/chromecast/answer/7206638). From
-  your tap on, the library tells Google, encrypted, about its search for TVs and its connection to one, about your
-  phone, and about the app and the version of the library in it. Google says that this holds nothing that can be
-  traced back to you, is kept for a short time, and is used to see how the library is used and to improve it. Neither
-  you nor KJB can switch it off or delete it. Like any server your phone talks to, Google also sees its internet
-  address.
+- When you tap the cast sign, KJB asks the devices on your Wi-Fi which of them can play music. The TV you pick gets each
+  song's file as it is, with its tags, and its cover, title, artist and album straight from your phone, unencrypted, over
+  the Wi-Fi you are on. Others on that Wi-Fi may see and control what plays.
+- To play on a Google Cast TV, KJB uses Google's Cast library, on phones with Google Play services. KJB starts it when
+  you tap the cast sign, not before. The player on the TV is a web page of Google's, so the TV goes online for it. The
+  TV itself may send Google usage data, such as which apps you cast from, unless you [switch that
+  off](https://support.google.com/chromecast/answer/6076570) in the Google Home app, the TV's settings or its maker's
+  app; some, like its model, is always sent. The Google Home app also has a [switch that takes the TV's controls off
+  other people's phones](https://support.google.com/chromecast/answer/7206638). From your tap on, the library tells
+  Google, encrypted, about its search for TVs and its connection to one, about your phone, and about the app and the
+  version of the library in it. Google says that this holds nothing that can be traced back to you, is kept for a short
+  time, and is used to see how the library is used and to improve it. Neither you nor KJB can switch it off or delete
+  it. Like any server your phone talks to, Google also sees its internet address.
 - When a friend taps Get your copy on a song, KJB asks you before it sends it, unless you set Settings > Huddle > Song
   requests from friends to Send automatically. If you don't have the song, or KJB can't send it, your phone tells them
   by itself that they can't get it from you. It also tells a friend who sends you a song file whether you already have
@@ -220,7 +221,8 @@ gets covers from the Cover Art Archive and archive.org.
 | Modify system settings | Only to set a tone as your ringtone, alarm or notification sound | Asked when you tap Set |
 | Set alarms | Only so "Open Clock" can show your alarm list. KJB never sets or changes an alarm | Granted at install |
 | Install unknown apps ("Allow from this source") | To install a KJB update or an add-on when you tap Install. KJB first checks the file is KJB's own | Asked the first time you install one from KJB |
-| Internet, network state | LRCLIB, Covers & tags, similar artists, Huddle, the hourly update check, downloading updates and add-ons from GitHub, and playing on a TV: your songs to the TV, and what Google's Cast library tells Google. Network state also tells Downloads whether a VPN is on, and KJB whether the phone is on a network a TV can be on | Granted at install |
+| Internet, network state | LRCLIB, Covers & tags, similar artists, Huddle, the hourly update check, downloading updates and add-ons from GitHub, and playing on a TV: your songs to the TV, and on phones with Google Play services what Google's Cast library tells Google. Network state also tells Downloads whether a VPN is on, and KJB whether the phone is on a network a TV can be on | Granted at install |
+| Wi-Fi multicast | To hear the TVs on your Wi-Fi answer when KJB looks for one: Android lets their answers through only while an app asks for them. KJB asks only while the list of TVs is open or while it looks for a TV that got lost | Granted at install |
 | Use the add-ons | So KJB can talk to KJB AI and KJB Downloads. Android grants it only to apps signed with KJB's key | Granted at install |
 | Foreground services, wake lock | Playing music with the screen off; the overnight AI run, the model download and Downloads | Granted at install |
 | Notifications | A friend's song, Camp invite or ask to join your Camp while KJB isn't on your screen, songs sent between friends, and the progress of the AI and Downloads | Asked once when your first friend joins, and when the AI or a download starts |
@@ -361,9 +363,9 @@ Program grant you additional permission to convey the resulting work.
   [Kyant0/taglib](https://github.com/Kyant0/taglib) (Apache 2.0).
 - Playback is [Media3](https://github.com/androidx/media); the AI add-on uses [ONNX Runtime](https://onnxruntime.ai),
   Qualcomm AI Hub's Whisper, UVR's MDX-Net and wav2vec2 models (see `NOTICE`).
-- Playing on a TV goes through [Google's Cast library](https://developers.google.com/cast), which isn't free software:
-  the build gets it from Google's Maven under the Android SDK License (see `NOTICE`). Whoever builds KJB with it also
-  agrees to the [Google Cast SDK Additional Developer Terms](https://developers.google.com/cast/docs/terms).
+- Playing on a Google Cast TV goes through [Google's Cast library](https://developers.google.com/cast), which isn't free
+  software: the build gets it from Google's Maven under the Android SDK License (see `NOTICE`). Whoever builds KJB with it
+  also agrees to the [Google Cast SDK Additional Developer Terms](https://developers.google.com/cast/docs/terms).
 - Keep this mood's sound analysis runs [Essentia](https://essentia.upf.edu/models.html)'s Discogs-EffNet and
   MSD-MusiCNN models with the DEAM and emoMusic heads, by the Music Technology Group, Universitat Pompeu Fabra, under
   [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): non-commercial use only (see `NOTICE`), on

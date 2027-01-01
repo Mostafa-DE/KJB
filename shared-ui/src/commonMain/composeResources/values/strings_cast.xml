@@ -8,6 +8,12 @@
     <string name="cast_stuck_phone_only">Plays on your phone only</string>
     <string name="cast_lost">Reconnecting to %1$s</string>
 
+    <!-- A TV that doesn't take its first song at once -->
+    <string name="cast_say_yes">Look at the TV: if it asks, say yes.</string>
+
+    <!-- The volume keys were pressed, and the TV's volume stood still. -->
+    <string name="cast_volume_fixed">This TV's volume only moves with its own remote.</string>
+
     <!-- The sign, as TalkBack reads it -->
     <string name="cast_pick">Play on a TV</string>
     <string name="cast_connecting_tv">Connecting to a TV</string>
@@ -19,9 +25,11 @@
     <string name="cast_no_answer">The TV isn't answering, so “%1$s” is paused.</string>
     <string name="cast_no_file">“%1$s” isn't on your phone, so the TV can't play it.</string>
     <string name="cast_phone_only">“%1$s” plays on your phone only, like all podcasts and audiobooks.</string>
+    <string name="cast_tv_stopped">The TV stopped “%1$s”. Press Play to try again.</string>
+    <string name="cast_no_end">This TV doesn't say when a song ends. Press Next for the next one.</string>
 
     <!-- The music is the phone's again, or never left it. -->
-    <string name="cast_not_started">KJB couldn't start casting. Check that Google Play services is up to date.</string>
+    <string name="cast_not_started">Google Cast TVs can't be shown right now. Check that Google Play services is up to date.</string>
     <string name="cast_not_connected">KJB couldn't connect to the TV.</string>
     <string name="cast_left_lost">The connection to the TV was lost. The music is paused on your phone.</string>
     <string name="cast_left_taken">The TV stopped your music or started something else. The music is paused on your phone.</string>

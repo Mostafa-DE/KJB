@@ -1,5 +1,9 @@
 package app.lyrify.ui
 
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,13 +52,24 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.children
+import androidx.media3.common.MediaItem
 import androidx.mediarouter.R as MediaRouterR
+import androidx.mediarouter.media.MediaRouter
+import app.lyrify.audio.FakeSlot
 import app.lyrify.books.BookMarks
 import app.lyrify.cast.GoogleTv
 import app.lyrify.cast.GoogleTvCallsTest
+import app.lyrify.cast.HomeAddressTest
+import app.lyrify.cast.PhoneSideTest
+import app.lyrify.cast.PhoneTvs
+import app.lyrify.cast.RoomTv
 import app.lyrify.cast.Tv
+import app.lyrify.cast.TvCasting
+import app.lyrify.cast.TvEvents
+import app.lyrify.cast.TvFixed
 import app.lyrify.cast.TvGraph
 import app.lyrify.cast.TvLeft
+import app.lyrify.cast.TvLog
 import app.lyrify.cast.TvState
 import app.lyrify.cast.TvStuck
 import app.lyrify.cast.TvTrouble
@@ -66,10 +81,12 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
 import app.lyrify.library.Library
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Projected
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
@@ -86,12 +103,17 @@ import app.lyrify.settings.PlayerUiSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.ThemeChoice
+import java.io.File
+import java.lang.reflect.Proxy
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -107,6 +129,9 @@ import org.robolectric.annotation.GraphicsMode
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import androidx.mediarouter.app.MediaRouteChooserDialog
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSystemClock
 
 /** Playing on a TV as the player and the top bars show it, over a TV of the test's own. Made-up names only. */
@@ -119,6 +144,7 @@ class TvScreensTest {
 
     private class FakeTv : Tv {
         override val state = MutableStateFlow<TvState>(TvState.Phone(near = true))
+        override val waitsForYes = MutableStateFlow(false)
 
         override fun leave() = Unit
     }
@@ -153,6 +179,8 @@ class TvScreensTest {
 
     @After
     fun out() {
+        // Else the next class in this process has this one's.
+        MediaRouter.resetGlobalRouter()
         HuddleGraph.camp(compose.activity).putView(CampView())
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState() } }
     }
@@ -318,7 +346,7 @@ class TvScreensTest {
         compose.waitForIdle()
         compose.runOnIdle { failed() }
         said(1)
-        assertEquals(listOf("KJB couldn't start casting. Check that Google Play services is up to date."), says)
+        assertEquals(listOf("Google Cast TVs can't be shown right now. Check that Google Play services is up to date."), says)
         state(TvState.On("Living Room"))
         compose.onNodeWithContentDescription(CONTROLS).performClick()
         compose.waitForIdle()
@@ -331,6 +359,9 @@ class TvScreensTest {
         val kept = GoogleTv::class.java.getDeclaredField("made").apply { isAccessible = true }
         kept.set(null, GoogleTv(google, { 0 }) {})
         TvGraph.put(tv)
+        // TEST CHANGED (4.7.1): the player listens, or Google's list would be one that nobody hears.
+        val events = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TvEvents::class.java)) { _, _, _ -> null } as TvEvents
+        compose.runOnIdle { PhoneTvs.of(compose.activity).port.listen(events) }
         try {
             StartCopy.write(compose.activity, DisplaySettings(theme = ThemeChoice.DARK))
             compose.setContent {
@@ -366,14 +397,20 @@ class TvScreensTest {
                 val button = compose.onNode(hasClickAction()).fetchSemanticsNode().boundsInWindow.center
                 assertEquals("$state, in the middle of its button", button.x to button.y, at[0] + drawn.width / 2f to at[1] + drawn.height / 2f)
             }
-            // No Google Play services here, so there is no TV to pick.
+            // TEST CHANGED (4.7.1): no Google Play services here, so the list is KJB's own, of DLNA TVs.
             kept.set(null, null)
+            compose.runOnIdle { PhoneTvs.of(compose.activity).port.listen(events) }
             var failed = 0
             compose.runOnIdle { AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).pickTv { failed++ } }
             compose.waitForIdle()
-            assertEquals("told that nothing started", 1, failed)
+            assertEquals("told that nothing started", 0, failed)
+            val list = ShadowDialog.getLatestDialog()
+            assertTrue("$list", list is MediaRouteChooserDialog && list.isShowing)
+            compose.runOnIdle { list.dismiss() }
+            assertEquals("asked of Google's side", 1 to 1, google.starts to google.chosen.size)
         } finally {
             TvGraph.put(null)
+            Class.forName("app.lyrify.cast.PhoneTvs").getDeclaredField("made").apply { isAccessible = true }.set(null, null)
             kept.set(null, null)
         }
     }
@@ -392,6 +429,8 @@ class TvScreensTest {
             TvState.Connecting("") to "Connecting to your TV",
             TvState.On("Living Room", TvStuck(uid, TvTrouble.NO_ANSWER)) to "Can't play this on Living Room",
             TvState.On("Living Room", TvStuck(uid, TvTrouble.PHONE_ONLY)) to "Plays on your phone only",
+            TvState.On("Living Room", TvStuck(uid, TvTrouble.TV_STOPPED)) to "On Living Room",
+            TvState.On("Living Room", TvStuck(uid, TvTrouble.NO_END)) to "On Living Room",
             TvState.Lost("Living Room") to "Reconnecting to Living Room",
         )
         for ((state, line) in lines) {
@@ -553,7 +592,7 @@ class TvScreensTest {
             for (state in sentences) {
                 says.clear()
                 state(state)
-                if (state.onPhone || (state as TvState.On).stuck != null) whole("$at, $state", cut.takeIf { !state.onPhone })
+                if (state.onPhone || (state as TvState.On).stuck != null) whole("$at, $state", when { state.onPhone -> null; (state as TvState.On).stuck?.why == TvTrouble.NO_END -> ""; else -> cut })
             }
             state(TvState.Phone(near = true))
         }
@@ -696,7 +735,7 @@ class TvScreensTest {
         noMore(0)
         away { compose.runOnIdle { failed() } }
         said(1)
-        assertEquals(listOf("KJB couldn't start casting. Check that Google Play services is up to date."), says)
+        assertEquals(listOf("Google Cast TVs can't be shown right now. Check that Google Play services is up to date."), says)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -753,6 +792,144 @@ class TvScreensTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun aTvThatMayBeAskingForAYesIsSaidTillItHasIt() {
+        var toasts: ToastState? = null
+        show {
+            rememberOwnNow()
+            toasts = LocalToasts.current
+        }
+        state(TvState.On("Living Room"))
+        assertEquals(emptyList<String>(), says)
+        tv.waitsForYes.value = true
+        said(1)
+        assertEquals(listOf("Look at the TV: if it asks, say yes."), says)
+        tv.waitsForYes.value = false
+        until({ "the message gone" }) { toasts?.current == null }
+    }
+
+    /** From a DLNA TV that waits for a yes to the screen, by the app's own parts. */
+    @Test(timeout = TIMEOUT_MS)
+    @Config(shadows = [HomeAddressTest.Networks::class, PhoneSideTest.Tied::class])
+    fun aDlnaTvThatAsksBeforeItPlaysIsSaidTillItsYes() = withDlnaTv { room, _, toasts, hears ->
+        room.holds = setOf("SetAVTransportURI")
+        compose.runOnIdle { PhoneTvs.of(compose.activity).port.connect(room.device) }
+        hears("the question") { says.isNotEmpty() }
+        assertEquals(listOf("Look at the TV: if it asks, say yes."), says)
+        room.holds = emptySet()
+        hears("the music, and the message gone") { room.aloud && toasts()?.current == null }
+        assertEquals("said once", 1, says.size)
+    }
+
+    /** From the TV's own number to the screen: the keys, as the player hands them on. */
+    @Test(timeout = TIMEOUT_MS)
+    @Config(shadows = [HomeAddressTest.Networks::class, PhoneSideTest.Tied::class])
+    fun aDlnaTvWhoseVolumeStandsStillIsSaidOnceAPickAndOneThatIsSlowToFollowNever() = withDlnaTv { room, casting, _, hears ->
+        fun fixed() = (casting.state.value as? TvState.On)?.fixed
+        fun pick() {
+            compose.runOnIdle { PhoneTvs.of(compose.activity).port.connect(room.device) }
+            hears("the TV and its volume") { casting.state.value is TvState.On && casting.volume.value == room.volume / 60f }
+        }
+        fun key(volume: Int, tenths: Int) {
+            val before = room.asked.count { it == "SetVolume" }
+            var passed = 0
+            compose.runOnIdle { casting.setVolume(volume / 60f) }
+            hears("the key for $volume") { room.asked.count { it == "SetVolume" } > before && ++passed > tenths }
+        }
+        fun stands(asked: Int) {
+            room.ignores = setOf("SetVolume")
+            repeat(2) { key(asked, tenths = 10) }
+            hears("taken as fixed") { casting.volume.value == null }
+        }
+        pick()
+        room.volumeMs = 2_000
+        for (volume in 31..32) key(volume, tenths = 6)
+        hears("the slow TV") { room.volume == 32 && casting.volume.value == 32 / 60f }
+        noMore(0)
+        assertEquals("it follows", null, fixed())
+
+        room.volumeMs = 0
+        stands(asked = 50)
+        said(1)
+        assertEquals(listOf("This TV's volume only moves with its own remote."), says)
+        assertEquals(TvFixed.FOUND, fixed())
+        room.volume = 50
+        hears("it follows after all") { casting.volume.value == 50 / 60f }
+        assertEquals("much later", null, fixed())
+        stands(asked = 40)
+        noMore(1)
+
+        compose.runOnIdle { casting.leave() }
+        room.ignores = emptySet()
+        pick()
+        noMore(1)
+        assertEquals("the next pick", null, fixed())
+        stands(asked = 20)
+        said(2)
+        assertEquals("the same words", 1, says.toSet().size)
+    }
+
+    /** What the state says of the volume, a Cast TV's fixed one among it. */
+    @Test(timeout = TIMEOUT_MS)
+    fun aFixedVolumeIsAMessageOnlyWhereAKeyShowedItAndOnceAPick() {
+        show { rememberOwnNow() }
+        state(TvState.On("Hall", fixed = TvFixed.SAID))
+        noMore(0)
+        for (pick in 1..2) {
+            state(TvState.Phone(near = true))
+            state(TvState.Connecting("Den"))
+            state(TvState.On("Den"))
+            noMore(pick - 1)
+            state(TvState.On("Den", fixed = TvFixed.FOUND))
+            said(pick)
+            for (since in listOf(TvState.Lost("Den"), TvState.On("Den"), TvState.Lost("Den"))) {
+                state(since)
+                state(TvState.On("Den", fixed = TvFixed.FOUND))
+            }
+            noMore(pick)
+        }
+        assertEquals(setOf("This TV's volume only moves with its own remote."), says.toSet())
+    }
+
+    /** A song that plays, and a DLNA TV to [use] it on, by the app's own parts from its address to the messages. */
+    private fun withDlnaTv(use: (room: RoomTv, casting: TvCasting, toasts: () -> ToastState?, hears: (String, () -> Boolean) -> Unit) -> Unit) {
+        val app = compose.activity.application
+        Shadow.extract<HomeAddressTest.Networks>(app.getSystemService(ConnectivityManager::class.java)).join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "127.0.0.2")
+        val file = File(app.cacheDir, "Amber Lantern.mp3").apply { writeText("made up") }
+        val queue = listOf(Projected(uid, lantern.copy(ref = SongRef(file.path))))
+        val made = Class.forName("app.lyrify.cast.PhoneTvs").getDeclaredField("made").apply { isAccessible = true }
+        made.set(null, null)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        lateinit var casting: TvCasting
+        casting = TvCasting(
+            checkNotNull(TvGraph.parts(app)), FakeSlot(0, SystemClock::elapsedRealtime, { 200_000 }), { MediaItem.Builder().setMediaId("${it.uid}").build() }, { false },
+            {}, { if (casting.engine.loaded.isEmpty()) casting.engine.load(queue, 0, 0) },
+            MutableStateFlow(false), flowOf(0), {}, scope, SystemClock::elapsedRealtime, TvLog.of(app),
+        )
+        val room = RoomTv(SystemClock::elapsedRealtime)
+        fun hears(what: String, holds: () -> Boolean) = until({ "$what: ${casting.state.value}, asked ${room.asked}, said $says" }) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            holds()
+        }
+        try {
+            var toasts: ToastState? = null
+            show(on = casting) {
+                rememberOwnNow()
+                toasts = LocalToasts.current
+            }
+            compose.runOnIdle {
+                casting.engine.load(queue, 0, 0)
+                casting.engine.setPlayWhenReady(true)
+            }
+            use(room, casting, { toasts }, ::hears)
+        } finally {
+            casting.stop()
+            scope.cancel()
+            room.close()
+            made.set(null, null)
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun eachTroubleAndEachWayBackHasItsSentence() {
         show { rememberOwnNow() }
         val sentences = listOf(
@@ -761,6 +938,8 @@ class TvScreensTest {
             TvState.On(null, TvStuck(uid, TvTrouble.NO_FILE)) to "“Amber Lantern” isn't on your phone, so the TV can't play it.",
             TvState.On(null, TvStuck(uid, TvTrouble.PHONE_ONLY)) to "“Amber Lantern” plays on your phone only, like all podcasts and audiobooks.",
             TvState.On(null, TvStuck(birchUid, TvTrouble.CANT_PLAY)) to "The TV can't play “Birch Harbour”.",
+            TvState.On(null, TvStuck(uid, TvTrouble.TV_STOPPED)) to "The TV stopped “Amber Lantern”. Press Play to try again.",
+            TvState.On(null, TvStuck(uid, TvTrouble.NO_END)) to "This TV doesn't say when a song ends. Press Next for the next one.",
             TvState.Phone(near = true, left = TvLeft.NOT_CONNECTED) to "KJB couldn't connect to the TV.",
             TvState.Phone(near = true, left = TvLeft.LOST) to "The connection to the TV was lost. The music is paused on your phone.",
             TvState.Phone(near = true, left = TvLeft.TAKEN) to "The TV stopped your music or started something else. The music is paused on your phone.",

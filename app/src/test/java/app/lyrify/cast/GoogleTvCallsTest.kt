@@ -42,6 +42,7 @@ class GoogleTvCallsTest {
     /** Each line GoogleTv writes is one the log in Settings knows. */
     @After
     fun known() {
+        assertEquals("Google's TV never waits with a song", emptyList<TvReport>(), told.reports.filter { it.doing == TvDoing.PAUSED && it.willPlay })
         val file = File.createTempFile("google", ".log")
         val log = TvLog(AiRunLog(file, { 0 }), "", CoroutineScope(Dispatchers.Unconfined)) { 0 }
         logged.forEach(log::google)
@@ -66,6 +67,20 @@ class GoogleTvCallsTest {
         tv.shows(PAUSED, "b", positionMs = 5_000, durationMs = 60_000)
         assertEquals(TvReport(second, TvDoing.PAUSED, 2, 5_000, durationMs = 60_000), told.reports.lastOrNull())
         assertEquals(emptyList<Any>(), told.refused)
+    }
+
+    @Test
+    fun `a paused TV asked to play is told as paused and no more till it says that it plays`() {
+        connected("a")
+        port.setPlaying(false)
+        tv.shows(PAUSED, "a")
+        tv.answer()
+        port.setPlaying(true)
+        tv.shows(PAUSED, "a")
+        assertEquals(TvDoing.PAUSED to false, told.reports.last().let { it.doing to it.willPlay })
+        tv.shows(PLAYING, "a")
+        tv.answer()
+        assertEquals(TvDoing.PLAYING to true, told.reports.last().let { it.doing to it.willPlay })
     }
 
     @Test

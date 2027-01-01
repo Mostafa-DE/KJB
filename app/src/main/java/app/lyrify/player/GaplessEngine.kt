@@ -65,6 +65,9 @@ interface EngineListener {
     /** The user jumped inside the song playing, from [fromMs] to [toMs]. */
     fun onSeeked(fromMs: Long, toMs: Long) {}
 
+    /** The song has stood at the place it has now, though it is to play and is shown so: no jump, only whoever counts the place on by the clock is wrong. */
+    fun onStood() {}
+
     fun onPlayingChanged(playing: Boolean) {}
 
     /** The last song ended with Repeat off. */

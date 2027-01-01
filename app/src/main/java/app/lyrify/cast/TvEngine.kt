@@ -41,6 +41,9 @@ const val LOST_MS: Long = 60_000
 /** A song left this close to its length played to its end: the place is only as fresh as the TV's last word. */
 private const val END_NEAR_MS: Long = LOOK_MS + 3_000
 
+/** A song that waits on the TV is told again after this at the earliest. */
+private const val WAITS_MS: Long = 1_000
+
 /** A place this far from where it should be was moved to on the TV. */
 private const val MOVED_MS: Long = 4_000
 
@@ -156,6 +159,10 @@ class TvEngine(
 
     /** The TV refused the last pause, and is asked for it once more. */
     private var pausedAgain = false
+
+    /** The TV waits with the song: paused, and it will play ([TvReport.willPlay]). Google's never says so. And when that was last told. */
+    private var waits = false
+    private var waitsAt = 0L
 
     /** The last load was refused, or its answer lost: the TV's next word says whether it took it. */
     private var loadRefused = false
@@ -311,7 +318,7 @@ class TvEngine(
         pausedAgain = false
         when {
             phase == Phase.IDLE || phase == Phase.ENDED || loading?.isActive == true -> Unit
-            given.isEmpty() && left.isEmpty() -> if (play && index >= 0) give()
+            phase == Phase.STUCK || given.isEmpty() && left.isEmpty() -> if (play && index >= 0) give()
             else -> {
                 playOwed = true
                 pay()
@@ -354,6 +361,12 @@ class TvEngine(
     fun serve(songs: TvSongs?) = turn {
         this.songs = songs
         if (followCall != 0L) return@turn
+        if (phase == Phase.STUCK) {
+            // Nothing of it can be read there any more: Play hands it over, and played there by its remote it would sound unseen.
+            empty()
+            given = emptyList()
+            loadCall = Long.MAX_VALUE
+        }
         val had = given.takeWhile { it.call <= answered }
         val played = isPlaying
         given = emptyList()
@@ -528,6 +541,11 @@ class TvEngine(
         if (report.answered >= failedCall && (report.doing == TvDoing.PLAYING || report.doing == TvDoing.PAUSED)) failedAhead = true
         turn {
             when {
+                report.trouble != null -> if (phase != Phase.STUCK) {
+                    followCall = 0
+                    starting?.cancel()
+                    stick(report.trouble, report.positionMs ?: positionMs)
+                }
                 followCall != 0L && gaveUp(report) -> if (at == 0) finished() else give()
                 report.doing != TvDoing.IDLE && followCall != 0L -> {
                     if (!seekOwed && report.answered >= seekCall) report.positionMs?.let { baseMs = it }
@@ -631,6 +649,7 @@ class TvEngine(
 
     /** The song playing as the TV has it. */
     private fun stands(report: TvReport) {
+        val waited = waits
         if (report.doing != TvDoing.LOADING) changing = false
         if (seekOwed || playOwed) {
             pay()
@@ -639,10 +658,11 @@ class TvEngine(
             val settled = phase == Phase.PLAYING || phase == Phase.PAUSED
             val said = report.positionMs?.takeIf { report.answered >= seekCall }
             stand(phase, said ?: should)
-            if (settled && said != null && abs(said - should) > MOVED_MS) tell { it.onSeeked(should, said) }
+            if (settled && !waited && said != null && abs(said - should) > MOVED_MS) tell { it.onSeeked(should, said) }
             if (report.answered >= playCall) playWhenReady = report.willPlay
         }
         report.durationMs?.let { lengthMs = it }
+        _stuck.value = null
         val now = when (report.doing) {
             TvDoing.PLAYING -> Phase.PLAYING
             TvDoing.PAUSED -> Phase.PAUSED
@@ -653,6 +673,13 @@ class TvEngine(
             stand(now, at)
             if (now == Phase.PLAYING) tries = 0
             if (now == Phase.LOADING) await() else starting?.cancel()
+        }
+        waits = report.doing == TvDoing.PAUSED && report.willPlay
+        if (waits && !waited) {
+            waitsAt = clock()
+        } else if (waited && (!waits || clock() - waitsAt >= WAITS_MS)) {
+            waitsAt = clock()
+            tell { it.onStood() }
         }
     }
 
@@ -773,9 +800,10 @@ class TvEngine(
         gaveBack()
     }
 
-    private fun stick(why: TvTrouble) {
-        val at = positionMs
-        quiet()
+    /** The song playing can't go on. With [there], its place on the TV, the TV keeps it: somebody may play it there. */
+    private fun stick(why: TvTrouble, there: Long? = null) {
+        val at = there ?: positionMs
+        if (there == null) quiet()
         goesOn = playWhenReady
         playWhenReady = false
         stand(Phase.STUCK, at)
@@ -802,7 +830,7 @@ class TvEngine(
             while (true) {
                 delay(LOOK_MS)
                 when {
-                    phase == Phase.PAUSED && !playWhenReady -> heardAt = clock()
+                    (phase == Phase.PAUSED || phase == Phase.STUCK) && !playWhenReady -> heardAt = clock()
                     clock() - heardAt > LOST_MS -> return@launch gone(TvLeft.LOST)
                     given.isNotEmpty() -> port.ask()
                 }
@@ -824,6 +852,7 @@ class TvEngine(
 
     private fun stand(phase: Phase, positionMs: Long) {
         this.phase = phase
+        waits = false
         awayMs = 0
         baseMs = positionMs
         since = clock()

@@ -226,6 +226,9 @@ class LyrifyPlayer(
      */
     private var discontinuity: Int? = null
 
+    /** Added to the place at every other [EngineListener.onStood]: a controller drops a jump that is the same as the last one. */
+    private var stoodMs = 0
+
     /**
      * A controller's seek is going on: Media3 tells of it itself, and reads the state as the seek returns ([handleSeek]).
      * Whatever changes meanwhile (the queue following the song starting, Crossfade's second player) waits for that read:
@@ -280,6 +283,13 @@ class LyrifyPlayer(
                 discontinuity = Player.DISCONTINUITY_REASON_SEEK
                 invalidateState()
             }
+
+            override fun onStood() {
+                if (seeking) return
+                stoodMs = 1 - stoodMs
+                discontinuity = Player.DISCONTINUITY_REASON_INTERNAL
+                invalidateState()
+            }
         })
     }
 
@@ -328,7 +338,7 @@ class LyrifyPlayer(
         }
         // The same song at another place (Shuffle, a song before it gone): Media3 hands the phone the songs, not which plays.
         if (kept != null && currentMediaItem?.mediaId == items[current].mediaId && currentMediaItemIndex != placeShown(current, from)) discontinuity = discontinuity ?: Player.DISCONTINUITY_REASON_INTERNAL
-        discontinuity?.let { reason -> state.setPositionDiscontinuity(reason, engine.positionMs) }
+        discontinuity?.let { reason -> state.setPositionDiscontinuity(reason, engine.positionMs + if (reason == Player.DISCONTINUITY_REASON_INTERNAL) stoodMs else 0) }
         discontinuity = null
         val timeline = kept?.takeIf { it.items === items && it.from == from && it.decodedAt == decodedAt }?.timeline
         if (timeline != null) {

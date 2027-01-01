@@ -24,8 +24,8 @@ private const val FOLLOW_MS: Long = 10_000
 /** The phone stays awake this long from the TV's last news at most: longer than it waits for a lost one. */
 const val AWAKE_MS: Long = 2 * LOST_MS
 
-/** What casting stands on: the TV's [port], and the songs made ready for a TV at an address, null while the phone has none on its network. */
-class TvParts(val port: TvPort, val songs: (tv: Inet4Address, fetched: () -> Unit) -> Flow<TvSongs?>)
+/** What casting stands on: the TV's [port], whether that TV may be asking on its screen for a yes, and the songs made ready for a TV at an address, null while the phone has none on its network. */
+class TvParts(val port: TvPort, val waitsForYes: StateFlow<Boolean> = MutableStateFlow(false), val songs: (tv: Inet4Address, fetched: () -> Unit) -> Flow<TvSongs?>)
 
 /**
  * The service's casting: what the TV's connection says moves the music to the TV and back ([engine]) and is what the
@@ -46,6 +46,7 @@ class TvCasting(
     clock: () -> Long,
     private val log: TvLog,
 ) : Tv, TvEvents {
+    override val waitsForYes: StateFlow<Boolean> get() = parts.waitsForYes
     private val tv = TvEngine(parts.port, itemOf, phoneOnly, scope, clock, log) { back(it) }
     private val switch = SwitchEngine(phone, tv, keep, sync)
     private val _state = MutableStateFlow<TvState>(TvState.Phone())
@@ -53,6 +54,10 @@ class TvCasting(
 
     /** The TV's own volume, 0 to 1; null while none is connected, it hasn't said, or its volume is fixed. */
     val volume: StateFlow<Float?> = _volume.asStateFlow()
+    private var fixed: TvFixed? = null
+
+    /** A volume key was pressed since the TV was picked. */
+    private var pressed = false
     private var near = false
     private var address: Inet4Address? = null
     private var serving: Job? = null
@@ -132,7 +137,7 @@ class TvCasting(
         turnTo(
             when (was) {
                 is TvState.On -> was.copy(name = name)
-                is TvState.Lost -> TvState.On(name, tv.stuck.value)
+                is TvState.Lost -> TvState.On(name, tv.stuck.value, fixed)
                 else -> TvState.Connecting(name)
             },
         )
@@ -180,11 +185,14 @@ class TvCasting(
 
     override fun onVolume(volume: Float?) {
         _volume.value = volume
+        fixed = if (volume != null) null else if (pressed) TvFixed.FOUND else TvFixed.SAID
+        _state.value.let { if (it is TvState.On) turnTo(it.copy(fixed = fixed)) }
     }
 
     /** The volume keys while the TV has the music. */
     fun setVolume(volume: Float) {
         _volume.value = volume
+        pressed = true
         parts.port.setVolume(volume)
     }
 
@@ -199,7 +207,7 @@ class TvCasting(
                 if (songs == null) return@collect
                 (_state.value as? TvState.Connecting)?.let { connecting ->
                     // Before the music moves: a song that can't play there says so at once.
-                    turnTo(TvState.On(connecting.name))
+                    turnTo(TvState.On(connecting.name, fixed = fixed))
                     switch.toTv(play = follows)
                     follows = false
                 }
@@ -223,6 +231,8 @@ class TvCasting(
         // Before the port is asked: what it tells of the end is no news then.
         turnTo(TvState.Phone(near, left))
         _volume.value = null
+        fixed = null
+        pressed = false
         serving?.cancel()
         serving = null
         waiting?.cancel()

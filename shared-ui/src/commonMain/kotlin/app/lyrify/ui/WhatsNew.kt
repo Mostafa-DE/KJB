@@ -132,6 +132,7 @@ import app.lyrify.sharedui.whats_new_together_text
 import app.lyrify.sharedui.whats_new_together_title
 import app.lyrify.sharedui.whats_new_try
 import app.lyrify.sharedui.whats_new_tv_text
+import app.lyrify.sharedui.whats_new_tv_text_no_google
 import app.lyrify.sharedui.whats_new_tv_title
 import app.lyrify.sharedui.whats_new_update_text
 import app.lyrify.sharedui.whats_new_update_title
@@ -161,11 +162,11 @@ enum class TryIt(val needsSong: Boolean) { HUDDLE(false), PHOTO(false), PLAYER(t
 /**
  * A card: its [title] and [text], its [art] (the panel's gradient, the same in both themes, as Huddle's grounds are) with
  * the [icon] on it in [BrandLilac], and where Try it goes ([tryIt]; none: no Try it). One about a TV ([casting]) is only for a
- * phone that can play on one ([UiFeatures.casting]).
+ * phone that can play on one ([UiFeatures.casting]), with [noGoogle] for its text where that is on no Google Cast TV ([UiFeatures.googleTvs]).
  */
 @HiddenFromObjC
 @Immutable
-data class WhatsNewCard(val title: StringResource, val text: StringResource, val icon: Int, val art: List<Color>, val tryIt: TryIt? = null, val casting: Boolean = false)
+data class WhatsNewCard(val title: StringResource, val text: StringResource, val icon: Int, val art: List<Color>, val tryIt: TryIt? = null, val casting: Boolean = false, val noGoogle: StringResource? = null)
 
 /** A release's [cards], by its [versionCode]; its [name] is the eyebrow's ("New in KJB 4.2"). */
 @HiddenFromObjC
@@ -194,7 +195,7 @@ val RELEASES: List<Release> = listOf(
         29,
         "4.7.1",
         listOf(
-            WhatsNewCard(Res.string.whats_new_tv_title, Res.string.whats_new_tv_text, glyph(Glyph.TV), listOf(FriendColors[5], HuddleTicket[1]), TryIt.PLAYER, casting = true),
+            WhatsNewCard(Res.string.whats_new_tv_title, Res.string.whats_new_tv_text, glyph(Glyph.TV), listOf(FriendColors[5], HuddleTicket[1]), TryIt.PLAYER, casting = true, noGoogle = Res.string.whats_new_tv_text_no_google),
         ),
     ),
     Release(
@@ -427,7 +428,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
                     Icon(painterOf(shown.icon), contentDescription = null, tint = BrandLilac, modifier = Modifier.size(64.dp))
                 }
                 Text(stringResource(shown.title), style = display(22, 28, tracking = -0.01, weight = 650), modifier = Modifier.padding(top = 12.dp).semantics { heading() })
-                Text(stringResource(shown.text), style = body(15f, 22), color = colors.onSurfaceVariant)
+                Text(stringResource(shown.noGoogle?.takeIf { !LocalUiGraph.current.features.googleTvs } ?: shown.text), style = body(15f, 22), color = colors.onSurfaceVariant)
             }
         }
         StepDots(

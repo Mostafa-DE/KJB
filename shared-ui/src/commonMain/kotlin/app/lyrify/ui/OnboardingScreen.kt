@@ -127,6 +127,7 @@ import app.lyrify.sharedui.setup_privacy_huddle
 import app.lyrify.sharedui.setup_privacy_lyrics
 import app.lyrify.sharedui.setup_privacy_similar
 import app.lyrify.sharedui.setup_privacy_tv
+import app.lyrify.sharedui.setup_privacy_tv_google
 import app.lyrify.sharedui.setup_privacy_updates
 import app.lyrify.sharedui.setup_restricted_detail
 import app.lyrify.sharedui.setup_restricted_title
@@ -351,6 +352,7 @@ private fun Welcome(title: FocusRequester, appName: String) {
         Res.string.setup_privacy_similar.takeIf { features.suggestions },
         Res.string.setup_privacy_huddle.takeIf { features.huddle },
         Res.string.setup_privacy_tv.takeIf { features.casting },
+        Res.string.setup_privacy_tv_google.takeIf { features.googleTvs },
         Res.string.setup_privacy_updates.takeIf { features.updates },
     )
     SmallFact(glyph(Glyph.LOCK), leaves.map { stringResource(it) }.joinToString(" "))

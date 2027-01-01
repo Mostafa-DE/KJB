@@ -168,10 +168,37 @@ class TvLogTest {
             "Google's library did not start (no answer in 10000 ms)", "no volume (IOException)", "ended, 2156, reason 2, asked false",
             "looking for the TV again", "the TV is there again, 21000 ms after the break",
             "Google Play services aren't ready, 18", "Google Play services are ready",
+            "the phone refused the network callback, asked again each minute", "the phone took the network callback",
         )
         val log = log()
         (lines + listOf("TV picked, Wren's TV", "load 1 failed, Paper Lantern", "no volume (http://192.0.2.1/a)")).forEach { log.google("cast: $it") }
         assertEquals(lines + List(3) { "another line of Google's library" }, log.lines())
+    }
+
+    @Test
+    fun `of a DLNA TV the log takes codes, counts and times, and nothing else`() {
+        val lines = listOf(
+            "searched, 3 answers of players, 12 refused", "the search broke off, SocketException", "a player found, pause true, jumps false, volume true",
+            "a player not read, STATUS 404", "a player not read, NO_XML", "SetAVTransportURI done, 812 ms", "the song plays from its start", "Seek failed, 20 ms, REFUSED 710", "SetVolume failed, 5001 ms, SocketTimeoutException",
+            "the phone refused the network callback, asked again each minute", "the phone took the network callback",
+        )
+        val log = log()
+        (lines + listOf("a player found, Wren's TV", "Play failed, 3 ms, Paper Lantern", "a player not read, http://192.0.2.1/a", "Play failed, 3 ms, REFUSED uuid:7", "the song plays from Paper Lantern", "GetVolume done, 5 ms")).forEach { log.dlna("cast: $it") }
+        assertEquals(lines + List(6) { "another line of a DLNA TV" }, log.lines())
+    }
+
+    @Test
+    fun `of a DLNA TV's queue the log takes codes, counts and times too, and nothing else`() {
+        val lines = listOf(
+            "TV picked", "no connection, 15012 ms after the pick", "connected, 812 ms after the pick", "call 7 refused, unchanged true, the TV has run out",
+            "call 7 refused, unchanged false, NOT_SILENT", "call 7 refused, unchanged true, DLNA_REFUSED 710", "load 3 failed, DLNA_SocketTimeoutException", "load 3 failed, NO_ANSWER",
+            "the TV hasn't taken its first song, 3000 ms", "the song stands, UNHEARD", "the volume doesn't move, taken as fixed",
+            "the TV's volume is 0 of 100", "volume 45 sent, 30 heard, of 60", "volume 45 sent, none heard, of 60", "the TV tells no volume, DLNA_REFUSED 501",
+            "connection broke", "looking for the TV again", "connection back after 4012 ms", "the connection ended, asked true",
+        )
+        val log = log()
+        (lines + listOf("Wren's TV picked", "load 3 failed, Paper Lantern", "call 7 refused, unchanged true, http://192.0.2.1/a", "the song stands, PAPER_LANTERN", "connection broke, 192.0.2.1", "the TV's volume is Paper Lantern", "the TV tells no volume, http://192.0.2.1/a")).forEach { log.dlna("cast: $it") }
+        assertEquals(lines + List(7) { "another line of a DLNA TV" }, log.lines())
     }
 
     @Test

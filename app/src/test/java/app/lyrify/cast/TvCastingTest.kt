@@ -454,6 +454,31 @@ class TvCastingTest {
     }
 
     @Test
+    fun `a volume that can't be moved is known as said by the TV or found by a key, also after a break, and not once it moves or on the next pick`() = runTest {
+        val rig = Rig(this).playing()
+        rig.tv.events.onConnecting(TV)
+        rig.tv.events.onVolume(null)
+        rig.connect()
+        assertEquals("said before the music went over", TvState.On(TV, fixed = TvFixed.SAID), rig.state)
+        rig.tv.events.onVolume(0.5f)
+        assertEquals("it moves after all", TvState.On(TV), rig.state)
+        rig.casting.setVolume(0.55f)
+        assertEquals("a key, no answer yet", TvState.On(TV), rig.state)
+        rig.tv.events.onVolume(null)
+        assertEquals(TvState.On(TV, fixed = TvFixed.FOUND), rig.state)
+        rig.tv.events.onBroken()
+        rig.run(1_000)
+        rig.connect(back = true)
+        assertEquals("after a break", TvState.On(TV, fixed = TvFixed.FOUND), rig.state)
+        rig.casting.leave()
+        rig.run(1_000)
+        rig.connect()
+        assertEquals("the next pick", TvState.On(TV), rig.state)
+        rig.tv.events.onVolume(null)
+        assertEquals("no key since", TvState.On(TV, fixed = TvFixed.SAID), rig.state)
+    }
+
+    @Test
     fun `the phone stays awake while the TV plays or may come back, never while it is paused or the phone plays`() = runTest {
         val rig = Rig(this).playing()
         assertFalse(rig.awake)

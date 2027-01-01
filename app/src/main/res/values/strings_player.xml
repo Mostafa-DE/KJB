@@ -57,6 +57,12 @@
     <string name="player_repeat_one">Repeat one</string>
     <string name="player_undo">Undo</string>
 
+    <!-- The list of TVs: one without a name, and the lines in it. -->
+    <string name="cast_nameless">TV</string>
+    <string name="cast_not_started">Google Cast TVs can\'t be shown right now. Check that Google Play services is up to date.</string>
+    <string name="cast_vpn">A VPN is on. It may hide some TVs.</string>
+    <string name="cast_volume_fixed">This TV\'s volume only moves with its own remote.</string>
+
     <!-- The lyrics panel, on the back of the cover -->
     <string name="player_no_lyrics">No lyrics yet</string>
 

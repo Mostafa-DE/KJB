@@ -425,12 +425,12 @@ object ImportFormats {
 }
 
 /**
- * A strict, small XML reader, enough for xspf, the same on the phone and in JVM tests. It never processes a DTD: a
+ * A strict, small XML reader for xspf and a DLNA TV's answers, the same on the phone and in JVM tests. It never processes a DTD: a
  * DOCTYPE before the root is skipped whole, so an entity it declares stays unknown. Only XML's five entities and
  * character references are read; any other entity, a tag that does not close, or markup it does not know is damage.
  * It reads ahead without recursion, so nesting costs no stack (its caller caps the depth).
  */
-private class XmlReader(private val text: String) {
+internal class XmlReader(private val text: String) {
     sealed interface Event {
         /** [name] as written, prefix and all; [empty] for `<name/>`. */
         data class Start(val name: String, val empty: Boolean) : Event

@@ -1096,8 +1096,9 @@ class SongChangesTest {
             var heard = 0
             try {
                 if (what == late) {
-                    val playing = listOf("engine", "active", "player").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }
-                    Handler((playing as ExoPlayer).playbackLooper).post { held.complete(go.await(90, TimeUnit.SECONDS)) }
+                    val playing = listOf("active", "player").fold<String, Any>(service.get().playbackEngine) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! } as ExoPlayer
+                    assertEquals("$what: the player that has the music", service.get().musicEngine.run { items[index].mediaId }, playing.currentMediaItem?.mediaId)
+                    Handler(playing.playbackLooper).post { held.complete(go.await(90, TimeUnit.SECONDS)) }
                 }
                 act()
                 if (again) {

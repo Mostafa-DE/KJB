@@ -297,6 +297,10 @@ class HomeAddressTest {
         @Implementation
         override fun getAllNetworks(): Array<Network> = joined.values.map { it.network }.toTypedArray()
 
+        /** What it tells its callbacks of a network's addresses, it answers when asked too. */
+        @Implementation
+        override fun getLinkProperties(network: Network?): LinkProperties? = joined.values.firstOrNull { it.network == network }?.link
+
         /** The phones that refuse a callback refuse this for the same reason. */
         @Implementation
         override fun getNetworkCapabilities(network: Network?): NetworkCapabilities? =

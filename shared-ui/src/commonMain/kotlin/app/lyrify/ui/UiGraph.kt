@@ -305,7 +305,7 @@ interface UiGraph {
     @Composable
     fun TvIcon(state: TvState, tint: Color)
 
-    /** Opens the phone's own list of TVs, or on a TV its controls, with the way back; [onFailed] when it can't start. */
+    /** Opens the phone's own list of TVs, or on a TV its controls, with the way back; [onFailed] when that can't be shown for Google's side. */
     fun pickTv(onFailed: () -> Unit)
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
@@ -379,7 +379,7 @@ interface WhyThis {
 
 /**
  * The features one platform drops or leaves for later (handoff/ios/design.md section 7, u-plan.md D5 and 8.1), all on for
- * Android, but [casting] is the phone's; no defaults, so each graph chooses every new one. A row of a feature that is off is not drawn, never greyed.
+ * Android; no defaults, so each graph chooses every new one. A row of a feature that is off is not drawn, never greyed.
  */
 @HiddenFromObjC
 data class UiFeatures(
@@ -443,6 +443,8 @@ data class UiFeatures(
     val tools: Boolean,
     /** This phone can play on a TV at all, whatever [UiGraph.tv] is now: Welcome's sentence on it, and What's new's card. */
     val casting: Boolean,
+    /** Google Cast TVs are among those: Welcome says what Google's library tells Google, and What's new names them. */
+    val googleTvs: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
