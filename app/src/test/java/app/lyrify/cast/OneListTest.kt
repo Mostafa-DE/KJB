@@ -296,7 +296,7 @@ class OneListTest {
         idle()
         router.selectedRoute.requestUpdateVolume(-1)
         router.selectedRoute.requestSetVolume(0)
-        assertEquals("sent at 0, as a muted TV counts", "volume 0.55", dlna.calls.last())
+        assertEquals("nothing more sent at 0, as a muted TV counts", "volume 0.55", dlna.calls.last())
         dlna.events.onVolume(null)
         idle()
         assertEquals("a fixed volume", MediaRouter.RouteInfo.PLAYBACK_VOLUME_FIXED, router.selectedRoute.volumeHandling)

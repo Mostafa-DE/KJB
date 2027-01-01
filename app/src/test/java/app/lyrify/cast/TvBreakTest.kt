@@ -634,14 +634,16 @@ class TvBreakTest {
     }
 
     @Test
-    fun `Google's list closed during a break is no Stop for the next one`() = runTest {
-        val rig = Rig(this)
-        rig.lost()
-        rig.wifiOn()
-        rig.tv.told.onClosed(card = false)
-        rig.back()
-        assertEquals(TvState.On("Den"), rig.state)
-        rig.lost()
+    fun `Google's list or card closed during a break is no Stop for the next one`() = runTest {
+        for (card in listOf(false, true)) {
+            val rig = Rig(this)
+            rig.lost()
+            rig.wifiOn()
+            rig.tv.told.onClosed(card)
+            rig.back()
+            assertEquals("card $card", TvState.On("Den"), rig.state)
+            rig.lost()
+        }
     }
 
     @Test

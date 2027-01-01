@@ -200,7 +200,7 @@ class BothTvs(private val google: () -> TvPort?, dlna: () -> DlnaPort, private v
 
     override fun setVolume(volume: Float) {
         val kind = at ?: return
-        // A muted TV counts as 0, and would lose the volume it had.
+        // At 0 already, as a muted TV counts too: that one would lose the volume it had.
         if (volume == 0f && kind.volume == 0f) return
         kind.volume = volume
         // At once, so the next step goes on from it; a fixed one stays fixed.
