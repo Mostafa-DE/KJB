@@ -181,7 +181,7 @@ class TvLogTest {
             "searched, 3 answers of players, 12 refused", "the search broke off, SocketException", "a player found, pause true, jumps false, volume true",
             "on a home network, sockets tied false, VPN true", "sockets tied false from now on", "held back, a VPN's route covers the TV", "held back, the VPN's routes not told", "held back, sockets not tied and no VPN on",
             "held back, the Wi-Fi has gone", "held back, the VPN goes by mobile data",
-            "a player not read, STATUS 404", "a player not read, NO_XML", "SetAVTransportURI done, 812 ms", "the song plays from its start", "Seek failed, 20 ms, REFUSED 710", "SetVolume failed, 5001 ms, SocketTimeoutException",
+            "a player not read, STATUS 404", "a player not read, NO_XML", "SetAVTransportURI done, 812 ms", "the song plays from its start", "Seek failed, 20 ms, REFUSED 710", "SetVolume failed, 5001 ms, SocketTimeoutException", "SetMute done, 12 ms",
             "the phone refused the network callback, asked again each minute", "the phone took the network callback",
         )
         val log = log()
@@ -196,6 +196,7 @@ class TvLogTest {
             "call 7 refused, unchanged false, NOT_SILENT", "call 7 refused, unchanged true, DLNA_REFUSED 710", "load 3 failed, DLNA_SocketTimeoutException", "load 3 failed, NO_ANSWER",
             "the TV hasn't taken its first song, 3000 ms", "the song stands, UNHEARD", "the volume doesn't move, taken as fixed",
             "the TV's volume is 0 of 100", "volume 45 sent, 30 heard, of 60", "volume 45 sent, none heard, of 60", "the TV tells no volume, DLNA_REFUSED 501",
+            "the TV's mute is true", "the TV tells no mute, DLNA_NO_XML",
             "connection broke", "looking for the TV again", "connection back after 4012 ms", "the connection ended, asked true",
         )
         val log = log()

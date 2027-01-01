@@ -65,7 +65,7 @@ interface TvPort {
     /** Asks the TV how it stands: a fresh [TvReport], also when nothing changed. */
     fun ask(): Long
 
-    /** The TV's own volume, 0 to 1; above 0 a muted TV sounds again, but not one with DLNA, whose mute KJB neither reads nor sets. Nothing on a TV whose volume is fixed. */
+    /** The TV's own volume, 0 to 1; above 0 a muted TV sounds again, where it tells that it is muted and lets KJB end that. Nothing on a TV whose volume is fixed. */
     fun setVolume(volume: Float)
 
     /**
@@ -111,7 +111,7 @@ interface TvEvents {
      */
     fun onRefused(call: Long, unchanged: Boolean, code: String?)
 
-    /** The TV's own volume, 0 to 1 (0 when muted, but with DLNA as if it weren't): after connecting and whenever anybody changes it. Null on a TV whose volume is fixed; a number after that says that it follows after all. */
+    /** The TV's own volume, 0 to 1 (0 when it says that it is muted): after connecting and whenever anybody changes it. Null on a TV whose volume is fixed; a number after that says that it follows after all. */
     fun onVolume(volume: Float?)
 }
 

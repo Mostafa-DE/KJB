@@ -58,8 +58,8 @@ class DlnaTvTest {
         }
     }
 
-    private fun room(jumps: Boolean = true, pauses: Boolean = true, volumes: Boolean = true, loudest: Int = 60, id: String = "uuid:room-${++rooms}") =
-        RoomTv(SystemClock::elapsedRealtime, id, jumps, pauses, volumes, loudest).also(open::add)
+    private fun room(jumps: Boolean = true, pauses: Boolean = true, volumes: Boolean = true, loudest: Int = 60, mute: Set<String>? = emptySet(), id: String = "uuid:room-${++rooms}") =
+        RoomTv(SystemClock::elapsedRealtime, id, jumps, pauses, volumes, loudest, mute).also(open::add)
 
     private fun connected(room: RoomTv = room()): RoomTv {
         port.listen(told)
@@ -976,6 +976,173 @@ class DlnaTvTest {
     }
 
     @Test
+    fun `a muted TV counts as volume 0, a key above 0 takes the mute off, and nothing else does`() {
+        val room = room(mute = MUTE)
+        room.muted = true
+        connected(room)
+        until("the volume") { told.volumes.isNotEmpty() }
+        pass(6_000)
+        assertEquals("sent as it connects", listOf<Float?>(0f) to emptyList<String>(), told.volumes to room.asked)
+        port.setVolume(0f)
+        until("volume 0") { room.volume == 0 }
+        pass(6_000)
+        assertEquals("by volume 0", listOf("SetVolume") to true, room.asked to room.muted)
+        port.setVolume(3 / 60f)
+        until("the sound") { told.volumes.last() == 3 / 60f }
+        assertEquals("the volume first, so that it doesn't start loud", listOf("SetVolume", "SetVolume", "SetMute"), room.asked)
+        assertEquals(false to 3, room.muted to room.volume)
+        port.setVolume(4 / 60f)
+        until("the next key") { told.volumes.last() == 4 / 60f }
+        assertEquals("with the sound on", 1, room.asked.count { it == "SetMute" })
+        room.muted = true
+        until("the remote's mute") { told.volumes.last() == 0f }
+        room.muted = false
+        until("its end") { told.volumes.last() == 4 / 60f }
+        assertEquals(listOf(true, false).map { "cast: the TV's mute is $it" }, logged.filter { "mute is" in it }.takeLast(2))
+    }
+
+    @Test
+    fun `a TV's yes and no to whether it is muted are read in all of UPnP's words, and any other counts as not known`() {
+        val room = room(mute = MUTE)
+        connected(room)
+        until("the volume") { told.volumes.isNotEmpty() }
+        for ((yes, no) in listOf("1" to "0", "true" to "false", "yes" to "no", "True" to " FALSE ")) {
+            room.mutedAs = { yes }
+            until(yes) { told.volumes.last() == 0f }
+            room.mutedAs = { no }
+            until(no) { told.volumes.last() == 0.5f }
+        }
+        for (word in listOf("", "2", "-1", "on", "NOT_IMPLEMENTED")) {
+            port.leave(stop = true)
+            until("the end") { told.connection.last() == "ended true" }
+            told.volumes.clear()
+            room.mutedAs = { word }
+            connected(room)
+            until("the volume") { told.volumes.isNotEmpty() }
+            assertEquals("'$word'", listOf<Float?>(0.5f), told.volumes)
+        }
+        assertEquals(5, logged.count { it == "cast: the TV tells no mute, DLNA_NO_XML" })
+    }
+
+    @Test
+    fun `a TV that doesn't say that it knows of a mute is asked nothing of it and told nothing`() {
+        for (mute in listOf(emptySet(), setOf("SetMute"), null)) {
+            val room = room(mute = mute)
+            room.muted = true
+            connected(room)
+            until("the volume") { told.volumes.isNotEmpty() }
+            port.setVolume(0.75f)
+            until("the change") { told.volumes.last() == 0.75f }
+            pass(12_000)
+            assertEquals("$mute: asked", 0, room.muteLooks.get())
+            assertEquals("$mute", listOf(0.5f, 0.75f) to listOf("SetVolume"), told.volumes to room.asked)
+            port.leave(stop = true)
+            pass(500)
+            told.volumes.clear()
+            open.clear()
+            room.close()
+        }
+    }
+
+    @Test
+    fun `a TV that refuses to say whether it is muted, or gives no answer to it, is asked once a connection, and again after a break`() {
+        for (answers in listOf(true, false)) {
+            val room = room(mute = MUTE)
+            room.muted = true
+            if (answers) room.refuses = { action, _ -> 501.takeIf { action == "GetMute" } } else room.holds = setOf("GetMute")
+            connected(room)
+            until("the volume") { told.volumes.isNotEmpty() }
+            port.setVolume(0.75f)
+            until("the change") { told.volumes.last() == 0.75f }
+            pass(12_000)
+            assertEquals("answers $answers: asked", 1, room.muteLooks.get())
+            assertEquals("answers $answers", listOf(0.5f, 0.75f) to listOf("SetVolume"), told.volumes to room.asked)
+            room.off = true
+            until("the break") { told.connection.last() == "broken" }
+            room.refuses = { _, _ -> null }
+            room.holds = emptySet()
+            room.off = false
+            until("the return") { told.connection.last().endsWith("true") }
+            until("the mute") { told.volumes.last() == 0f }
+            port.leave(stop = true)
+            pass(500)
+            told.volumes.clear()
+            open.clear()
+            room.close()
+        }
+        assertEquals(listOf("REFUSED 501", "SocketTimeoutException").map { "cast: the TV tells no mute, DLNA_$it" }, logged.filter { "no mute" in it })
+    }
+
+    @Test
+    fun `a TV that refuses to end its mute follows the volume, stays at 0 on the phone and isn't taken as fixed`() {
+        for (mute in listOf(MUTE, setOf("GetMute"))) {
+            val room = room(mute = mute)
+            room.muted = true
+            room.refuses = { action, _ -> 501.takeIf { action == "SetMute" } }
+            connected(room)
+            until("the volume") { told.volumes.isNotEmpty() }
+            for (volume in 3..5) {
+                port.setVolume(volume / 60f)
+                until("key $volume") { told.volumes.size == volume - 1 }
+                assertEquals("$mute", volume, room.volume)
+            }
+            pass(6_000)
+            assertEquals("$mute", List<Float?>(4) { 0f }, told.volumes)
+            assertEquals("$mute: once a key", if ("SetMute" in mute) 3 else 0, room.asked.count { it == "SetMute" })
+            port.leave(stop = true)
+            pass(500)
+            told.volumes.clear()
+            open.clear()
+            room.close()
+        }
+    }
+
+    @Test
+    fun `a mute that comes and goes, by a key or by the TV's remote, is no proof that the volume follows`() {
+        for (zeroes in listOf(true, false)) {
+            val room = room(mute = MUTE)
+            room.zeroes = zeroes
+            connected(room)
+            until("the volume") { told.volumes.isNotEmpty() }
+            room.ignores = setOf("SetVolume")
+            port.setVolume(0.7f)
+            until("the number it has") { told.volumes.size == 2 }
+            room.muted = true
+            until("the mute") { told.volumes.last() == 0f }
+            // The sound comes back by this key, at the loudness of before.
+            port.setVolume(0.8f)
+            until("the sound") { !room.muted }
+            pass(6_000)
+            assertEquals("says 0 $zeroes: the second key not followed", listOf(0.5f, 0.5f, 0f, null), told.volumes)
+            for (muted in listOf(true, false)) {
+                room.muted = muted
+                pass(12_000)
+                assertEquals("says 0 $zeroes: fixed, muted $muted", listOf(0.5f, 0.5f, 0f, null), told.volumes)
+            }
+            port.leave(stop = true)
+            pass(500)
+            told.volumes.clear()
+            open.clear()
+            room.close()
+        }
+    }
+
+    @Test
+    fun `two quick keys on a muted TV whose volume stands are two keys not followed`() {
+        val room = room(mute = MUTE)
+        room.muted = true
+        room.zeroes = true
+        connected(room)
+        until("the volume") { told.volumes.isNotEmpty() }
+        room.ignores = setOf("SetVolume")
+        port.setVolume(0.7f)
+        until("the sound") { !room.muted }
+        port.setVolume(0.8f)
+        until("the word of it") { told.volumes.size == 2 }
+        assertEquals(listOf(0f, null), told.volumes)
+    }
+
+    @Test
     fun `a TV left while it gives no answer throws nothing, and the next one gets its turn`() {
         val first = connected()
         val second = room()
@@ -1439,5 +1606,9 @@ class DlnaTvTest {
         override fun onVolume(volume: Float?) {
             volumes += volume
         }
+    }
+
+    private companion object {
+        val MUTE = setOf("GetMute", "SetMute")
     }
 }

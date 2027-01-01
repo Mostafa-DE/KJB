@@ -29,6 +29,8 @@ internal class PretendTv(
     private val name: String = "Wren's room",
     private val pause: Boolean = true,
     private val volumes: Boolean = true,
+    /** What it says it knows of GetMute and SetMute; null where it doesn't say what it knows of its sound at all. */
+    private val mute: Set<String>? = emptySet(),
     private val jumps: Boolean = true,
     private val loudest: String = "60",
     private val chunked: Boolean = false,
@@ -152,7 +154,7 @@ internal class PretendTv(
                 page != null -> page.invoke(socket)
                 path == "/description.xml" -> socket.answer(200, description())
                 path == "/dir/av.xml" -> socket.answer(200, abilities(listOf("SetAVTransportURI", "Play", "Stop", "Seek") + listOfNotNull(if (pause) "Pause" else null)))
-                path == "/dir/rc.xml" -> socket.answer(200, abilities(if (volumes) listOf("GetVolume", "SetVolume") else listOf("GetMute")))
+                path == "/dir/rc.xml" -> socket.answer(200, abilities(if (mute == null) emptyList() else (if (volumes) listOf("GetVolume", "SetVolume") else listOf("GetMute")) + mute))
                 action != null && answer != null -> answer.invoke(socket)
                 action == "GetPositionInfo" && place != null -> place.invoke(socket)
                 action != null -> command(socket, action, DlnaXml.of(body).child("Body")!!.child(action)!!)

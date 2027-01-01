@@ -29,10 +29,11 @@ internal class RoomTv(
     pauses: Boolean = true,
     volumes: Boolean = true,
     loudest: Int = 60,
+    private val mute: Set<String>? = emptySet(),
     private val reads: Boolean = false,
 ) : DlnaSide, Closeable {
     private val listening = ServerSocket(0, 50, LOOPBACK)
-    private val shown = PretendTv(id, pause = pauses, volumes = volumes, jumps = jumps, loudest = "$loudest", control = "http://127.0.0.1:${listening.localPort}/room")
+    private val shown = PretendTv(id, pause = pauses, volumes = volumes, mute = mute, jumps = jumps, loudest = "$loudest", control = "http://127.0.0.1:${listening.localPort}/room")
     private val lock = Any()
     private var state = "NO_MEDIA_PRESENT"
     private var url = ""
@@ -54,6 +55,17 @@ internal class RoomTv(
 
     @Volatile
     var volume = 30
+
+    /** Whether it is muted, the word it has for that, whether it says that its volume is 0 then, and how often it was asked. */
+    @Volatile
+    var muted = false
+
+    @Volatile
+    var mutedAs: (Boolean) -> String = { if (it) "1" else "0" }
+
+    @Volatile
+    var zeroes = false
+    val muteLooks = AtomicInteger()
 
     /** How long it takes to follow a new volume. */
     @Volatile
@@ -226,6 +238,7 @@ internal class RoomTv(
             val meta = said.child("CurrentURIMetaData")?.text
             calls.incrementAndGet()
             if (action == "GetTransportInfo") looks.incrementAndGet()
+            if (action == "GetMute") muteLooks.incrementAndGet()
             if (!action.startsWith("Get")) asked += action
             if (action in holds) {
                 val number = held.incrementAndGet()
@@ -240,6 +253,7 @@ internal class RoomTv(
             val code = refuses(action, meta?.let(::titleOf) ?: title)
             if (code != null) return socket.fault(code)
             if (action in ignores) return socket.done(action)
+            if ("Mute" in action && mute?.contains(action) != true) return socket.fault(401)
             when (action) {
                 "SetAVTransportURI" -> {
                     val song = DlnaXml.of(checkNotNull(meta))
@@ -268,11 +282,16 @@ internal class RoomTv(
                         volume = it.second
                         coming -= it
                     }
-                    socket.done(action, "CurrentVolume" to "$volume")
+                    socket.done(action, "CurrentVolume" to "${if (muted && zeroes) 0 else volume}")
                 }
                 "SetVolume" -> {
                     val wanted = said.child("DesiredVolume")!!.text.toInt()
                     if (volumeMs == 0L) volume = wanted else coming += clock() + volumeMs to wanted
+                    socket.done(action)
+                }
+                "GetMute" -> socket.done(action, "CurrentMute" to mutedAs(muted))
+                "SetMute" -> {
+                    muted = said.child("DesiredMute")!!.text != "0"
                     socket.done(action)
                 }
                 else -> socket.fault(401)

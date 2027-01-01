@@ -255,13 +255,13 @@ class TvLog(private val log: AiRunLog, private val head: String, private val sco
                 NETWORK,
                 """(?:not )?silent after \d+ ms""",
                 """the song plays from its start""",
-                """(?:SetAVTransportURI|Play|Pause|Stop|Seek|SetVolume|GetProtocolInfo) (?:done, \d+ ms|failed, \d+ ms, $DLNA_CODE)""",
+                """(?:SetAVTransportURI|Play|Pause|Stop|Seek|SetVolume|SetMute|GetProtocolInfo) (?:done, \d+ ms|failed, \d+ ms, $DLNA_CODE)""",
                 """TV picked|connected, \d+ ms after the pick|no connection, \d+ ms after the pick|the connection ended, asked (?:true|false)""",
                 """connection broke|looking for the TV again|connection back after \d+ ms""",
                 """call \d+ refused, unchanged (?:true|false), (?:not connected|the TV has run out|NO_JUMPS|NOT_SILENT|DLNA_$DLNA_CODE)""",
                 """load \d+ failed, (?:NO_ANSWER|DLNA_$DLNA_CODE)""",
                 """the TV hasn't taken its first song, \d+ ms|the song stands, (?:${DlnaEnd.entries.joinToString("|")})""",
-                """the volume doesn't move, taken as fixed|the TV's volume is \d+ of \d+|volume \d+ sent, (?:\d+|none) heard, of \d+|the TV tells no volume, DLNA_$DLNA_CODE""",
+                """the volume doesn't move, taken as fixed|the TV's volume is \d+ of \d+|volume \d+ sent, (?:\d+|none) heard, of \d+|the TV's mute is (?:true|false)|the TV tells no (?:volume|mute), DLNA_$DLNA_CODE""",
             ).joinToString("|"),
         )
 

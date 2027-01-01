@@ -25,7 +25,7 @@ class DlnaLook(val state: String, val failed: Boolean = false, val url: String? 
 
 /**
  * Tells [device] what to do. Every call throws [IOException], a [DlnaFailure] with the device's own code when it said no,
- * and ends at once with its coroutine; [log] gets each but the looks and [volume], by its name, code and time. [clock]
+ * and ends at once with its coroutine; [log] gets each but the looks, [volume] and [muted], by its name, code and time. [clock]
  * counts milliseconds, also while the phone sleeps. All is called on one thread, [stop] and [pause] also while a [start] is under way.
  */
 class DlnaPlayer(private val http: DlnaHttp, private val device: DlnaDevice, private val clock: () -> Long, private val log: (String) -> Unit) {
@@ -250,6 +250,16 @@ class DlnaPlayer(private val http: DlnaHttp, private val device: DlnaDevice, pri
 
     suspend fun setVolume(volume: Int) {
         tell(device.rendering, "SetVolume", "Channel" to "Master", "DesiredVolume" to "${volume.coerceIn(0, device.loudest)}")
+    }
+
+    suspend fun muted(): Boolean = when (tell(device.rendering, "GetMute", "Channel" to "Master", told = false)["CurrentMute"]?.trim()?.lowercase()) {
+        "1", "true", "yes" -> true
+        "0", "false", "no" -> false
+        else -> throw DlnaFailure(DlnaWhy.NO_XML)
+    }
+
+    suspend fun unmute() {
+        tell(device.rendering, "SetMute", "Channel" to "Master", "DesiredMute" to "0")
     }
 
     /** Where the song [start] began is, also while the TV doesn't tell, and where it was once [see] told an end; null when there is none. */

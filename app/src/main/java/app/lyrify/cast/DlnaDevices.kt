@@ -27,6 +27,9 @@ import java.net.SocketTimeoutException
 class DlnaService(val type: String, val control: DlnaPlace, private val actions: Set<String>?) {
     /** False only when the service says so: one that says nothing is asked. */
     fun can(action: String): Boolean = actions?.contains(action) != false
+
+    /** True only when the service says so. */
+    fun offers(action: String): Boolean = actions?.contains(action) == true
 }
 
 /**
@@ -52,6 +55,8 @@ class DlnaDevice(
     /** Whether a song can be moved to a time in it. */
     val jumps: Boolean get() = transport.can("Seek") && seekModes?.contains("REL_TIME") != false
     val hasVolume: Boolean get() = rendering?.can("SetVolume") == true
+    val tellsMute: Boolean get() = rendering?.offers("GetMute") == true
+    val unmutes: Boolean get() = rendering?.offers("SetMute") == true
 
     /** Whether [other] is this very player, answering once more from another place of its own. One address may have several players. */
     fun isAlso(other: DlnaDevice): Boolean =
