@@ -300,6 +300,9 @@ def once(old2, new2):
 PLAYED = re.compile(r"databases/plays\.db:(?:open_)?plays\[.*, (\d+)\]#1(?:\.|$)")
 OFFERED = re.compile(r"databases/plays\.db:(?:offer_batches|offers|offer_songs|looks)\[")
 REASONS = "files/queue-reasons.json"
+# The tab KJB shows as it is sent to the back, kept for its next start (LastTabAtStop): here Library, where it opens. The old
+# one was closed on the screen, so it kept none.
+LEFT_ON = {"shared_prefs/theme-copy.xml/lastTab": ("string", None, "LIBRARY", ())}
 
 
 def since(old, new):
@@ -319,7 +322,9 @@ def since(old, new):
     }
     print(f"played, offered and looked at since: {len(late)}")
     kinds(late)
-    rest = {name: value for name, value in now.items() if name not in late}
+    left_on = {name for name, value in LEFT_ON.items() if name not in was and now.get(name) == value}
+    reached["the tab it was left on kept"] = bool(left_on)
+    rest = {name: value for name, value in now.items() if name not in late | left_on}
     held = judged(was, rest, {"the TV's log, gone on with": went_on(old, new)}, list(files(old)) + list(files(new)))
     odd = not_added(was, rest)
     strangers = [name for name in begun(files(old), files(new)) if name != REASONS]
