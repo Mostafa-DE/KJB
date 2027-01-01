@@ -149,8 +149,9 @@ class PhoneSide(context: Context, private val log: (String) -> Unit) : DlnaSide 
     /**
      * Whether [tie] ties a socket for [to] to the Wi-Fi, asked for each one: a VPN that lets no app around it has the phone
      * refuse that, and comes and goes in the middle of a song. False where one bound to the phone's own address there goes by
-     * the Wi-Fi all the same, as that VPN leaves [to] alone. Throws where it doesn't or nobody knows: another device may have
-     * that address at the VPN's other end.
+     * the Wi-Fi all the same, as that VPN leaves [to] alone. Throws where it doesn't or nobody knows, as another device may
+     * have that address at the VPN's other end; where the VPN goes by mobile data alone; and where [address] has gone from
+     * that Wi-Fi.
      */
     private fun tiesFor(to: Inet4Address, network: Network, address: Inet4Address, tie: () -> Unit): Boolean {
         val ties = ties(tie)

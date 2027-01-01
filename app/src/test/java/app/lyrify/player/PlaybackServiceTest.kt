@@ -480,7 +480,8 @@ class PlaybackServiceTest {
             networks.join(1, listOf(NetworkCapabilities.TRANSPORT_WIFI), "192.168.1.20")
             inStep(500)
             core.change { it.playNext(listOf(songs[0].ref), QueueSource(SourceKind.SONGS, "songs", ""), now = 2)!!.book }
-            passUntil(inStep) { finished().size == 3 && !player.playWhenReady }
+            // Cut short by a slow computer, an evening would only be unlike the others.
+            waitFor("the evening's three songs", { "${finished().size} finished" }, inStep) { finished().size == 3 && !player.playWhenReady }
             core.change { QueueBook().play(songs.takeLast(2).map { it.ref }, 1, QueueSource(SourceKind.SONGS, "songs", ""), now = 3).book }
             inStep(1_000)
             player.stop()
